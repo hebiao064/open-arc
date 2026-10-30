@@ -1,0 +1,26 @@
+appId: dev.openarc.browser
+productName: Open Arc
+directories:
+  buildResources: build
+  output: release/${version}
+files:
+  - out/**
+  - package.json
+asar: true
+# Lets the OS offer Open Arc as the default web browser.
+protocols:
+  - name: Web URL
+    schemes: [http, https]
+    role: Viewer
+mac:
+  category: public.app-category.productivity
+  target: [dmg, zip]
+  extendInfo:
+    NSCameraUsageDescription: Websites you allow can use your camera.
+    NSMicrophoneUsageDescription: Websites you allow can use your microphone.
+    NSLocationUsageDescription: Websites you allow can use your location.
+win:
+  target: nsis
+linux:
+  target: AppImage
+  category: Network
