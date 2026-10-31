@@ -2,6 +2,8 @@
 
 An open-source web browser in the style of [Arc](https://arc.net), built with Electron, React and TypeScript.
 
+Open Arc is moving to a patched Chromium so that Google sign-in, extensions and DRM video work as they do in Chrome. That work lives in [`chromium/`](chromium/README.md). The Electron version described below still works in the meantime.
+
 Open Arc is an independent project. It is not affiliated with or endorsed by The Browser Company.
 
 ![Open Arc](docs/screenshot.png)

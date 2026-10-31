@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 10:45:13 -0700
+Subject: [PATCH] Use an Open Arc keychain entry for the encryption key
+
+---
+ components/os_crypt/common/keychain_password_mac.mm | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/components/os_crypt/common/keychain_password_mac.mm b/components/os_crypt/common/keychain_password_mac.mm
+index 212b930952..8d755e300f 100644
+--- a/components/os_crypt/common/keychain_password_mac.mm
++++ b/components/os_crypt/common/keychain_password_mac.mm
+@@ -35,8 +35,9 @@
+ const char kDefaultServiceName[] = "Chrome Safe Storage";
+ const char kDefaultAccountName[] = "Chrome";
+ #else
+-const char kDefaultServiceName[] = "Chromium Safe Storage";
+-const char kDefaultAccountName[] = "Chromium";
++// Open Arc: keep our encryption key apart from a Chromium install's.
++const char kDefaultServiceName[] = "Open Arc Safe Storage";
++const char kDefaultAccountName[] = "Open Arc";
+ #endif
+ 
+ // These values are persisted to logs. Entries should not be renumbered and

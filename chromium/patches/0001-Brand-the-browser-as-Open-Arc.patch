@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 10:40:08 -0700
+Subject: [PATCH] Brand the browser as Open Arc
+
+---
+ chrome/app/theme/chromium/BRANDING | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/chrome/app/theme/chromium/BRANDING b/chrome/app/theme/chromium/BRANDING
+index f8363d5b29..e1cd669778 100644
+--- a/chrome/app/theme/chromium/BRANDING
++++ b/chrome/app/theme/chromium/BRANDING
+@@ -1,10 +1,10 @@
+-COMPANY_FULLNAME=The Chromium Authors
+-COMPANY_SHORTNAME=The Chromium Authors
+-PRODUCT_FULLNAME=Chromium
+-PRODUCT_SHORTNAME=Chromium
+-PRODUCT_INSTALLER_FULLNAME=Chromium Installer
+-PRODUCT_INSTALLER_SHORTNAME=Chromium Installer
+-COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Chromium Authors. All rights reserved.
+-MAC_BUNDLE_ID=org.chromium.Chromium
++COMPANY_FULLNAME=Open Arc
++COMPANY_SHORTNAME=Open Arc
++PRODUCT_FULLNAME=Open Arc
++PRODUCT_SHORTNAME=Open Arc
++PRODUCT_INSTALLER_FULLNAME=Open Arc Installer
++PRODUCT_INSTALLER_SHORTNAME=Open Arc Installer
++COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Open Arc Authors and The Chromium Authors.
++MAC_BUNDLE_ID=dev.openarc.browser
+ MAC_CREATOR_CODE=Cr24
+ MAC_TEAM_ID=
