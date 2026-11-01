@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 21:41:00 -0700
+Subject: [PATCH] Move the toolbar into the vertical tab strip
+
+While the vertical tab strip is expanded, a new SidebarHeaderView at
+the top of the strip holds the browser's toolbar, with the location bar
+on its own row. The window loses its top bar. The views go back to the
+top container when the strip collapses or turns horizontal.
+
+The tabbed layout now keeps room for the window's caption buttons in
+the strip's top row when the toolbar is inside the strip.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/frame/BUILD.gn        |   6 +-
+ .../layout/browser_view_tabbed_layout_impl.cc |   7 +
+ .../frame/vertical_tab_strip_region_view.cc   |   6 +
+ .../ui/views/open_arc/sidebar_header_view.cc  | 149 ++++++++++++++++++
+ .../ui/views/open_arc/sidebar_header_view.h   |  66 ++++++++
+ 5 files changed, 233 insertions(+), 1 deletion(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/sidebar_header_view.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/sidebar_header_view.h
+
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 4d737937c1..1896d8ffb6 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -526,7 +526,11 @@ source_set("horizontal_tab_strip_region_view") {
+ 
+ source_set("vertical_tab_strip_region_view") {
+   public = [ "vertical_tab_strip_region_view.h" ]
+-  sources = [ "vertical_tab_strip_region_view.cc" ]
++  sources = [
++    "../open_arc/sidebar_header_view.cc",
++    "../open_arc/sidebar_header_view.h",
++    "vertical_tab_strip_region_view.cc",
++  ]
+   public_deps = [
+     ":base_tab_strip_region_view",
+     "//base",
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 0f4d131ac4..470af33dbb 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1358,6 +1358,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+       // leading caption buttons).
+       toolbar_height = toolbar_bounds->bottom() - tabstrip_bounds->y();
+ 
++      caption_button_width =
++          base::ClampCeil(browser_params.leading_exclusion.content.width()) -
++          tabstrip_bounds->x();
++    } else if (views().vertical_tab_strip_region_view->Contains(
++                   views().toolbar)) {
++      // Open Arc: the toolbar sits inside the tab strip, so the caption
++      // buttons share the tab strip's top row.
+       caption_button_width =
+           base::ClampCeil(browser_params.leading_exclusion.content.width()) -
+           tabstrip_bounds->x();
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index e325ce5cc6..472cc27dab 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -43,6 +43,7 @@
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+ #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/open_arc/sidebar_header_view.h"
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+@@ -163,6 +164,11 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   const int region_horizontal_padding =
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
++  // Open Arc: the toolbar and location bar live at the top of the sidebar.
++  content_area_view_->AddChildView(
++      std::make_unique<open_arc::SidebarHeaderView>(browser_view,
++                                                    state_controller_));
++
+   auto* const top_button_separator =
+       content_area_view_->AddChildView(std::make_unique<FrameSeparator>());
+   // The TopContainer handles the padding distance to the separator so that we
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_header_view.cc b/chrome/browser/ui/views/open_arc/sidebar_header_view.cc
+new file mode 100644
+index 0000000000..9a76bc7911
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/sidebar_header_view.cc
+@@ -0,0 +1,149 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/sidebar_header_view.h"
++
++#include <algorithm>
++#include <memory>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/ui/layout_constants.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/custom_corners_background.h"
++#include "chrome/browser/ui/views/frame/top_container_view.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++
++namespace open_arc {
++
++namespace {
++
++// Space below the location bar, before the tab strip's separator.
++constexpr int kBottomPadding = 8;
++
++}  // namespace
++
++void SidebarHeaderView::SetToolbarBackgroundVisible(bool visible) {
++  views::Background* const background = browser_view_->toolbar()->background();
++  if (auto* const custom =
++          background ? background->AsA<CustomCornersBackground>() : nullptr) {
++    custom->SetVisible(visible);
++  }
++}
++
++SidebarHeaderView::SidebarHeaderView(
++    BrowserView* browser_view,
++    tabs::VerticalTabStripStateController* state_controller)
++    : browser_view_(browser_view), state_controller_(state_controller) {
++  auto update = base::BindRepeating(&SidebarHeaderView::Update,
++                                    weak_factory_.GetWeakPtr());
++  mode_subscription_ = state_controller_->RegisterOnModeChanged(
++      base::IgnoreArgs<tabs::VerticalTabStripStateController*>(update));
++  collapse_subscription_ = state_controller_->RegisterOnCollapseChanged(
++      base::IgnoreArgs<tabs::VerticalTabStripCollapseState>(update));
++}
++
++SidebarHeaderView::~SidebarHeaderView() = default;
++
++void SidebarHeaderView::AddedToWidget() {
++  // The browser view initializes its toolbar after adding its children to the
++  // widget, so wait for that before borrowing it.
++  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++      FROM_HERE,
++      base::BindOnce(&SidebarHeaderView::Update, weak_factory_.GetWeakPtr()));
++}
++
++gfx::Size SidebarHeaderView::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  if (children().empty()) {
++    return gfx::Size();
++  }
++  int height = kBottomPadding;
++  for (const views::View* child : children()) {
++    height += child->GetPreferredSize().height();
++  }
++  // The tab strip decides the width.
++  return gfx::Size(0, height);
++}
++
++void SidebarHeaderView::Layout(PassKey) {
++  const int padding =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
++  int y = 0;
++  for (views::View* child : children()) {
++    const int height = child->GetPreferredSize().height();
++    // The toolbar has its own margins; the location bar needs some.
++    const int inset = child == browser_view_->toolbar() ? 0 : padding;
++    child->SetBounds(inset, y, std::max(0, width() - 2 * inset), height);
++    y += height;
++  }
++}
++
++void SidebarHeaderView::Update() {
++  ToolbarView* const toolbar = browser_view_->toolbar();
++  if (!toolbar || !toolbar->location_bar_view()) {
++    return;
++  }
++  const bool want = state_controller_->ShouldDisplayVerticalTabs() &&
++                    !state_controller_->IsCollapsed();
++  const bool have = toolbar->parent() == this;
++  if (want && !have) {
++    TakeToolbar();
++  } else if (!want && have) {
++    ReturnToolbar();
++  }
++}
++
++void SidebarHeaderView::TakeToolbar() {
++  ToolbarView* const toolbar = browser_view_->toolbar();
++  LocationBarView* const location_bar = toolbar->location_bar_view();
++  if (toolbar->parent() != browser_view_->top_container()) {
++    // Somebody else (e.g. immersive fullscreen) has it.
++    return;
++  }
++
++  location_bar_index_ = toolbar->GetIndexOf(location_bar);
++  std::unique_ptr<LocationBarView> owned_location_bar =
++      toolbar->RemoveChildViewT(location_bar);
++  std::unique_ptr<ToolbarView> owned_toolbar =
++      browser_view_->top_container()->RemoveChildViewT(toolbar);
++
++  // Let the tab strip's background show through.
++  SetToolbarBackgroundVisible(false);
++
++  AddChildView(std::move(owned_toolbar));
++  AddChildView(std::move(owned_location_bar));
++
++  PreferredSizeChanged();
++  browser_view_->InvalidateLayout();
++}
++
++void SidebarHeaderView::ReturnToolbar() {
++  ToolbarView* const toolbar = browser_view_->toolbar();
++  LocationBarView* const location_bar = toolbar->location_bar_view();
++
++  std::unique_ptr<LocationBarView> owned_location_bar =
++      RemoveChildViewT(location_bar);
++  std::unique_ptr<ToolbarView> owned_toolbar = RemoveChildViewT(toolbar);
++
++  toolbar->AddChildViewAt(std::move(owned_location_bar),
++                          location_bar_index_.value_or(0));
++  location_bar_index_.reset();
++  SetToolbarBackgroundVisible(true);
++  // The toolbar is the first child of the top container.
++  browser_view_->top_container()->AddChildViewAt(std::move(owned_toolbar), 0);
++
++  PreferredSizeChanged();
++  browser_view_->InvalidateLayout();
++}
++
++BEGIN_METADATA(SidebarHeaderView)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_header_view.h b/chrome/browser/ui/views/open_arc/sidebar_header_view.h
+new file mode 100644
+index 0000000000..dd7b82b544
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/sidebar_header_view.h
+@@ -0,0 +1,66 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_HEADER_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_HEADER_VIEW_H_
++
++#include <optional>
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++class BrowserView;
++
++namespace tabs {
++class VerticalTabStripStateController;
++}  // namespace tabs
++
++namespace open_arc {
++
++// The top of the vertical tab strip, Arc style. While the vertical tab strip
++// is shown and expanded, this view borrows the browser's toolbar and puts it
++// here, with the location bar on its own row below the buttons. The browser
++// layout leaves no room for a toolbar that isn't in the top container, so the
++// window loses its top bar. The views go back where they came from when the
++// tab strip collapses or turns horizontal.
++class SidebarHeaderView : public views::View {
++  METADATA_HEADER(SidebarHeaderView, views::View)
++
++ public:
++  SidebarHeaderView(BrowserView* browser_view,
++                    tabs::VerticalTabStripStateController* state_controller);
++  SidebarHeaderView(const SidebarHeaderView&) = delete;
++  SidebarHeaderView& operator=(const SidebarHeaderView&) = delete;
++  ~SidebarHeaderView() override;
++
++  // views::View:
++  void AddedToWidget() override;
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void Layout(PassKey) override;
++
++ private:
++  // Takes or returns the toolbar to match the tab strip's state.
++  void Update();
++  void TakeToolbar();
++  void ReturnToolbar();
++  void SetToolbarBackgroundVisible(bool visible);
++
++  const raw_ptr<BrowserView> browser_view_;
++  const raw_ptr<tabs::VerticalTabStripStateController> state_controller_;
++
++  // Where the location bar sat in the toolbar, while this view holds it.
++  std::optional<size_t> location_bar_index_;
++
++  base::CallbackListSubscription mode_subscription_;
++  base::CallbackListSubscription collapse_subscription_;
++  base::WeakPtrFactory<SidebarHeaderView> weak_factory_{this};
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_HEADER_VIEW_H_
