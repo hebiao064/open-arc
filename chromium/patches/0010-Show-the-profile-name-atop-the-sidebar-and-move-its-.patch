@@ -1,0 +1,316 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 23:07:24 -0700
+Subject: [PATCH] Show the profile name atop the sidebar and move its toggle to
+ the toolbar
+
+While the vertical tab strip is expanded, its top row shows the profile
+name next to the window's caption buttons instead of the collapse, tab
+group and tab search buttons, without the separator below. A new
+SidebarToggleButton leads the toolbar and collapses or expands the
+strip; it only shows with vertical tabs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../frame/vertical_tab_strip_region_view.cc   |  3 +
+ .../views/open_arc/sidebar_toggle_button.cc   | 60 +++++++++++++++++++
+ .../ui/views/open_arc/sidebar_toggle_button.h | 43 +++++++++++++
+ .../vertical_tab_strip_top_container.cc       | 57 ++++++++++++++++++
+ .../vertical_tab_strip_top_container.h        |  3 +
+ chrome/browser/ui/views/toolbar/BUILD.gn      |  2 +
+ .../browser/ui/views/toolbar/toolbar_view.cc  |  3 +
+ 7 files changed, 171 insertions(+)
+ create mode 100644 chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/sidebar_toggle_button.h
+
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index e325ce5cc6..1648be3d85 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -172,6 +172,9 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   top_button_separator->SetColorId(kColorTabDividerFrameActive);
+   top_button_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
+   top_button_separator_ = top_button_separator;
++  // Open Arc: no line between the profile name and the tabs. The separator
++  // stays as the anchor for inserting the tab strip.
++  top_button_separator_->SetVisible(false);
+ 
+   bottom_button_container_ = content_area_view_->AddChildView(
+       std::make_unique<VerticalTabStripBottomContainer>(
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+new file mode 100644
+index 0000000000..2d555400c0
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+@@ -0,0 +1,60 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/sidebar_toggle_button.h"
++
++#include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/actions/chrome_action_id.h"
++#include "chrome/browser/ui/browser_actions.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
++#include "chrome/grit/generated_resources.h"
++#include "ui/actions/actions.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/views/accessibility/view_accessibility.h"
++
++namespace open_arc {
++
++SidebarToggleButton::SidebarToggleButton(BrowserWindowInterface* browser)
++    : ToolbarButton(base::BindRepeating(&SidebarToggleButton::Toggle,
++                                        base::Unretained(this))),
++      browser_(browser),
++      state_controller_(tabs::VerticalTabStripStateController::From(browser)) {
++  SetVectorIcon(kDockToLeftIcon);
++  const std::u16string name =
++      l10n_util::GetStringUTF16(IDS_COLLAPSE_VERTICAL_TABS_TOOLTIP);
++  SetTooltipText(name);
++  GetViewAccessibility().SetName(name);
++
++  if (state_controller_) {
++    mode_subscription_ = state_controller_->RegisterOnModeChanged(
++        base::IgnoreArgs<tabs::VerticalTabStripStateController*>(
++            base::BindRepeating(&SidebarToggleButton::UpdateVisibility,
++                                base::Unretained(this))));
++  }
++  UpdateVisibility();
++}
++
++SidebarToggleButton::~SidebarToggleButton() = default;
++
++void SidebarToggleButton::Toggle() {
++  actions::ActionItem* const action = actions::ActionManager::Get().FindAction(
++      kActionToggleCollapseVertical,
++      BrowserActions::From(browser_)->root_action_item());
++  if (action) {
++    action->InvokeAction();
++  }
++}
++
++void SidebarToggleButton::UpdateVisibility() {
++  SetVisible(state_controller_ &&
++             state_controller_->ShouldDisplayVerticalTabs());
++}
++
++BEGIN_METADATA(SidebarToggleButton)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h
+new file mode 100644
+index 0000000000..02990a7a1c
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h
+@@ -0,0 +1,43 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_TOGGLE_BUTTON_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_TOGGLE_BUTTON_H_
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++
++class BrowserWindowInterface;
++
++namespace tabs {
++class VerticalTabStripStateController;
++}  // namespace tabs
++
++namespace open_arc {
++
++// The toolbar's leading button, which collapses and expands the vertical tab
++// strip. It's only shown with vertical tabs.
++class SidebarToggleButton : public ToolbarButton {
++  METADATA_HEADER(SidebarToggleButton, ToolbarButton)
++
++ public:
++  explicit SidebarToggleButton(BrowserWindowInterface* browser);
++  SidebarToggleButton(const SidebarToggleButton&) = delete;
++  SidebarToggleButton& operator=(const SidebarToggleButton&) = delete;
++  ~SidebarToggleButton() override;
++
++ private:
++  void Toggle();
++  void UpdateVisibility();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  const raw_ptr<tabs::VerticalTabStripStateController> state_controller_;
++  base::CallbackListSubscription mode_subscription_;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_TOGGLE_BUTTON_H_
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+index 485aa1faf3..c0644eec21 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -4,10 +4,15 @@
+ 
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h"
+ 
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
+@@ -29,6 +34,7 @@
+ #include "ui/compositor/layer.h"
+ #include "ui/views/actions/action_view_controller.h"
+ #include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/layout/layout_types.h"
+@@ -39,6 +45,24 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+     VerticalTabStripTopContainer,
+     kToggleVerticalTabsExpandOnHoverElementId);
+ 
++namespace {
++
++// Open Arc: space between the caption buttons and the profile name.
++constexpr int kProfileNameLeadingGap = 14;
++
++std::u16string GetProfileName(BrowserWindowInterface* browser) {
++  if (!browser || !g_browser_process->profile_manager()) {
++    return std::u16string();
++  }
++  ProfileAttributesEntry* const entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(browser->GetProfile()->GetPath());
++  return entry ? entry->GetName() : std::u16string();
++}
++
++}  // namespace
++
+ VerticalTabStripTopContainer::VerticalTabStripTopContainer(
+     tabs::VerticalTabStripStateController* state_controller,
+     actions::ActionItem* root_action_item,
+@@ -56,6 +80,15 @@ VerticalTabStripTopContainer::VerticalTabStripTopContainer(
+   collapse_button_->SetProperty(views::kElementIdentifierKey,
+                                 kVerticalTabStripCollapseButtonElementId);
+ 
++  profile_name_ =
++      AddChildView(std::make_unique<views::Label>(GetProfileName(browser_)));
++  profile_name_->SetFontList(
++      profile_name_->font_list().DeriveWithWeight(gfx::Font::Weight::BOLD));
++  profile_name_->SetEnabledColor(kColorTabForegroundActiveFrameActive);
++  profile_name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++  profile_name_->SetAutoColorReadabilityEnabled(false);
++  profile_name_->SetCanProcessEventsWithinSubtree(false);
++
+   combo_button_ = AddChildView(std::make_unique<TabStripComboButton>(
+       browser_, TabStripComboButton::Context::kVerticalTabStrip));
+   combo_button_->SetPaintToLayer();
+@@ -329,6 +362,26 @@ views::ProposedLayout VerticalTabStripTopContainer::CalculateProposedLayout(
+     }
+   }
+ 
++  // Open Arc: while expanded, show the profile name next to the caption
++  // buttons instead of the strip's buttons.
++  if (profile_name_) {
++    const bool show_name =
++        !is_collapsed && !is_collapsing &&
++        combo_button_orientation_ == views::LayoutOrientation::kHorizontal;
++    gfx::Rect name_bounds;
++    if (show_name) {
++      for (views::ChildLayout& child : layout.child_layouts) {
++        child.visible = false;
++      }
++      const int x = caption_button_width_ + kProfileNameLeadingGap;
++      const int height = profile_name_->GetPreferredSize().height();
++      name_bounds = gfx::Rect(x, std::max(0, (host_size.height() - height) / 2),
++                              std::max(0, host_size.width() - x), height);
++    }
++    layout.child_layouts.emplace_back(profile_name_.get(), show_name,
++                                      name_bounds);
++  }
++
+   layout.host_size = host_size;
+ 
+   return layout;
+@@ -479,6 +532,10 @@ void VerticalTabStripTopContainer::SetIsExitingExpandOnHoverForLayout(
+ 
+ bool VerticalTabStripTopContainer::WillWrapDueToOverflow(
+     int available_width) const {
++  // Open Arc: an expanded strip shows only the profile name, which never wraps.
++  if (profile_name_ && state_controller_ && !state_controller_->IsCollapsed()) {
++    return false;
++  }
+   return caption_button_width_ > 0 &&
+          GetPreferredWidth(ShouldShowSegmentedControl(available_width)) +
+                  caption_button_width_ >=
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+index 3037c96db9..3510638b5a 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+@@ -29,6 +29,7 @@ class VerticalTabStripStateController;
+ 
+ namespace views {
+ class ActionViewController;
++class Label;
+ class LabelButton;
+ class MenuRunner;
+ }  // namespace views
+@@ -112,6 +113,8 @@ class VerticalTabStripTopContainer : public views::View,
+   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
+   raw_ptr<VerticalTabStripSegmentedControl> segmented_control_ = nullptr;
+   raw_ptr<views::LabelButton> collapse_button_ = nullptr;
++  // Open Arc: shown next to the caption buttons while expanded.
++  raw_ptr<views::Label> profile_name_ = nullptr;
+ 
+   PrefChangeRegistrar pref_registrar_;
+   base::CallbackListSubscription expand_on_hover_subscription_;
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+index f36b5ddbc8..b2609efee9 100644
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -167,6 +167,8 @@ source_set("toolbar_button") {
+ 
+ source_set("impl") {
+   sources = [
++    "../open_arc/sidebar_toggle_button.cc",
++    "../open_arc/sidebar_toggle_button.h",
+     "ai_overlay_toolbar_button.cc",
+     "app_menu.cc",
+     "avatar_toolbar_button_interface.cc",
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index d54f498697..39dadf57f7 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -88,6 +88,7 @@
+ #include "chrome/browser/ui/views/global_media_controls/media_toolbar_button_view.h"
+ #include "chrome/browser/ui/views/intent_picker_bubble_view.h"
+ #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
++#include "chrome/browser/ui/views/open_arc/sidebar_toggle_button.h"
+ #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
+@@ -429,6 +430,8 @@ void ToolbarView::Init() {
+ #endif
+ 
+   // Always add children in order from left to right, for accessibility.
++  // Open Arc: the sidebar toggle leads the toolbar.
++  AddChildView(std::make_unique<open_arc::SidebarToggleButton>(browser_));
+   if (!features::IsWebUIBackForwardButtonEnabled()) {
+     back_ = AddChildView(std::make_unique<BackForwardButton>(
+         BackForwardButton::Direction::kBack,
