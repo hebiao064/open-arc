@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 22:55:56 -0700
+Subject: [PATCH] Frame the toolbar and page as a card next to vertical tabs
+
+With vertical tabs and no side panel, the toolbar and page sit in a card
+with rounded corners and a 6 DIP margin to the window edges, using the
+existing shadow box. The margin is painted in the tab strip's color, the
+card's corners are cut in the frame color, and the tab strip drops its
+trailing outline and corner decorations there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../layout/browser_view_tabbed_layout_impl.cc | 58 +++++++++++++++++--
+ .../ui/views/frame/shadow_overlay_view.cc     | 25 +++++++-
+ .../ui/views/frame/shadow_overlay_view.h      |  8 +++
+ 3 files changed, 82 insertions(+), 9 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index 0f4d131ac4..dfeaaa6f6c 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -38,7 +38,9 @@
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+ #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+ #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
++#include "chrome/browser/ui/views/frame/shadow_overlay_view.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_background_blur_backdrop.h"
+ #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/infobars/infobar_container_view.h"
+@@ -235,6 +237,13 @@ struct BrowserViewTabbedLayoutImpl::TransientLayoutData {
+   SeparatorInfo separator_info;
+   SidePanelContentAnimation side_panel_content_animation;
+ 
++  // Open Arc: whether the toolbar and page sit in a card next to the vertical
++  // tab strip.
++  bool shows_open_arc_card() const {
++    return tab_strip_type == TabStripType::kVertical &&
++           separator_info.shadow_box && !horizontal_layout.has_side_panel();
++  }
++
+   double vertical_tabs_top_corner() const {
+     double top_corner = vertical_tab_strip_animation.top_corner;
+     if (organizer_panel_animation.blend_with_vertical_tabs) {
+@@ -302,6 +311,10 @@ BrowserViewTabbedLayoutImpl::CalculateSeparatorInfo() const {
+       info.side_panel_top_padding = !is_force_to_top;
+       info.adjust_for_missing_separator =
+           suppress_separator && would_have_separator;
++      // Open Arc: next to vertical tabs, the toolbar and page sit in a card.
++      if (layout_data_->tab_strip_type == TabStripType::kVertical) {
++        info.shadow_box = true;
++      }
+       break;
+     }
+     case WindowState::kFullscreen:
+@@ -444,8 +457,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
+     BrowserLayoutParams& params) const {
+   HorizontalLayout layout;
+   // Start with some preliminary values.
++  // Open Arc: with vertical tabs, the toolbar goes in the card with the page.
+   layout.force_top_container_to_top =
+-      layout_data_->tab_strip_type != TabStripType::kHorizontal;
++      layout_data_->tab_strip_type != TabStripType::kHorizontal &&
++      layout_data_->tab_strip_type != TabStripType::kVertical;
+ 
+   layout.is_split_view = delegate().IsActiveTabSplit();
+ 
+@@ -1009,7 +1024,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     const double top_corner = layout_data_->vertical_tabs_top_corner();
+     const bool top_corner_visible =
+         layout_data_->tab_strip_type == TabStripType::kVertical &&
+-        top_corner > 0.0;
++        top_corner > 0.0 && !layout_data_->shows_open_arc_card();
+ 
+     // The top corner is drawn when the tabstrip goes all the way to the top.
+     if (top_corner_visible) {
+@@ -1032,7 +1047,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     const double bottom_corner = layout_data_->vertical_tabs_bottom_corner();
+     const bool bottom_corner_visible =
+         layout_data_->tab_strip_type == TabStripType::kVertical &&
+-        bottom_corner > 0.0;
++        bottom_corner > 0.0 && !layout_data_->shows_open_arc_card();
+     if (bottom_corner_visible) {
+       auto preferred =
+           views().vertical_tab_strip_bottom_corner->GetPreferredSize();
+@@ -1095,7 +1110,10 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     } else {
+       main_background_bounds = params.visual_client_area;
+     }
+-    const bool main_background_visibility = horizontal_layout.has_side_panel();
++    // Open Arc: the background also fills the margin around the card.
++    const bool main_background_visibility =
++        horizontal_layout.has_side_panel() ||
++        layout_data_->shows_open_arc_card();
+     main_background_layout =
+         &layout.AddChild(views().main_background_region, main_background_bounds,
+                          main_background_visibility);
+@@ -1173,6 +1191,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+         scaled_top_padding, side_panel_leading ? 0 : scaled_main_area_padding,
+         scaled_main_area_padding,
+         side_panel_leading ? scaled_main_area_padding : 0);
++    if (layout_data_->shows_open_arc_card()) {
++      // Open Arc: the card has a margin on every side but the tab strip's.
++      constexpr int kOpenArcCardMargin = 6;
++      shadow_overlay_insets = gfx::Insets::TLBR(
++          kOpenArcCardMargin, 0, kOpenArcCardMargin, kOpenArcCardMargin);
++    }
+     params.Inset(shadow_overlay_insets);
+     if (!side_panel_is_animating) {
+       unclipped_contents_region.Inset(shadow_overlay_insets);
+@@ -1589,6 +1613,13 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
+ 
+ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+     const BrowserLayoutParams& params) {
++  if (auto* const overlay = views::AsViewClass<ShadowOverlayView>(
++          views().main_shadow_overlay.get())) {
++    overlay->SetCornerThemeChoice(layout_data_->shows_open_arc_card()
++                                      ? ThemedBackground::kFrameTheme
++                                      : ThemedBackground::kToolbarTheme);
++  }
++
+   // If the window goes out of glass mode, these changes won't hurt anything.
+   if (in_glass_mode()) {
+     gfx::RoundedCornersF content_corners;
+@@ -1718,8 +1749,10 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+                                           vertical_tabs_bottom_corner_amount) *
+             frame_color.opacity,
+     };
+-    // Vertical tab strip always draws trailing edge.
+-    vertical_tabs_outline.trailing = true;
++    // Vertical tab strip always draws trailing edge, except next to the Open
++    // Arc card, which already sets the page apart.
++    vertical_tabs_outline.trailing = !layout_data_->shows_open_arc_card() ||
++                                     animation.expand_on_hover_width > 0.0;
+     // Top edge is drawn when the tabstrip is not flush with the edge of the
+     // screen, or with a visual element that provides a natural border.
+     if (animation.expand_on_hover_width > 0.0 || top_corner < 0.0 ||
+@@ -2021,6 +2054,19 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
+           main_background->GetWindowCorner(/*upper=*/false);
+     }
+ 
++    // Open Arc: the margin around the card matches the vertical tab strip, and
++    // the background reaches the top of the window.
++    if (layout_data_->shows_open_arc_card() && vertical_tabs_background) {
++      main_background->SetPrimaryColor(
++          vertical_tabs_background->primary_color());
++      if (layout_data_->window_state == WindowState::kNormal) {
++        main_background_corners[CornerOrientation::kTopTrailing] =
++            main_background->GetWindowCorner(/*upper=*/true);
++      }
++    } else {
++      main_background->SetPrimaryColor(CustomCornersBackground::ToolbarTheme());
++    }
++
+     main_background->SetCorners(main_background_corners);
+   }
+ }
+diff --git a/chrome/browser/ui/views/frame/shadow_overlay_view.cc b/chrome/browser/ui/views/frame/shadow_overlay_view.cc
+index 93d0cf6ecf..fd2eefca92 100644
+--- a/chrome/browser/ui/views/frame/shadow_overlay_view.cc
++++ b/chrome/browser/ui/views/frame/shadow_overlay_view.cc
+@@ -47,9 +47,14 @@ class ShadowOverlayView::CornerView : public views::View {
+   // antialiasing and alignment between webcontents and corners.
+   static constexpr float kCornerSubpixelOverpaint = 0.5f;
+ 
+-  CornerView(Corner corner, BrowserView& browser_view) : corner_(corner) {
+-    SetBackground(std::make_unique<ThemedBackground>(
+-        &browser_view, ThemedBackground::ThemeChoice::kToolbarTheme));
++  CornerView(Corner corner, BrowserView& browser_view)
++      : corner_(corner), browser_view_(browser_view) {
++    SetThemeChoice(ThemedBackground::ThemeChoice::kToolbarTheme);
++  }
++
++  void SetThemeChoice(ThemedBackground::ThemeChoice theme_choice) {
++    SetBackground(
++        std::make_unique<ThemedBackground>(&*browser_view_, theme_choice));
+   }
+   ~CornerView() override = default;
+ 
+@@ -142,6 +147,7 @@ class ShadowOverlayView::CornerView : public views::View {
+   }
+ 
+   const Corner corner_;
++  const raw_ref<BrowserView> browser_view_;
+ };
+ 
+ using CornerView = ShadowOverlayView::CornerView;
+@@ -210,6 +216,19 @@ void ShadowOverlayView::VisibilityChanged(View* starting_from, bool visible) {
+   }
+ }
+ 
++void ShadowOverlayView::SetCornerThemeChoice(
++    ThemedBackground::ThemeChoice theme_choice) {
++  if (corner_theme_choice_ == theme_choice) {
++    return;
++  }
++  corner_theme_choice_ = theme_choice;
++  for (CornerView* corner :
++       {top_leading_corner_.get(), top_trailing_corner_.get(),
++        bottom_leading_corner_.get(), bottom_trailing_corner_.get()}) {
++    corner->SetThemeChoice(theme_choice);
++  }
++}
++
+ void ShadowOverlayView::AddedToWidget() {
+   shadow_box_->SetShadowCornerRadius(
+       GetLayoutProvider()->GetCornerRadiusMetric(views::Emphasis::kHigh));
+diff --git a/chrome/browser/ui/views/frame/shadow_overlay_view.h b/chrome/browser/ui/views/frame/shadow_overlay_view.h
+index 2231fd0b37..2e8af2c5ca 100644
+--- a/chrome/browser/ui/views/frame/shadow_overlay_view.h
++++ b/chrome/browser/ui/views/frame/shadow_overlay_view.h
+@@ -10,6 +10,7 @@
+ #include "base/memory/raw_ref.h"
+ #include "base/scoped_observation.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
++#include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/view.h"
+ 
+@@ -27,6 +28,11 @@ class ShadowOverlayView : public views::View, public views::LayoutDelegate {
+ 
+   class CornerView;
+ 
++  // Open Arc: which theme color fills the corners outside the framed area.
++  // The toolbar color suits a side panel next to the frame; the frame color
++  // suits the vertical tab strip.
++  void SetCornerThemeChoice(ThemedBackground::ThemeChoice theme_choice);
++
+  private:
+   // views::View:
+   void VisibilityChanged(View* starting_from, bool visible) override;
+@@ -47,6 +53,8 @@ class ShadowOverlayView : public views::View, public views::LayoutDelegate {
+   raw_ptr<CornerView> top_trailing_corner_ = nullptr;
+   raw_ptr<CornerView> bottom_leading_corner_ = nullptr;
+   raw_ptr<CornerView> bottom_trailing_corner_ = nullptr;
++  ThemedBackground::ThemeChoice corner_theme_choice_ =
++      ThemedBackground::kToolbarTheme;
+ 
+   base::CallbackListSubscription animation_subscription_;
+ };

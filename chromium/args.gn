@@ -7,3 +7,6 @@ v8_symbol_level = 0
 dcheck_always_on = false
 target_cpu = "arm64"
 use_remoteexec = false
+
+# Ship Chromium defaults, not the experiments in fieldtrial_testing_config.json.
+disable_fieldtrial_testing_config = true
