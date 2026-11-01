@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 22:03:47 -0700
+Subject: [PATCH] Give Open Arc a slate color scheme
+
+A new color mixer, applied last, paints the frame (and so the vertical
+tab strip) slate and the toolbar the color of the page area. The
+location bar matches the toolbar until hovered, and only the active tab
+gets a background. It steps aside when the user picks a theme or color.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/BUILD.gn              |  2 +
+ .../browser/ui/color/chrome_color_mixers.cc   |  2 +
+ .../browser/ui/color/open_arc_color_mixer.cc  | 76 +++++++++++++++++++
+ .../browser/ui/color/open_arc_color_mixer.h   | 20 +++++
+ 4 files changed, 100 insertions(+)
+ create mode 100644 chrome/browser/ui/color/open_arc_color_mixer.cc
+ create mode 100644 chrome/browser/ui/color/open_arc_color_mixer.h
+
+diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
+index f8a944be97..3036c11330 100644
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -41,6 +41,8 @@ source_set("mixers") {
+     "new_tab_page_color_mixer.h",
+     "omnibox_color_mixer.cc",
+     "omnibox_color_mixer.h",
++    "open_arc_color_mixer.cc",
++    "open_arc_color_mixer.h",
+     "product_specifications_color_mixer.cc",
+     "product_specifications_color_mixer.h",
+     "tab_group_color_ids.h",
+diff --git a/chrome/browser/ui/color/chrome_color_mixers.cc b/chrome/browser/ui/color/chrome_color_mixers.cc
+index 721cb586c2..475585340e 100644
+--- a/chrome/browser/ui/color/chrome_color_mixers.cc
++++ b/chrome/browser/ui/color/chrome_color_mixers.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/color/native_chrome_color_mixer.h"
+ #include "chrome/browser/ui/color/new_tab_page_color_mixer.h"
+ #include "chrome/browser/ui/color/omnibox_color_mixer.h"
++#include "chrome/browser/ui/color/open_arc_color_mixer.h"
+ #include "chrome/browser/ui/color/product_specifications_color_mixer.h"
+ #include "chrome/browser/ui/color/tab_strip_color_mixer.h"
+ #include "ui/color/color_provider_utils.h"
+@@ -65,6 +66,7 @@ void AddChromeColorMixers(ui::ColorProvider* provider,
+ 
+   // Must be the last one in order to override other mixer colors.
+   AddNativeChromeColorMixer(provider, key);
++  AddOpenArcColorMixer(provider, key);
+ 
+   if (key.custom_theme) {
+     key.custom_theme->AddColorMixers(provider, key);
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+new file mode 100644
+index 0000000000..09f6fe3457
+--- /dev/null
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -0,0 +1,76 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/color/open_arc_color_mixer.h"
++
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_mixer.h"
++#include "ui/color/color_provider.h"
++#include "ui/color/color_recipe.h"
++
++namespace {
++
++struct Palette {
++  SkColor sidebar;
++  SkColor sidebar_inactive;
++  SkColor sidebar_hover;
++  SkColor page;
++  SkColor location_bar_hover;
++};
++
++constexpr Palette kDark = {
++    .sidebar = SkColorSetRGB(0x3B, 0x4A, 0x55),
++    .sidebar_inactive = SkColorSetRGB(0x34, 0x40, 0x49),
++    .sidebar_hover = SkColorSetRGB(0x46, 0x56, 0x62),
++    .page = SkColorSetRGB(0x1C, 0x26, 0x2E),
++    .location_bar_hover = SkColorSetRGB(0x26, 0x31, 0x3A),
++};
++
++constexpr Palette kLight = {
++    .sidebar = SkColorSetRGB(0xDC, 0xE3, 0xE8),
++    .sidebar_inactive = SkColorSetRGB(0xE4, 0xE9, 0xED),
++    .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
++    .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
++    .location_bar_hover = SkColorSetRGB(0xEC, 0xF0, 0xF2),
++};
++
++}  // namespace
++
++void AddOpenArcColorMixer(ui::ColorProvider* provider,
++                          const ui::ColorProviderKey& key) {
++  if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
++      key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
++    return;
++  }
++  const Palette& p =
++      key.color_mode == ui::ColorProviderKey::ColorMode::kDark ? kDark : kLight;
++
++  ui::ColorMixer& mixer = provider->AddMixer();
++
++  // The sidebar is the window frame.
++  mixer[ui::kColorFrameActive] = {p.sidebar};
++  mixer[ui::kColorFrameInactive] = {p.sidebar_inactive};
++
++  // The toolbar is part of the page area.
++  mixer[kColorToolbar] = {p.page};
++  mixer[kColorToolbarContentAreaSeparator] = {p.page};
++
++  // The location bar reads as text on the toolbar until hovered.
++  mixer[kColorLocationBarBackground] = {p.page};
++  mixer[kColorLocationBarBackgroundHovered] = {p.location_bar_hover};
++
++  // Tabs: only the active one gets a background.
++  mixer[kColorTabBackgroundActiveFrameActive] = {p.page};
++  mixer[kColorTabBackgroundActiveFrameInactive] = {p.page};
++  mixer[kColorTabBackgroundInactiveFrameActive] = {p.sidebar};
++  mixer[kColorTabBackgroundInactiveFrameInactive] = {p.sidebar_inactive};
++  mixer[kColorTabBackgroundInactiveHoverFrameActive] = {p.sidebar_hover};
++  mixer[kColorTabBackgroundInactiveHoverFrameInactive] = {p.sidebar_hover};
++
++  // The new tab button is a plain row.
++  mixer[kColorNewTabButtonCRBackgroundFrameActive] = {p.sidebar};
++  mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {p.sidebar_inactive};
++}
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.h b/chrome/browser/ui/color/open_arc_color_mixer.h
+new file mode 100644
+index 0000000000..a50c05a66e
+--- /dev/null
++++ b/chrome/browser/ui/color/open_arc_color_mixer.h
+@@ -0,0 +1,20 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COLOR_OPEN_ARC_COLOR_MIXER_H_
++#define CHROME_BROWSER_UI_COLOR_OPEN_ARC_COLOR_MIXER_H_
++
++#include "ui/color/color_provider_key.h"
++
++namespace ui {
++class ColorProvider;
++}
++
++// Open Arc's default look: a slate sidebar next to a darker page area, with a
++// location bar that blends into the toolbar. Leaves the colors alone when the
++// user has picked a theme or a color.
++void AddOpenArcColorMixer(ui::ColorProvider* provider,
++                          const ui::ColorProviderKey& key);
++
++#endif  // CHROME_BROWSER_UI_COLOR_OPEN_ARC_COLOR_MIXER_H_

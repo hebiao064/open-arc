@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 22:05:11 -0700
+Subject: [PATCH] Make the sidebar narrower and its new tab button a plain row
+
+The vertical tab strip now starts 200 DIPs wide instead of 240. While
+expanded, the new tab button paints no background and shows its label,
+so it reads as a row like the tabs above it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/tabs/tab_strip_prefs.cc                   | 4 ++--
+ .../tabs/vertical/vertical_tab_strip_bottom_container.cc    | 6 ++++++
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/tabs/tab_strip_prefs.cc b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+index 52c08e3ea3..af7b417884 100644
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -30,8 +30,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
+   registry->RegisterBooleanPref(prefs::kVerticalTabsCollapsedState, false);
+-  registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth,
+-                                kVerticalTabStripDefaultUncollapsedWidth);
++  // Open Arc: a narrower sidebar than Chromium's default.
++  registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth, 200);
+   registry->RegisterTimePref(prefs::kVerticalTabsEverythingMenuLastPressed,
+                              base::Time());
+ }
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+index 64150f80cf..2ebb040619 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+@@ -39,6 +39,9 @@ VerticalTabStripBottomContainer::VerticalTabStripBottomContainer(
+       new_tab_button->RegisterWillInvokeActionCallback(
+           record_new_tab_button_pressed);
+ 
++  // Open Arc: show the button's label when there's room for it.
++  new_tab_button->SetShouldShowLabel(true);
++
+   new_tab_button_ = AddChildView(std::move(new_tab_button));
+ 
+   OnCollapseStateChanged(state_controller->GetCollapseState());
+@@ -102,6 +105,9 @@ void VerticalTabStripBottomContainer::UpdateButtonStyles(bool collapsed) {
+                     : views::MaximumFlexSizeRule::kUnbounded,
+           false, views::MinimumFlexSizeRule::kPreferred));
+ 
++  // Open Arc: a plain row while expanded, like a tab.
++  new_tab_button_->SetPaintTransparent(!collapsed);
++
+   new_tab_button_->SetInsets(GetLayoutInsets(
+       collapsed ? LayoutInset::VERTICAL_TAB_STRIP_BOTTOM_BUTTON_COLLAPSED
+                 : LayoutInset::VERTICAL_TAB_STRIP_BOTTOM_BUTTON_UNCOLLAPSED));
