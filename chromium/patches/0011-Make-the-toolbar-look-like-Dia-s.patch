@@ -1,0 +1,641 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 23:28:13 -0700
+Subject: [PATCH] Make the toolbar look like Dia's
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Thin chevron, reload and sidebar icons; buttons 35 apart in a 41-tall
+toolbar with a hairline below; no star, avatar or app menu buttons. The
+idle location bar shows "site / page title" over the omnibox, which
+takes over again on click or ⌘L.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/vector_icons/BUILD.gn              |   5 +
+ chrome/app/vector_icons/open_arc_back.icon    |  10 ++
+ chrome/app/vector_icons/open_arc_forward.icon |  10 ++
+ chrome/app/vector_icons/open_arc_reload.icon  |  12 ++
+ chrome/app/vector_icons/open_arc_sidebar.icon |  17 +++
+ chrome/app/vector_icons/open_arc_stop.icon    |  10 ++
+ .../browser/ui/color/open_arc_color_mixer.cc  |  27 ++++-
+ .../bookmark_page_action_controller.cc        |   4 +-
+ chrome/browser/ui/views/location_bar/BUILD.gn |   3 +
+ .../views/location_bar/location_bar_view.cc   |  22 ++++
+ .../ui/views/location_bar/location_bar_view.h |   7 ++
+ .../ui/views/open_arc/location_breadcrumb.cc  | 112 ++++++++++++++++++
+ .../ui/views/open_arc/location_breadcrumb.h   |  51 ++++++++
+ .../views/open_arc/sidebar_toggle_button.cc   |   2 +-
+ .../ui/views/toolbar/back_forward_button.cc   |  14 +--
+ .../browser/ui/views/toolbar/reload_button.cc |  16 +--
+ .../browser/ui/views/toolbar/toolbar_view.cc  |  18 ++-
+ 17 files changed, 303 insertions(+), 37 deletions(-)
+ create mode 100644 chrome/app/vector_icons/open_arc_back.icon
+ create mode 100644 chrome/app/vector_icons/open_arc_forward.icon
+ create mode 100644 chrome/app/vector_icons/open_arc_reload.icon
+ create mode 100644 chrome/app/vector_icons/open_arc_sidebar.icon
+ create mode 100644 chrome/app/vector_icons/open_arc_stop.icon
+ create mode 100644 chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/location_breadcrumb.h
+
+diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
+index de0c7446e1..96fca7a972 100644
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -233,6 +233,11 @@ aggregate_vector_icons("chrome_vector_icons") {
+     "new_window_old.icon",
+     "notes.icon",
+     "notes_old.icon",
++    "open_arc_back.icon",
++    "open_arc_forward.icon",
++    "open_arc_reload.icon",
++    "open_arc_sidebar.icon",
++    "open_arc_stop.icon",
+     "open_in_browser.icon",
+     "open_in_browser_old.icon",
+     "open_in_full.icon",
+diff --git a/chrome/app/vector_icons/open_arc_back.icon b/chrome/app/vector_icons/open_arc_back.icon
+new file mode 100644
+index 0000000000..25b441f471
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_back.icon
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 20,
++STROKE, 1.1f,
++MOVE_TO, 6.45f, 10,
++LINE_TO, 11.6f, 4.8f,
++MOVE_TO, 6.45f, 10,
++LINE_TO, 11.6f, 15.2f
+diff --git a/chrome/app/vector_icons/open_arc_forward.icon b/chrome/app/vector_icons/open_arc_forward.icon
+new file mode 100644
+index 0000000000..65e77510d1
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_forward.icon
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 20,
++STROKE, 1.1f,
++MOVE_TO, 13.55f, 10,
++LINE_TO, 8.4f, 4.8f,
++MOVE_TO, 13.55f, 10,
++LINE_TO, 8.4f, 15.2f
+diff --git a/chrome/app/vector_icons/open_arc_reload.icon b/chrome/app/vector_icons/open_arc_reload.icon
+new file mode 100644
+index 0000000000..b3deeccac5
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_reload.icon
+@@ -0,0 +1,12 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 20,
++STROKE, 1.1f,
++MOVE_TO, 10.3f, 6.5f,
++ARC_TO, 4.8f, 4.8f, 0, 1, 0, 15.1f, 11.3f,
++MOVE_TO, 9.8f, 3.6f,
++LINE_TO, 12.5f, 6.5f,
++MOVE_TO, 12.5f, 6.5f,
++LINE_TO, 9.8f, 9.3f
+diff --git a/chrome/app/vector_icons/open_arc_sidebar.icon b/chrome/app/vector_icons/open_arc_sidebar.icon
+new file mode 100644
+index 0000000000..06ca778aaf
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_sidebar.icon
+@@ -0,0 +1,17 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 20,
++STROKE, 1.1f,
++ROUND_RECT, 3.05f, 4.8f, 13.9f, 10.4f, 2,
++MOVE_TO, 7.5f, 4.8f,
++LINE_TO, 7.5f, 15.2f,
++NEW_PATH,
++STROKE, 0.9f,
++MOVE_TO, 4.5f, 6.1f,
++LINE_TO, 5.4f, 6.1f,
++MOVE_TO, 4.5f, 7.6f,
++LINE_TO, 5.4f, 7.6f,
++MOVE_TO, 4.5f, 9.25f,
++LINE_TO, 5.4f, 9.25f
+diff --git a/chrome/app/vector_icons/open_arc_stop.icon b/chrome/app/vector_icons/open_arc_stop.icon
+new file mode 100644
+index 0000000000..c78942e398
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_stop.icon
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 20,
++STROKE, 1.1f,
++MOVE_TO, 6, 6,
++LINE_TO, 14, 14,
++MOVE_TO, 14, 6,
++LINE_TO, 6, 14
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 09f6fe3457..3b7afca0a3 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -18,7 +18,10 @@ struct Palette {
+   SkColor sidebar_inactive;
+   SkColor sidebar_hover;
+   SkColor page;
+-  SkColor location_bar_hover;
++  SkColor toolbar_separator;
++  SkColor toolbar_icon;
++  SkColor toolbar_icon_disabled;
++  SkColor text_dimmed;
+ };
+ 
+ constexpr Palette kDark = {
+@@ -26,7 +29,10 @@ constexpr Palette kDark = {
+     .sidebar_inactive = SkColorSetRGB(0x34, 0x40, 0x49),
+     .sidebar_hover = SkColorSetRGB(0x46, 0x56, 0x62),
+     .page = SkColorSetRGB(0x1C, 0x26, 0x2E),
+-    .location_bar_hover = SkColorSetRGB(0x26, 0x31, 0x3A),
++    .toolbar_separator = SkColorSetRGB(0x33, 0x3D, 0x45),
++    .toolbar_icon = SkColorSetRGB(0xD5, 0xD6, 0xD7),
++    .toolbar_icon_disabled = SkColorSetRGB(0x7B, 0x7C, 0x7E),
++    .text_dimmed = SkColorSetRGB(0x74, 0x77, 0x7A),
+ };
+ 
+ constexpr Palette kLight = {
+@@ -34,7 +40,10 @@ constexpr Palette kLight = {
+     .sidebar_inactive = SkColorSetRGB(0xE4, 0xE9, 0xED),
+     .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+-    .location_bar_hover = SkColorSetRGB(0xEC, 0xF0, 0xF2),
++    .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
++    .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
++    .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
++    .text_dimmed = SkColorSetRGB(0x8A, 0x90, 0x96),
+ };
+ 
+ }  // namespace
+@@ -56,11 +65,17 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+ 
+   // The toolbar is part of the page area.
+   mixer[kColorToolbar] = {p.page};
+-  mixer[kColorToolbarContentAreaSeparator] = {p.page};
++  mixer[kColorToolbarContentAreaSeparator] = {p.toolbar_separator};
++  mixer[kColorToolbarButtonIcon] = {p.toolbar_icon};
++  mixer[kColorToolbarButtonIconHovered] = {p.toolbar_icon};
++  mixer[kColorToolbarButtonIconPressed] = {p.toolbar_icon};
++  mixer[kColorToolbarButtonIconInactive] = {p.toolbar_icon_disabled};
+ 
+-  // The location bar reads as text on the toolbar until hovered.
++  // The location bar reads as "site / title" text on the toolbar.
+   mixer[kColorLocationBarBackground] = {p.page};
+-  mixer[kColorLocationBarBackgroundHovered] = {p.location_bar_hover};
++  mixer[kColorLocationBarBackgroundHovered] = {p.page};
++  mixer[kColorOmniboxText] = {p.toolbar_icon};
++  mixer[kColorOmniboxTextDimmed] = {p.text_dimmed};
+ 
+   // Tabs: only the active one gets a background.
+   mixer[kColorTabBackgroundActiveFrameActive] = {p.page};
+diff --git a/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc b/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc
+index d8a3ab6a4b..9e26116c35 100644
+--- a/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc
++++ b/chrome/browser/ui/views/bookmarks/bookmark_page_action_controller.cc
+@@ -107,8 +107,10 @@ void BookmarkPageActionController::UpdatePageActionVisibility() {
+ }
+ 
+ bool BookmarkPageActionController::ShouldShowPageAction() const {
++  // Open Arc: like Dia, the location bar has no star; ⌘D still bookmarks.
++  constexpr bool kShowStar = false;
+   const auto& url = tab().GetContents()->GetLastCommittedURL();
+-  return browser_defaults::bookmarks_enabled &&
++  return kShowStar && browser_defaults::bookmarks_enabled &&
+          edit_bookmarks_enabled_.GetValue() && url.is_valid() && !IsNTPUrl(url);
+ }
+ 
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 01b29f2f28..59c6383718 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -85,6 +85,8 @@ source_set("impl") {
+   if (toolkit_views) {
+     public += [ "zoom_bubble_manager_views.h" ]
+     sources += [
++      "../open_arc/location_breadcrumb.cc",
++      "../open_arc/location_breadcrumb.h",
+       "content_setting_image_view.cc",
+       "custom_tab_bar_view.cc",
+       "lens_overlay_homework_page_action_controller.cc",
+@@ -173,6 +175,7 @@ source_set("impl") {
+       "//components/omnibox/browser",
+       "//components/omnibox/browser:vector_icons",
+       "//components/omnibox/common",
++      "//components/url_formatter",
+       "//components/performance_manager",
+       "//components/record_replay/core/browser",
+       "//components/record_replay/core/common",
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 5cc2f4fc7e..96c835ec6a 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -79,6 +79,7 @@
+ #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_base_content.h"
+ #include "chrome/browser/ui/views/omnibox/omnibox_popup_webui_content.h"
+ #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
++#include "chrome/browser/ui/views/open_arc/location_breadcrumb.h"
+ #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view_params.h"
+ #include "chrome/browser/ui/views/page_info/page_info_bubble_specification.h"
+@@ -505,6 +506,9 @@ void LocationBarView::Init() {
+   ai_mode_hint_label->SetVisible(false);
+   ai_mode_hint_label_ = AddChildView(std::move(ai_mode_hint_label));
+ 
++  // Added last so it paints over the omnibox.
++  breadcrumb_ = AddChildView(std::make_unique<open_arc::LocationBreadcrumb>());
++
+   // Initialize the location entry. We do this to avoid a black flash which is
+   // visible when the location entry has just been initialized.
+   Update(nullptr);
+@@ -1006,6 +1010,10 @@ void LocationBarView::Layout(PassKey) {
+     position_view(omnibox_additional_text_view_, omnibox_additional_text_width);
+   }
+ 
++  if (breadcrumb_->GetVisible()) {
++    breadcrumb_->SetBounds(0, 0, omnibox_view_->bounds().right(), height());
++  }
++
+   LayoutSuperclass<View>(this);
+ }
+ 
+@@ -2128,6 +2136,7 @@ void LocationBarView::OnChangedImpl(bool suppress_animations) {
+   // user text has been entered into the omnibox, so refresh the icon on
+   // changes.
+   RefreshAiModePageAction();
++  UpdateOpenArcBreadcrumb();
+ }
+ 
+ void LocationBarView::AnnounceAlert(const std::u16string& announcement) {
+@@ -2151,6 +2160,7 @@ void LocationBarView::OnOmniboxFocused() {
+   // The AI mode page action should only be visible when the omnibox
+   // is focused, so if there is a change in focus, refresh the icon.
+   RefreshAiModePageAction();
++  UpdateOpenArcBreadcrumb();
+ }
+ 
+ void LocationBarView::OpenOmniboxPopup(bool query_zps) {
+@@ -2173,6 +2183,18 @@ void LocationBarView::OnOmniboxBlurred() {
+   RefreshAiModePageAction();
+ 
+   location_icon_view_->Update(false, false);
++  UpdateOpenArcBreadcrumb();
++}
++
++void LocationBarView::UpdateOpenArcBreadcrumb() {
++  if (!breadcrumb_) {
++    return;
++  }
++  breadcrumb_->SetWebContents(GetWebContents());
++  const bool idle =
++      !omnibox_view_->HasFocus() &&
++      !GetOmniboxController()->edit_model()->user_input_in_progress();
++  breadcrumb_->SetVisible(idle && breadcrumb_->HasText());
+ }
+ 
+ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index c07599eb51..3163e51f8a 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -68,6 +68,10 @@ class Profile;
+ class SelectedKeywordView;
+ class PrefChangeRegistrar;
+ 
++namespace open_arc {
++class LocationBreadcrumb;
++}  // namespace open_arc
++
+ namespace page_actions {
+ class PageActionContainerView;
+ class PageActionController;
+@@ -277,6 +281,8 @@ class LocationBarView
+   void OnOmniboxFocused();
+   void OpenOmniboxPopup(bool query_zps = true);
+   void OnOmniboxBlurred();
++  // Open Arc: shows "site / title" over the omnibox while it's idle.
++  void UpdateOpenArcBreadcrumb();
+   // Returns true if Full WebUI Omnibox is enabled and ready to handle focus.
+   bool IsFullWebUiOmniboxReady() const;
+   // Returns whether the toolbar containing this location bar is visible.
+@@ -577,6 +583,7 @@ class LocationBarView
+   // An icon to the left of the edit field: the HTTPS lock, blank page icon,
+   // search icon, EV HTTPS bubble, etc.
+   raw_ptr<LocationIconView> location_icon_view_ = nullptr;
++  raw_ptr<open_arc::LocationBreadcrumb> breadcrumb_ = nullptr;
+ 
+   // Views to show inline autocompletion when an IME is active.  In this case,
+   // we shouldn't change the text or selection inside the OmniboxView itself,
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+new file mode 100644
+index 0000000000..4a198d2137
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -0,0 +1,112 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/location_breadcrumb.h"
++
++#include <algorithm>
++
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/common/webui_url_constants.h"
++#include "components/url_formatter/url_formatter.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/common/url_constants.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/text_elider.h"
++#include "ui/gfx/text_utils.h"
++#include "url/gurl.h"
++
++namespace open_arc {
++
++namespace {
++
++// The text starts this far in from the location bar's leading edge.
++constexpr int kLeadingPadding = 2;
++
++constexpr char16_t kSeparator[] = u" / ";
++
++std::u16string SiteForUrl(const GURL& url) {
++  if (url.SchemeIsHTTPOrHTTPS()) {
++    return base::UTF8ToUTF16(url_formatter::StripWWW(std::string(url.host())));
++  }
++  return url_formatter::FormatUrl(url);
++}
++
++}  // namespace
++
++LocationBreadcrumb::LocationBreadcrumb() {
++  SetCanProcessEventsWithinSubtree(false);
++}
++
++LocationBreadcrumb::~LocationBreadcrumb() = default;
++
++void LocationBreadcrumb::SetWebContents(content::WebContents* contents) {
++  if (contents != web_contents()) {
++    Observe(contents);
++  }
++  Refresh();
++}
++
++void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
++  const ui::ColorProvider* colors = GetColorProvider();
++  canvas->DrawColor(colors->GetColor(kColorLocationBarBackground));
++
++  const gfx::FontList font_list;
++  gfx::Rect bounds = GetContentsBounds();
++  bounds.Inset(gfx::Insets::TLBR(0, kLeadingPadding, 0, 0));
++
++  const std::u16string site =
++      gfx::ElideText(site_, font_list, bounds.width(), gfx::ELIDE_TAIL);
++  const int site_width =
++      std::min(gfx::GetStringWidth(site, font_list), bounds.width());
++  canvas->DrawStringRect(site, font_list, colors->GetColor(kColorOmniboxText),
++                         gfx::Rect(bounds.x(), bounds.y(), site_width,
++                                   bounds.height()));
++  if (title_.empty() || site_width >= bounds.width()) {
++    return;
++  }
++
++  gfx::Rect rest = bounds;
++  rest.Inset(gfx::Insets::TLBR(0, site_width, 0, 0));
++  const std::u16string tail =
++      gfx::ElideText(kSeparator + title_, font_list, rest.width(),
++                     gfx::ELIDE_TAIL);
++  canvas->DrawStringRect(tail, font_list,
++                         colors->GetColor(kColorOmniboxTextDimmed), rest);
++}
++
++void LocationBreadcrumb::PrimaryPageChanged(content::Page& page) {
++  Refresh();
++}
++
++void LocationBreadcrumb::TitleWasSet(content::NavigationEntry* entry) {
++  Refresh();
++}
++
++void LocationBreadcrumb::Refresh() {
++  site_.clear();
++  title_.clear();
++  if (content::WebContents* contents = web_contents()) {
++    const GURL& url = contents->GetVisibleURL();
++    const bool is_new_tab_page = url.SchemeIs(content::kChromeUIScheme) &&
++                                 url.host() == chrome::kChromeUINewTabHost;
++    if (url.is_valid() && !is_new_tab_page) {
++      site_ = SiteForUrl(url);
++      const std::u16string& title = contents->GetTitle();
++      if (title != site_ && title != base::UTF8ToUTF16(url.spec()) &&
++          title != url_formatter::FormatUrl(url)) {
++        title_ = title;
++      }
++    }
++  }
++  SchedulePaint();
++}
++
++BEGIN_METADATA(LocationBreadcrumb)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+new file mode 100644
+index 0000000000..92b608f685
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -0,0 +1,51 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_LOCATION_BREADCRUMB_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_LOCATION_BREADCRUMB_H_
++
++#include <string>
++
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++namespace open_arc {
++
++// Covers the unfocused location bar with "site / page title", the way Dia
++// shows the address. Clicks pass through to the omnibox underneath, which
++// then takes focus and this hides.
++class LocationBreadcrumb : public views::View,
++                           public content::WebContentsObserver {
++  METADATA_HEADER(LocationBreadcrumb, views::View)
++
++ public:
++  LocationBreadcrumb();
++  LocationBreadcrumb(const LocationBreadcrumb&) = delete;
++  LocationBreadcrumb& operator=(const LocationBreadcrumb&) = delete;
++  ~LocationBreadcrumb() override;
++
++  // Follows `contents`, which may be null, and refreshes the text.
++  void SetWebContents(content::WebContents* contents);
++
++  // Whether there's anything to show for the current page.
++  bool HasText() const { return !site_.empty(); }
++
++  // views::View:
++  void OnPaint(gfx::Canvas* canvas) override;
++
++ private:
++  // content::WebContentsObserver:
++  void PrimaryPageChanged(content::Page& page) override;
++  void TitleWasSet(content::NavigationEntry* entry) override;
++
++  void Refresh();
++
++  std::u16string site_;
++  std::u16string title_;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_LOCATION_BREADCRUMB_H_
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+index 2d555400c0..3d4ec184c6 100644
+--- a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
++++ b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+@@ -23,7 +23,7 @@ SidebarToggleButton::SidebarToggleButton(BrowserWindowInterface* browser)
+                                         base::Unretained(this))),
+       browser_(browser),
+       state_controller_(tabs::VerticalTabStripStateController::From(browser)) {
+-  SetVectorIcon(kDockToLeftIcon);
++  SetVectorIcon(kOpenArcSidebarIcon);
+   const std::u16string name =
+       l10n_util::GetStringUTF16(IDS_COLLAPSE_VERTICAL_TABS_TOOLTIP);
+   SetTooltipText(name);
+diff --git a/chrome/browser/ui/views/toolbar/back_forward_button.cc b/chrome/browser/ui/views/toolbar/back_forward_button.cc
+index a0e233868b..cd22aa2925 100644
+--- a/chrome/browser/ui/views/toolbar/back_forward_button.cc
++++ b/chrome/browser/ui/views/toolbar/back_forward_button.cc
+@@ -46,12 +46,7 @@ BackForwardButton::BackForwardButton(Direction direction,
+   SetTriggerableEventFlags(ui::EF_LEFT_MOUSE_BUTTON |
+                            ui::EF_MIDDLE_MOUSE_BUTTON);
+   if (direction == Direction::kBack) {
+-    SetVectorIcons(features::IsRoundedIconsEnabled()
+-                       ? vector_icons::kArrowBackIcon
+-                       : vector_icons::kBackArrowChromeRefreshOldIcon,
+-                   features::IsRoundedIconsEnabled()
+-                       ? vector_icons::kArrowBackIcon
+-                       : kBackArrowTouchOldIcon);
++    SetVectorIcons(kOpenArcBackIcon, kOpenArcBackIcon);
+     SetTooltipText(l10n_util::GetStringUTF16(IDS_TOOLTIP_BACK));
+     GetViewAccessibility().SetName(l10n_util::GetStringUTF16(IDS_ACCNAME_BACK));
+     GetViewAccessibility().SetDescription(
+@@ -60,12 +55,7 @@ BackForwardButton::BackForwardButton(Direction direction,
+     SetProperty(views::kElementIdentifierKey, kToolbarBackButtonElementId);
+     set_menu_identifier(kToolbarBackButtonMenuElementId);
+   } else {
+-    SetVectorIcons(features::IsRoundedIconsEnabled()
+-                       ? vector_icons::kArrowForwardIcon
+-                       : vector_icons::kForwardArrowChromeRefreshOldIcon,
+-                   features::IsRoundedIconsEnabled()
+-                       ? vector_icons::kArrowForwardIcon
+-                       : kForwardArrowTouchOldIcon);
++    SetVectorIcons(kOpenArcForwardIcon, kOpenArcForwardIcon);
+     SetTooltipText(l10n_util::GetStringUTF16(IDS_TOOLTIP_FORWARD));
+     GetViewAccessibility().SetName(
+         l10n_util::GetStringUTF16(IDS_ACCNAME_FORWARD));
+diff --git a/chrome/browser/ui/views/toolbar/reload_button.cc b/chrome/browser/ui/views/toolbar/reload_button.cc
+index c7476a8018..da1ea06824 100644
+--- a/chrome/browser/ui/views/toolbar/reload_button.cc
++++ b/chrome/browser/ui/views/toolbar/reload_button.cc
+@@ -65,18 +65,10 @@ ReloadButton::ReloadButton(Profile* profile,
+       metrics_recorder_(
+           profile ? std::make_unique<WaapUIMetricsRecorder>(profile) : nullptr),
+       command_updater_(command_updater),
+-      reload_icon_(features::IsRoundedIconsEnabled()
+-                       ? vector_icons::kRefreshIcon
+-                       : vector_icons::kReloadChromeRefreshOldIcon),
+-      reload_touch_icon_(features::IsRoundedIconsEnabled()
+-                             ? vector_icons::kRefreshIcon
+-                             : kReloadTouchOldIcon),
+-      stop_icon_(features::IsRoundedIconsEnabled()
+-                     ? kCloseIcon
+-                     : kNavigateStopChromeRefreshOldIcon),
+-      stop_touch_icon_(features::IsRoundedIconsEnabled()
+-                           ? kCloseIcon
+-                           : kNavigateStopTouchOldIcon),
++      reload_icon_(kOpenArcReloadIcon),
++      reload_touch_icon_(kOpenArcReloadIcon),
++      stop_icon_(kOpenArcStopIcon),
++      stop_touch_icon_(kOpenArcStopIcon),
+       double_click_timer_delay_(views::GetDoubleClickInterval()),
+       mode_switch_timer_delay_(base::Milliseconds(1350)),
+       metrics_dispatcher_(metrics_dispatcher) {
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 39dadf57f7..515415bf74 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -611,9 +611,9 @@ void ToolbarView::Init() {
+ 
+   if (!features::IsWebUIAvatarButtonEnabled()) {
+     avatar_ = AddChildView(std::make_unique<AvatarToolbarButton>(browser_));
+-    bool show_avatar_toolbar_button =
+-        AvatarToolbarButtonInterface::CanShowForProfile(browser_->GetProfile());
+-    avatar_->SetVisible(show_avatar_toolbar_button);
++    // Open Arc: like Dia, the toolbar has no profile button; the profile's
++    // name is shown atop the sidebar instead.
++    avatar_->SetVisible(false);
+   }
+ 
+   // Only manage the overflow button when there are at least some views
+@@ -635,6 +635,9 @@ void ToolbarView::Init() {
+         l10n_util::GetStringUTF16(IDS_APPMENU_TOOLTIP));
+     app_menu_button->SetID(VIEW_ID_APP_MENU);
+     app_menu_button_ = AddChildView(std::move(app_menu_button));
++    // Open Arc: like Dia, there's no app menu button; its commands are in the
++    // menu bar.
++    app_menu_button_->SetVisible(false);
+   }
+ 
+   if (base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks) &&
+@@ -1564,8 +1567,8 @@ views::View* ToolbarView::GetDefaultFocusableChild() {
+ }
+ 
+ void ToolbarView::InitLayout() {
+-  const int default_margin =
+-      GetLayoutConstant(LayoutConstant::kToolbarIconDefaultMargin);
++  // Open Arc: Dia spaces its toolbar buttons 35 apart.
++  const int default_margin = 1;
+   const int location_bar_margin =
+       GetLayoutConstant(LayoutConstant::kLocationBarMargin);
+ 
+@@ -1725,6 +1728,11 @@ void ToolbarView::LayoutCommon() {
+   // retain the default interior margin so that the Back button (or App Menu
+   // button) is not incorrectly shifted to the toolbar's edge. Layout is in
+   // logical / RTL-relative DIPs where `left()` is the leading edge.
++  // Open Arc: with vertical tabs the toolbar is Dia's height, 41.
++  if (should_display_vertical_tabs_) {
++    interior_margin.set_top(4).set_left(4).set_bottom(3);
++  }
++
+   if (!should_display_vertical_tabs_) {
+     if (is_leading_contextual_tasks_visible) {
+       interior_margin.set_left(0);
