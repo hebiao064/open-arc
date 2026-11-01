@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 31 Oct 2026 20:31:45 -0700
+Subject: [PATCH] Keep Open Arc's profile apart from Chromium's
+
+Unbranded Mac builds store their profile in Application Support/Chromium,
+so Open Arc and a plain Chromium build shared one profile and could not
+run at the same time. Use Application Support/Open Arc Browser instead.
+"Open Arc" is already used by the old Electron app.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/common/chrome_paths_mac.mm | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/common/chrome_paths_mac.mm b/chrome/common/chrome_paths_mac.mm
+index 6829c9cb92..25beacaec6 100644
+--- a/chrome/common/chrome_paths_mac.mm
++++ b/chrome/common/chrome_paths_mac.mm
+@@ -37,7 +37,8 @@
+ #elif BUILDFLAG(GOOGLE_CHROME_BRANDING)
+       product_dir_name = "Google/Chrome";
+ #else
+-      product_dir_name = "Chromium";
++      // "Open Arc" is taken by the old Electron app's data.
++      product_dir_name = "Open Arc Browser";
+ #endif
+     }
+ 
+@@ -51,7 +52,7 @@
+ // ~/Library/Application Support that should hold the product application
+ // data. This can be overridden by setting the CrProductDirName key in the
+ // outer browser .app's Info.plist. The default is "Google/Chrome" for
+-// officially-branded builds, and "Chromium" for unbranded builds. For the
++// officially-branded builds, and "Open Arc Browser" for unbranded builds. For the
+ // official canary channel, the Info.plist will have CrProductDirName set
+ // to "Google/Chrome Canary".
+ std::string ProductDirName() {
