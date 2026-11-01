@@ -1,0 +1,11 @@
+Call the browser Open Arc in its user-visible strings
+
+Replaces the product name in chromium_strings.grd and
+settings_chromium_strings.grdp, leaving "The Chromium Authors" and
+ChromiumOS alone. Translations follow: each affected .xtb entry gets the
+new message fingerprint and the new name.
+
+Generated with open-arc/chromium/tools/rebrand_strings.py.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+

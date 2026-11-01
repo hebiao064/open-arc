@@ -43,6 +43,10 @@ On a 16 GB Mac, keep parallel compiles at 8 or fewer (`JOBS=8`, the default). Mo
 3. Commit in `chromium/src`, one commit per logical change. Amend or reorder commits to keep the history tidy.
 4. Run `scripts/export.sh` to write the commits to `patches/`, then commit the patch files in this repository.
 
+## The string rename
+
+Renaming "Chromium" to "Open Arc" in user-visible strings touches every translation file, so it isn't kept as a patch. `tools/rebrand_strings.py` makes the change and `apply.sh` runs it after the patches, as the last commit on the branch; `export.sh` leaves that commit out. Change the script, not the generated commit.
+
 ## Moving to a newer Chromium
 
 1. Put the new commit in `CHROMIUM_REVISION`.

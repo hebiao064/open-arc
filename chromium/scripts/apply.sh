@@ -14,4 +14,8 @@ git checkout -q -B "$BRANCH" "$BASE"
 shopt -s nullglob
 patches=("$PATCHES"/*.patch)
 if ((${#patches[@]})); then git am -q --3way "${patches[@]}"; fi
-echo "Applied ${#patches[@]} patches onto $(git rev-parse --short "$BASE")."
+# The string rename touches every translation file, so it is regenerated rather
+# than kept as a patch.
+python3 "$OPEN_ARC_DIR/chromium/tools/rebrand_strings.py"
+git commit -q -a -F "$OPEN_ARC_DIR/chromium/tools/rebrand_strings_commit.txt"
+echo "Applied ${#patches[@]} patches and the string rename onto $(git rev-parse --short "$BASE")."
