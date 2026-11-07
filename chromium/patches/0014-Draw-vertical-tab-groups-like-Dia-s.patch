@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 21:25:04 -0800
+Subject: [PATCH] Draw vertical tab groups like Dia's
+
+The group row is an icon, the bold group name and a small chevron, with
+no colored background; grouped tabs are indented by 16 without a group
+line, and the row's spacing matches Dia's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/vector_icons/BUILD.gn              |  3 +
+ .../vector_icons/open_arc_chevron_down.icon   |  9 +++
+ .../vector_icons/open_arc_chevron_right.icon  |  9 +++
+ .../app/vector_icons/open_arc_tab_group.icon  | 12 ++++
+ chrome/browser/ui/color/chrome_color_id.h     |  1 +
+ .../browser/ui/color/open_arc_color_mixer.cc  |  5 ++
+ .../tabs/common/tab_group_header_view.cc      | 68 ++++++++++++++++++-
+ .../views/tabs/common/tab_group_header_view.h |  5 ++
+ .../ui/views/tabs/common/tab_group_view.h     |  3 +-
+ .../common/tab_group_view_vertical_layout.cc  | 14 ++--
+ 10 files changed, 123 insertions(+), 6 deletions(-)
+ create mode 100644 chrome/app/vector_icons/open_arc_chevron_down.icon
+ create mode 100644 chrome/app/vector_icons/open_arc_chevron_right.icon
+ create mode 100644 chrome/app/vector_icons/open_arc_tab_group.icon
+
+diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
+index 96fca7a972..03240cc9d8 100644
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -234,10 +234,13 @@ aggregate_vector_icons("chrome_vector_icons") {
+     "notes.icon",
+     "notes_old.icon",
+     "open_arc_back.icon",
++    "open_arc_chevron_down.icon",
++    "open_arc_chevron_right.icon",
+     "open_arc_forward.icon",
+     "open_arc_reload.icon",
+     "open_arc_sidebar.icon",
+     "open_arc_stop.icon",
++    "open_arc_tab_group.icon",
+     "open_in_browser.icon",
+     "open_in_browser_old.icon",
+     "open_in_full.icon",
+diff --git a/chrome/app/vector_icons/open_arc_chevron_down.icon b/chrome/app/vector_icons/open_arc_chevron_down.icon
+new file mode 100644
+index 0000000000..deb79f10bb
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_chevron_down.icon
+@@ -0,0 +1,9 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 10,
++STROKE, 1.2f,
++MOVE_TO, 1.2f, 3.2f,
++LINE_TO, 5, 6.8f,
++LINE_TO, 8.8f, 3.2f
+diff --git a/chrome/app/vector_icons/open_arc_chevron_right.icon b/chrome/app/vector_icons/open_arc_chevron_right.icon
+new file mode 100644
+index 0000000000..1d80d743d2
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_chevron_right.icon
+@@ -0,0 +1,9 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 10,
++STROKE, 1.2f,
++MOVE_TO, 3.2f, 1.2f,
++LINE_TO, 6.8f, 5,
++LINE_TO, 3.2f, 8.8f
+diff --git a/chrome/app/vector_icons/open_arc_tab_group.icon b/chrome/app/vector_icons/open_arc_tab_group.icon
+new file mode 100644
+index 0000000000..152da54284
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_tab_group.icon
+@@ -0,0 +1,12 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 16,
++ROUND_RECT, 2, 5.5f, 12, 8.5f, 2,
++NEW_PATH,
++STROKE, 1.2f,
++MOVE_TO, 3.6f, 3.5f,
++LINE_TO, 12.4f, 3.5f,
++MOVE_TO, 5.2f, 1.8f,
++LINE_TO, 10.8f, 1.8f
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index be59a653fc..60bcebc45d 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -478,6 +478,7 @@
+   E_CPONLY(kColorOpenArcPinnedTab) \
+   E_CPONLY(kColorOpenArcPinnedTabHovered) \
+   E_CPONLY(kColorOpenArcPinnedTabOutline) \
++  E_CPONLY(kColorOpenArcSidebarIcon) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 85cc186feb..5ff5e3d516 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -29,6 +29,7 @@ struct Palette {
+   SkColor pinned_tab;
+   SkColor pinned_tab_hovered;
+   SkColor pinned_tab_outline;
++  SkColor sidebar_icon;
+   SkColor toolbar_separator;
+   SkColor toolbar_icon;
+   SkColor toolbar_icon_disabled;
+@@ -50,6 +51,7 @@ constexpr Palette kDark = {
+     .pinned_tab = SkColorSetA(SK_ColorWHITE, 0x1B),
+     .pinned_tab_hovered = SkColorSetA(SK_ColorWHITE, 0x28),
+     .pinned_tab_outline = SkColorSetA(SK_ColorWHITE, 0x28),
++    .sidebar_icon = SkColorSetRGB(0x9B, 0xA2, 0xA8),
+     .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
+     .toolbar_icon = SkColorSetRGB(0xCD, 0xCD, 0xCE),
+     .toolbar_icon_disabled = SkColorSetRGB(0x68, 0x69, 0x6B),
+@@ -70,6 +72,7 @@ constexpr Palette kLight = {
+     .pinned_tab = SkColorSetA(SK_ColorBLACK, 0x0A),
+     .pinned_tab_hovered = SkColorSetA(SK_ColorBLACK, 0x14),
+     .pinned_tab_outline = SkColorSetA(SK_ColorBLACK, 0x1F),
++    .sidebar_icon = SkColorSetRGB(0x6B, 0x74, 0x7C),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+     .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
+     .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
+@@ -88,6 +91,7 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   defaults[kColorOpenArcPinnedTabHovered] = {
+       kColorTabBackgroundInactiveHoverFrameActive};
+   defaults[kColorOpenArcPinnedTabOutline] = {kColorVerticalTabPinnedOutline};
++  defaults[kColorOpenArcSidebarIcon] = {kColorTabForegroundInactiveFrameActive};
+ 
+   if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
+       key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
+@@ -132,6 +136,7 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOpenArcPinnedTab] = {p.pinned_tab};
+   mixer[kColorOpenArcPinnedTabHovered] = {p.pinned_tab_hovered};
+   mixer[kColorOpenArcPinnedTabOutline] = {p.pinned_tab_outline};
++  mixer[kColorOpenArcSidebarIcon] = {p.sidebar_icon};
+ 
+   // The new tab button is a plain row.
+   mixer[kColorNewTabButtonCRBackgroundFrameActive] = {p.sidebar};
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+index 9e6a5d18dc..12bf494cb5 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -36,6 +36,8 @@
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/color_utils.h"
++#include "ui/gfx/font.h"
++#include "ui/gfx/font_list.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/animation/ink_drop.h"
+ #include "ui/views/background.h"
+@@ -144,6 +146,9 @@ TabGroupHeaderView::TabGroupHeaderView(
+       delegate_(delegate),
+       orientation_(orientation),
+       tab_group_visual_data_(*tab_group_visual_data),
++      open_arc_icon_(orientation == TabStripOrientation::kVertical
++                         ? AddChildView(std::make_unique<views::ImageView>())
++                         : nullptr),
+       sync_icon_(AddChildView(std::make_unique<views::ImageView>())),
+       group_header_label_(
+           AddChildView(std::make_unique<TabGroupHeaderLabel>())),
+@@ -213,6 +218,36 @@ TabGroupHeaderView::TabGroupHeaderView(
+     collapse_icon_->SetVisible(!delegate_->IsGroupFocused());
+   }
+ 
++  // Open Arc: Dia's group rows read "icon  Title ⌄", spaced like tab rows.
++  if (orientation_ == TabStripOrientation::kVertical) {
++    constexpr int kOpenArcGap = 7;
++    // The chevron icon has its own inset.
++    constexpr int kOpenArcChevronGap = 5;
++    open_arc_icon_->SetCanProcessEventsWithinSubtree(false);
++    open_arc_icon_->SetProperty(views::kMarginsKey,
++                                gfx::Insets::TLBR(0, 0, 0, kOpenArcGap));
++    group_header_label_->SetFontList(
++        gfx::FontList().DeriveWithWeight(gfx::Font::Weight::BOLD));
++    group_header_label_->SetProperty(
++        views::kFlexBehaviorKey,
++        views::FlexSpecification(
++            views::LayoutOrientation::kHorizontal,
++            views::MinimumFlexSizeRule::kScaleToMinimumSnapToZero,
++            views::MaximumFlexSizeRule::kPreferred,
++            /*adjust_height_for_width=*/false,
++            views::MinimumFlexSizeRule::kScaleToZero)
++            .WithOrder(2));
++    collapse_icon_->SetHorizontalAlignment(
++        views::ImageViewBase::Alignment::kLeading);
++    collapse_icon_->SetProperty(views::kMarginsKey,
++                                gfx::Insets::TLBR(0, kOpenArcChevronGap, 0, 0));
++    if (editor_bubble_button_) {
++      // Keeps the editor button at the trailing edge.
++      editor_bubble_button_->SetProperty(
++          views::kMarginsKey, gfx::Insets::TLBR(0, kOpenArcGap, 0, 0));
++    }
++  }
++
+   sync_icon_->SetProperty(views::kMarginsKey,
+                           gfx::Insets::TLBR(0, 0, 0, kSyncIconLabelPadding));
+   attention_indicator_->SetProperty(
+@@ -653,7 +688,11 @@ void TabGroupHeaderView::UpdateColors() {
+     return;
+   }
+   const SkColor background_color = GetBackgroundColor();
+-  const SkColor foreground_color = GetForegroundColor();
++  const bool open_arc_row = IsOpenArcRow();
++  const SkColor foreground_color =
++      open_arc_row ? GetColorProvider()->GetColor(
++                         kColorTabForegroundActiveFrameActive)
++                   : GetForegroundColor();
+ 
+   // Update label.
+   group_header_label_->SetEnabledColor(foreground_color);
+@@ -699,6 +738,28 @@ void TabGroupHeaderView::UpdateColors() {
+   // Update background.
+   SetBackground(
+       views::CreateRoundedRectBackground(background_color, GetCornerRadii()));
++
++  if (open_arc_icon_) {
++    open_arc_icon_->SetVisible(open_arc_row);
++  }
++  if (open_arc_row) {
++    const SkColor icon_color =
++        GetColorProvider()->GetColor(kColorOpenArcSidebarIcon);
++    open_arc_icon_->SetImage(
++        ui::ImageModel::FromVectorIcon(kOpenArcTabGroupIcon, icon_color,
++                                       kIconSize));
++    constexpr int kOpenArcChevronSize = 10;
++    collapse_icon_->SetImage(ui::ImageModel::FromVectorIcon(
++        tab_group_visual_data_.is_collapsed() ? kOpenArcChevronRightIcon
++                                              : kOpenArcChevronDownIcon,
++        icon_color, kOpenArcChevronSize));
++    SetBackground(nullptr);
++  }
++}
++
++bool TabGroupHeaderView::IsOpenArcRow() const {
++  return orientation_ == TabStripOrientation::kVertical &&
++         !delegate_->IsGroupFocused();
+ }
+ 
+ void TabGroupHeaderView::UpdateEditorBubbleButtonVisibility(
+@@ -795,6 +856,11 @@ int TabGroupHeaderView::GetHorizontalInset() const {
+ }
+ 
+ gfx::Insets TabGroupHeaderView::GetHeaderInsets() const {
++  if (IsOpenArcRow()) {
++    // Open Arc: the icon lines up with the tab rows' favicons.
++    constexpr int kOpenArcInset = 9;
++    return gfx::Insets::VH(0, kOpenArcInset);
++  }
+   if (orientation_ == TabStripOrientation::kHorizontal &&
+       delegate_->IsGroupFocused()) {
+     return TabGroupStyle::GetInsetsForFocusedHeaderChip();
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.h b/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+index 1645b25292..3c236cffc7 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+@@ -145,6 +145,9 @@ class TabGroupHeaderView : public views::FlexLayoutView,
+ 
+   int GetCornerRadius() const;
+   gfx::RoundedCornersF GetCornerRadii() const;
++  // Open Arc: whether this is a vertical group row drawn like Dia's: icon,
++  // bold title and chevron, with no background.
++  bool IsOpenArcRow() const;
+   int GetHorizontalInset() const;
+   gfx::Insets GetHeaderInsets() const;
+ 
+@@ -158,6 +161,8 @@ class TabGroupHeaderView : public views::FlexLayoutView,
+   bool needs_attention_ = false;
+   bool is_shared_ = false;
+ 
++  // Open Arc: the group icon leading Dia-style vertical group rows.
++  const raw_ptr<views::ImageView> open_arc_icon_ = nullptr;
+   // The sync icon that is displayed in the tab group header of saved groups in
+   // the tabstrip.
+   const raw_ptr<views::ImageView> sync_icon_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.h b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+index a35969cde3..8f9c0b4508 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+@@ -37,7 +37,8 @@ class TabGroupView : public TabCollectionZOrderManager,
+   METADATA_HEADER(TabGroupView, TabCollectionZOrderManager)
+ 
+  public:
+-  static constexpr int kTabLeadingPadding = 10;
++  // Open Arc: Dia indents grouped tabs by 16.
++  static constexpr int kTabLeadingPadding = 16;
+ 
+   explicit TabGroupView(TabCollectionNode* collection_node);
+   TabGroupView(const TabGroupView&) = delete;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+index e720d5df81..924950ab8c 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -21,8 +21,9 @@ namespace {
+ constexpr int kTabVerticalPadding = 2;
+ constexpr int kGroupLineWidth = 2;
+ constexpr int kGroupLineCollapsedLeadingPadding = 6;
+-constexpr int kGroupHeaderHeight = 26;
+-constexpr int kGroupHeaderVerticalMargin = 4;
++// Open Arc: Dia's group rows are 30 tall, with no margin around them.
++constexpr int kGroupHeaderHeight = 30;
++constexpr int kGroupHeaderVerticalMargin = 0;
+ constexpr int kFocusedHeadersGap = 2;
+ }  // namespace
+ 
+@@ -87,8 +88,10 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+                                      TabGroupView().group_header_->GetVisible(),
+                                      header_bounds);
+ 
+-  height +=
+-      header_bounds.height() + kGroupHeaderVerticalMargin + kTabVerticalPadding;
++  // Open Arc: Dia leaves 3 between the group row and its first tab.
++  constexpr int kOpenArcHeaderBottomGap = 1;
++  height += header_bounds.height() + kGroupHeaderVerticalMargin +
++            kTabVerticalPadding + kOpenArcHeaderBottomGap;
+   width = std::max(width, header_bounds.width() + header_bounds.x());
+ 
+   // If the tab strip is not collapsed then the group line is below and left
+@@ -142,7 +145,10 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+   if (!children.empty()) {
+     group_line_bounds.set_height(height - group_line_bounds.y());
+   }
++  // Open Arc: like Dia, the indent alone shows which tabs are grouped.
+   const bool show_group_line =
++      tab_strip_collapse_state !=
++          tabs::VerticalTabStripCollapseState::kExpanded &&
+       !TabGroupView().IsGroupFocused() && !TabGroupView().is_collapsed();
+   if (TabGroupView().group_line_) {
+     layouts.child_layouts.emplace_back(TabGroupView().group_line_.get(),
