@@ -1,0 +1,634 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 23:52:09 -0800
+Subject: [PATCH] Add Dia's profile dots to the bottom of the sidebar
+
+With more than one profile, the bottom of the sidebar shows a dot for
+each, the current one lit, which switch to that profile's window, as do
+Control-1 through Control-9. A chevron next to them shows recent tabs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |   5 +
+ chrome/app/vector_icons/BUILD.gn              |   1 +
+ .../vector_icons/open_arc_recent_tabs.icon    |   9 +
+ .../browser/global_keyboard_shortcuts_mac.mm  |  13 ++
+ chrome/browser/ui/accelerator_table.cc        |   9 +
+ chrome/browser/ui/actions/chrome_action_id.h  |   9 +
+ chrome/browser/ui/browser_actions.cc          |  22 ++
+ .../browser/ui/browser_command_controller.cc  |   4 +
+ chrome/browser/ui/browser_commands.cc         |  24 ++
+ chrome/browser/ui/browser_commands.h          |   3 +
+ chrome/browser/ui/color/chrome_color_id.h     |   2 +
+ .../browser/ui/color/open_arc_color_mixer.cc  |  11 +
+ chrome/browser/ui/views/frame/BUILD.gn        |   6 +-
+ .../frame/vertical_tab_strip_region_view.cc   |   5 +
+ .../ui/views/open_arc/sidebar_footer.cc       | 209 ++++++++++++++++++
+ .../ui/views/open_arc/sidebar_footer.h        |  67 ++++++
+ 16 files changed, 398 insertions(+), 1 deletion(-)
+ create mode 100644 chrome/app/vector_icons/open_arc_recent_tabs.icon
+ create mode 100644 chrome/browser/ui/views/open_arc/sidebar_footer.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/sidebar_footer.h
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 32097f0b7c..51653667fc 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -127,6 +127,11 @@
+ #define IDC_GROUP_UNGROUPED_TABS      34105
+ #define IDC_ADD_NEW_TAB_RECENT_GROUP  34107
+ 
++// Open Arc: switch to the first through ninth profile, like Dia's
++// Control-1 through Control-9.
++#define IDC_SWITCH_TO_PROFILE_1       34110
++#define IDC_SWITCH_TO_PROFILE_LAST    34118
++
+ // Page-related commands
+ #define IDC_BOOKMARK_THIS_TAB           35000
+ #define IDC_BOOKMARK_ALL_TABS           35001
+diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
+index 286b2f396e..6bcc248e60 100644
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -238,6 +238,7 @@ aggregate_vector_icons("chrome_vector_icons") {
+     "open_arc_chevron_right.icon",
+     "open_arc_close.icon",
+     "open_arc_forward.icon",
++    "open_arc_recent_tabs.icon",
+     "open_arc_reload.icon",
+     "open_arc_sidebar.icon",
+     "open_arc_stop.icon",
+diff --git a/chrome/app/vector_icons/open_arc_recent_tabs.icon b/chrome/app/vector_icons/open_arc_recent_tabs.icon
+new file mode 100644
+index 0000000000..dc0cded9a2
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_recent_tabs.icon
+@@ -0,0 +1,9 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 14,
++STROKE, 1.4f,
++MOVE_TO, 2.3f, 4.4f,
++LINE_TO, 7, 9.1f,
++LINE_TO, 11.7f, 4.4f
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index fa0bd9fa72..f338d82e06 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -223,6 +223,19 @@ CommandForKeyEventResult CommandForKeyEvent(NSEvent* event) {
+       return ShortcutCommand(IDC_FOCUS_PREVIOUS_SPLIT);
+     }
+   }
++  // Open Arc: Dia's Control-1 through Control-9 switch profiles.
++  if (modifiers == NSEventModifierFlagControl) {
++    constexpr int kDigitKeyCodes[] = {
++        kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
++        kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9};
++    int command = IDC_SWITCH_TO_PROFILE_1;
++    for (const int key_code : kDigitKeyCodes) {
++      if (event.keyCode == key_code) {
++        return ShortcutCommand(command);
++      }
++      ++command;
++    }
++  }
+ 
+   int cmdNum = MenuCommandForKeyEvent(event);
+   if (cmdNum != NO_COMMAND)
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+index 65bdce35c7..cde40451ba 100644
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -357,6 +357,15 @@ constexpr int kReservedCommandIds[] = {
+     // Open Arc: like switching tabs, switching splits beats the page.
+     IDC_FOCUS_NEXT_SPLIT,
+     IDC_FOCUS_PREVIOUS_SPLIT,
++    IDC_SWITCH_TO_PROFILE_1,
++    IDC_SWITCH_TO_PROFILE_1 + 1,
++    IDC_SWITCH_TO_PROFILE_1 + 2,
++    IDC_SWITCH_TO_PROFILE_1 + 3,
++    IDC_SWITCH_TO_PROFILE_1 + 4,
++    IDC_SWITCH_TO_PROFILE_1 + 5,
++    IDC_SWITCH_TO_PROFILE_1 + 6,
++    IDC_SWITCH_TO_PROFILE_1 + 7,
++    IDC_SWITCH_TO_PROFILE_LAST,
+     IDC_CYCLE_TO_NEXT_TAB,
+     IDC_CYCLE_TO_PREV_TAB,
+     IDC_EXIT,
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index fd8efbaa17..37c5b75aaf 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -391,6 +391,15 @@
+   E(kActionFocusPreviousSplit, IDC_FOCUS_PREVIOUS_SPLIT) \
+   E(kActionCopyUrlAsMarkdown, IDC_COPY_URL_AS_MARKDOWN) \
+   E(kActionCloseUnpinnedTabs, IDC_CLOSE_UNPINNED_TABS) \
++  E(kActionSwitchToProfile1, IDC_SWITCH_TO_PROFILE_1 + 0) \
++  E(kActionSwitchToProfile2, IDC_SWITCH_TO_PROFILE_1 + 1) \
++  E(kActionSwitchToProfile3, IDC_SWITCH_TO_PROFILE_1 + 2) \
++  E(kActionSwitchToProfile4, IDC_SWITCH_TO_PROFILE_1 + 3) \
++  E(kActionSwitchToProfile5, IDC_SWITCH_TO_PROFILE_1 + 4) \
++  E(kActionSwitchToProfile6, IDC_SWITCH_TO_PROFILE_1 + 5) \
++  E(kActionSwitchToProfile7, IDC_SWITCH_TO_PROFILE_1 + 6) \
++  E(kActionSwitchToProfile8, IDC_SWITCH_TO_PROFILE_1 + 7) \
++  E(kActionSwitchToProfile9, IDC_SWITCH_TO_PROFILE_1 + 8) \
+   E(kActionFederation) \
+   E(kActionGlicContextualCueing) \
+   E(kActionGlicTogglePin, IDC_GLIC_TOGGLE_PIN) \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index bf3551ff01..71e7484e42 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -2733,6 +2733,28 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           .SetActionId(kActionCloseUnpinnedTabs)
+           .Build());
+ 
++  // Open Arc: Dia's Control-1 through Control-9 switch profiles.
++  constexpr actions::ActionId kSwitchToProfileActions[] = {
++      kActionSwitchToProfile1, kActionSwitchToProfile2,
++      kActionSwitchToProfile3, kActionSwitchToProfile4,
++      kActionSwitchToProfile5, kActionSwitchToProfile6,
++      kActionSwitchToProfile7, kActionSwitchToProfile8,
++      kActionSwitchToProfile9};
++  size_t i = 0;
++  for (const actions::ActionId action_id : kSwitchToProfileActions) {
++    root_action_item_->AddChild(
++        actions::ActionItem::Builder(
++            base::BindRepeating(
++                [](BrowserWindowInterface* bwi, size_t index,
++                   actions::ActionItem* item,
++                   actions::ActionInvocationContext context) {
++                  chrome::SwitchToProfileAt(bwi, index);
++                },
++                bwi, i++))
++            .SetActionId(action_id)
++            .Build());
++  }
++
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+           base::BindRepeating(
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 1b3e6f640a..b5cfb521db 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -2095,6 +2095,10 @@ void BrowserCommandController::InitCommandState() {
+                                          normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_CLOSE_UNPINNED_TABS,
+                                          normal_window);
++  for (int id = IDC_SWITCH_TO_PROFILE_1; id <= IDC_SWITCH_TO_PROFILE_LAST;
++       ++id) {
++    command_updater_->UpdateCommandEnabled(id, normal_window);
++  }
+ 
+   const bool enable_tab_search_commands =
+       browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL;
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 0ae73cbf1d..067845362b 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -49,6 +49,10 @@
+ #include "chrome/browser/media/router/media_router_feature.h"
+ #include "chrome/browser/prefs/incognito_mode_prefs.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
+ #include "chrome/browser/reading_list/reading_list_model_factory.h"
+ #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
+ #include "chrome/browser/search/search.h"
+@@ -1886,6 +1890,26 @@ void CloseUnpinnedTabs(BrowserWindowInterface* browser) {
+   }
+ }
+ 
++void SwitchToProfileAt(BrowserWindowInterface* browser, size_t index) {
++  ProfileManager* const manager = g_browser_process->profile_manager();
++  if (!manager) {
++    return;
++  }
++  std::vector<ProfileAttributesEntry*> entries =
++      manager->GetProfileAttributesStorage()
++          .GetAllProfilesAttributesSortedForDisplay();
++  std::erase_if(entries, [](const ProfileAttributesEntry* entry) {
++    return entry->IsOmitted();
++  });
++  if (index >= entries.size() ||
++      entries[index]->GetPath() ==
++          browser->GetProfile()->GetOriginalProfile()->GetPath()) {
++    return;
++  }
++  profiles::SwitchToProfile(entries[index]->GetPath(),
++                            /*always_create=*/false);
++}
++
+ void AddNewTabToGroup(BrowserWindowInterface* browser) {
+   if (!browser->GetTabStripModel()->SupportsTabGroups()) {
+     return;
+diff --git a/chrome/browser/ui/browser_commands.h b/chrome/browser/ui/browser_commands.h
+index 4961df5162..1bd9da31ed 100644
+--- a/chrome/browser/ui/browser_commands.h
++++ b/chrome/browser/ui/browser_commands.h
+@@ -208,6 +208,9 @@ void FocusAdjacentSplit(BrowserWindowInterface* browser, bool forward);
+ void CopyURLAsMarkdown(BrowserWindowInterface* browser);
+ // Closes all of the window's unpinned tabs, leaving a new tab.
+ void CloseUnpinnedTabs(BrowserWindowInterface* browser);
++// Switches to the profile at `index` in the profile picker's order, if there
++// is one and it isn't `browser`'s.
++void SwitchToProfileAt(BrowserWindowInterface* browser, size_t index);
+ 
+ // Tab group commands
+ // These values are persisted to logs. Entries should not be renumbered
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index 60bcebc45d..97af9e9360 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -479,6 +479,8 @@
+   E_CPONLY(kColorOpenArcPinnedTabHovered) \
+   E_CPONLY(kColorOpenArcPinnedTabOutline) \
+   E_CPONLY(kColorOpenArcSidebarIcon) \
++  E_CPONLY(kColorOpenArcSidebarFooterIcon) \
++  E_CPONLY(kColorOpenArcProfileDot) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 41a5acdd8f..b00a004ff0 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -31,6 +31,8 @@ struct Palette {
+   SkColor pinned_tab_hovered;
+   SkColor pinned_tab_outline;
+   SkColor sidebar_icon;
++  SkColor sidebar_footer_icon;
++  SkColor profile_dot;
+   SkColor search_box;
+   SkColor search_box_outline;
+   SkColor search_box_text;
+@@ -63,6 +65,8 @@ constexpr Palette kDark = {
+     .pinned_tab_hovered = SkColorSetA(SK_ColorWHITE, 0x28),
+     .pinned_tab_outline = SkColorSetA(SK_ColorWHITE, 0x28),
+     .sidebar_icon = SkColorSetRGB(0x9B, 0xA2, 0xA8),
++    .sidebar_footer_icon = SkColorSetRGB(0x5D, 0x69, 0x71),
++    .profile_dot = SkColorSetRGB(0xE1, 0xE3, 0xE4),
+     .search_box = SkColorSetRGB(0x2D, 0x2D, 0x2D),
+     .search_box_outline = SkColorSetRGB(0x45, 0x47, 0x49),
+     .search_box_text = SkColorSetRGB(0xE3, 0xE3, 0xE3),
+@@ -94,6 +98,8 @@ constexpr Palette kLight = {
+     .pinned_tab_hovered = SkColorSetA(SK_ColorBLACK, 0x14),
+     .pinned_tab_outline = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .sidebar_icon = SkColorSetRGB(0x6B, 0x74, 0x7C),
++    .sidebar_footer_icon = SkColorSetRGB(0x9A, 0xA4, 0xAC),
++    .profile_dot = SkColorSetRGB(0x3C, 0x43, 0x49),
+     .search_box = SK_ColorWHITE,
+     .search_box_outline = SkColorSetRGB(0xD5, 0xD9, 0xDD),
+     .search_box_text = SkColorSetRGB(0x1F, 0x23, 0x28),
+@@ -123,6 +129,9 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+       kColorTabBackgroundInactiveHoverFrameActive};
+   defaults[kColorOpenArcPinnedTabOutline] = {kColorVerticalTabPinnedOutline};
+   defaults[kColorOpenArcSidebarIcon] = {kColorTabForegroundInactiveFrameActive};
++  defaults[kColorOpenArcSidebarFooterIcon] = {
++      kColorTabForegroundInactiveFrameActive};
++  defaults[kColorOpenArcProfileDot] = {kColorTabForegroundActiveFrameActive};
+ 
+   if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
+       key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
+@@ -191,6 +200,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOpenArcPinnedTabHovered] = {p.pinned_tab_hovered};
+   mixer[kColorOpenArcPinnedTabOutline] = {p.pinned_tab_outline};
+   mixer[kColorOpenArcSidebarIcon] = {p.sidebar_icon};
++  mixer[kColorOpenArcSidebarFooterIcon] = {p.sidebar_footer_icon};
++  mixer[kColorOpenArcProfileDot] = {p.profile_dot};
+ 
+   // The new tab page: a single search box on the page color.
+   mixer[kColorNewTabPageBackground] = {p.page};
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 2b2d651ef9..78f14cff7a 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -526,7 +526,11 @@ source_set("horizontal_tab_strip_region_view") {
+ 
+ source_set("vertical_tab_strip_region_view") {
+   public = [ "vertical_tab_strip_region_view.h" ]
+-  sources = [ "vertical_tab_strip_region_view.cc" ]
++  sources = [
++    "../open_arc/sidebar_footer.cc",
++    "../open_arc/sidebar_footer.h",
++    "vertical_tab_strip_region_view.cc",
++  ]
+   if (is_mac) {
+     sources += [
+       "../open_arc/traffic_lights_mac.h",
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index d20a72f633..74b4946c9f 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -44,6 +44,7 @@
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+ #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
+ #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
++#include "chrome/browser/ui/views/open_arc/sidebar_footer.h"
+ #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+@@ -201,6 +202,10 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   gemini_button_ =
+       content_area_view_->AddChildView(std::make_unique<views::View>());
+ 
++  // Open Arc: Dia's profile dots and recent tabs button.
++  content_area_view_->AddChildView(
++      std::make_unique<open_arc::SidebarFooter>(browser_view->browser()));
++
+   // Views that go into the content area above
+   // --------------
+ 
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_footer.cc b/chrome/browser/ui/views/open_arc/sidebar_footer.cc
+new file mode 100644
+index 0000000000..53d123514b
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/sidebar_footer.cc
+@@ -0,0 +1,209 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/sidebar_footer.h"
++
++#include <cmath>
++
++#include "base/functional/bind.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/ui/accelerator_table.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
++#include "chrome/grit/generated_resources.h"
++#include "ui/base/accelerators/accelerator.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/button/image_button.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia: the footer's controls are centered 22.5 above the
++// window's bottom, the dots 6 across and 12 apart, centered in the sidebar,
++// and the chevron 23 in from the sidebar's trailing edge.
++constexpr int kFooterHeight = 45;
++constexpr float kDotDiameter = 6;
++constexpr int kDotPitch = 12;
++constexpr int kChevronButtonSize = 24;
++constexpr float kChevronCenterInset = 23;
++
++// A profile's dot, which switches to the profile.
++class ProfileDot : public views::Button {
++  METADATA_HEADER(ProfileDot, views::Button)
++
++ public:
++  ProfileDot(const base::FilePath& path,
++             const std::u16string& name,
++             bool is_current)
++      : views::Button(base::BindRepeating(&ProfileDot::SwitchToProfile,
++                                          base::Unretained(this))),
++        path_(path),
++        is_current_(is_current) {
++    SetTooltipText(name);
++    GetViewAccessibility().SetName(name);
++    SetPreferredSize(gfx::Size(kDotPitch, kDotPitch));
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(GetColorProvider()->GetColor(
++        is_current_ ? kColorOpenArcProfileDot
++                    : kColorOpenArcSidebarFooterIcon));
++    canvas->DrawCircle(gfx::RectF(GetLocalBounds()).CenterPoint(),
++                       kDotDiameter / 2, flags);
++  }
++
++ private:
++  void SwitchToProfile() {
++    if (!is_current_) {
++      profiles::SwitchToProfile(path_, /*always_create=*/false);
++    }
++  }
++
++  const base::FilePath path_;
++  const bool is_current_;
++};
++
++BEGIN_METADATA(ProfileDot)
++END_METADATA
++
++}  // namespace
++
++SidebarFooter::SidebarFooter(BrowserWindowInterface* browser)
++    : browser_(browser) {
++  auto recent_tabs_button = std::make_unique<views::ImageButton>(
++      base::BindRepeating(&SidebarFooter::ShowRecentTabs,
++                          base::Unretained(this)));
++  recent_tabs_button->SetImageModel(
++      views::Button::STATE_NORMAL,
++      ui::ImageModel::FromVectorIcon(kOpenArcRecentTabsIcon,
++                                     kColorOpenArcSidebarFooterIcon));
++  recent_tabs_button->SetImageHorizontalAlignment(
++      views::ImageButton::ALIGN_CENTER);
++  recent_tabs_button->SetImageVerticalAlignment(
++      views::ImageButton::ALIGN_MIDDLE);
++  std::u16string name = l10n_util::GetStringUTF16(IDS_RECENT_TABS_MENU);
++  ui::Accelerator accelerator;
++  if (GetAcceleratorForCommandId(IDC_TAB_SEARCH, &accelerator)) {
++    recent_tabs_button->SetTooltipText(
++        name + u" " + accelerator.GetShortcutText());
++  } else {
++    recent_tabs_button->SetTooltipText(name);
++  }
++  recent_tabs_button->GetViewAccessibility().SetName(name);
++  ConfigureInkDrop(recent_tabs_button.get());
++  recent_tabs_button_ = AddChildView(std::move(recent_tabs_button));
++
++  if (ProfileManager* const manager = g_browser_process->profile_manager()) {
++    storage_observation_.Observe(&manager->GetProfileAttributesStorage());
++  }
++  UpdateProfileDots();
++}
++
++SidebarFooter::~SidebarFooter() = default;
++
++gfx::Size SidebarFooter::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(0, kFooterHeight);
++}
++
++void SidebarFooter::Layout(PassKey) {
++  const float center_y = height() - kFooterHeight / 2.0f;
++
++  // The dots are centered in the sidebar, whose leading edge is this view's
++  // parent's.
++  const int sidebar_width = parent() ? parent()->width() : width();
++  const float dots_width = profile_dots_.size() * kDotPitch;
++  float x = sidebar_width / 2.0f - dots_width / 2.0f - this->x();
++  for (views::Button* dot : profile_dots_) {
++    dot->SetBounds(std::lround(x), std::lround(center_y - kDotPitch / 2.0f),
++                   kDotPitch, kDotPitch);
++    x += kDotPitch;
++  }
++
++  const float chevron_x =
++      sidebar_width - kChevronCenterInset - this->x();
++  recent_tabs_button_->SetBounds(
++      std::lround(chevron_x - kChevronButtonSize / 2.0f),
++      std::lround(center_y - kChevronButtonSize / 2.0f), kChevronButtonSize,
++      kChevronButtonSize);
++}
++
++void SidebarFooter::OnProfileAdded(const base::FilePath& profile_path) {
++  UpdateProfileDots();
++}
++
++void SidebarFooter::OnProfileWasRemoved(const base::FilePath& profile_path,
++                                        const std::u16string& profile_name) {
++  UpdateProfileDots();
++}
++
++void SidebarFooter::OnProfileNameChanged(
++    const base::FilePath& profile_path,
++    const std::u16string& old_profile_name) {
++  UpdateProfileDots();
++}
++
++void SidebarFooter::OnProfileIsOmittedChanged(
++    const base::FilePath& profile_path) {
++  UpdateProfileDots();
++}
++
++void SidebarFooter::OnProfilesOrderChanged() {
++  UpdateProfileDots();
++}
++
++void SidebarFooter::UpdateProfileDots() {
++  for (views::Button* dot : profile_dots_) {
++    RemoveChildViewT(dot);
++  }
++  profile_dots_.clear();
++
++  ProfileManager* const manager = g_browser_process->profile_manager();
++  if (!manager) {
++    return;
++  }
++  const base::FilePath current_path =
++      browser_->GetProfile()->GetOriginalProfile()->GetPath();
++  std::vector<ProfileAttributesEntry*> entries =
++      manager->GetProfileAttributesStorage()
++          .GetAllProfilesAttributesSortedForDisplay();
++  std::erase_if(entries, [](const ProfileAttributesEntry* entry) {
++    return entry->IsOmitted();
++  });
++  // Like Dia's, the dots only show with more than one profile.
++  if (entries.size() > 1) {
++    for (const ProfileAttributesEntry* entry : entries) {
++      profile_dots_.push_back(AddChildView(std::make_unique<ProfileDot>(
++          entry->GetPath(), entry->GetLocalProfileName(),
++          entry->GetPath() == current_path)));
++    }
++  }
++  InvalidateLayout();
++}
++
++void SidebarFooter::ShowRecentTabs() {
++  chrome::ExecuteCommand(browser_, IDC_TAB_SEARCH);
++}
++
++BEGIN_METADATA(SidebarFooter)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_footer.h b/chrome/browser/ui/views/open_arc/sidebar_footer.h
+new file mode 100644
+index 0000000000..5af3dcd848
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/sidebar_footer.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_FOOTER_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_FOOTER_H_
++
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_attributes_storage_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class Button;
++class ImageButton;
++}  // namespace views
++
++namespace open_arc {
++
++// The bottom of Dia's sidebar: a dot for each profile, the current one
++// lit, which switch between them, and a chevron that shows recent tabs.
++class SidebarFooter : public views::View,
++                      public ProfileAttributesStorageObserver {
++  METADATA_HEADER(SidebarFooter, views::View)
++
++ public:
++  explicit SidebarFooter(BrowserWindowInterface* browser);
++  SidebarFooter(const SidebarFooter&) = delete;
++  SidebarFooter& operator=(const SidebarFooter&) = delete;
++  ~SidebarFooter() override;
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void Layout(PassKey) override;
++
++ private:
++  // ProfileAttributesStorageObserver:
++  void OnProfileAdded(const base::FilePath& profile_path) override;
++  void OnProfileWasRemoved(const base::FilePath& profile_path,
++                           const std::u16string& profile_name) override;
++  void OnProfileNameChanged(const base::FilePath& profile_path,
++                            const std::u16string& old_profile_name) override;
++  void OnProfileIsOmittedChanged(const base::FilePath& profile_path) override;
++  void OnProfilesOrderChanged() override;
++
++  void UpdateProfileDots();
++  void ShowRecentTabs();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  std::vector<raw_ptr<views::Button>> profile_dots_;
++  raw_ptr<views::ImageButton> recent_tabs_button_ = nullptr;
++  base::ScopedObservation<ProfileAttributesStorage,
++                          ProfileAttributesStorageObserver>
++      storage_observation_{this};
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SIDEBAR_FOOTER_H_
