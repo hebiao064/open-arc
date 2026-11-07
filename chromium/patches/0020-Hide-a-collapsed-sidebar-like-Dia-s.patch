@@ -1,0 +1,263 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 23:33:09 -0800
+Subject: [PATCH] Hide a collapsed sidebar like Dia's
+
+Collapsing the vertical tab strip (Command-S) hides it along with the
+traffic lights, leaving the page card 6pt from every window edge, and
+the toolbar no longer makes room for the traffic lights. Hovering the
+window's leading edge shows the whole sidebar over the page, from the
+top of the window.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../ui/tabs/vertical_tab_strip_state.h        |  7 ++--
+ chrome/browser/ui/views/frame/BUILD.gn        |  7 ++++
+ .../layout/browser_view_tabbed_layout_impl.cc | 35 ++++++-------------
+ .../frame/vertical_tab_strip_region_view.cc   | 14 ++++++++
+ .../ui/views/open_arc/traffic_lights_mac.h    | 20 +++++++++++
+ .../ui/views/open_arc/traffic_lights_mac.mm   | 29 +++++++++++++++
+ .../browser/ui/views/tabs/common/tab_view.cc  |  7 ++--
+ .../vertical_tab_strip_top_container.cc       | 10 ++++--
+ 8 files changed, 96 insertions(+), 33 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/traffic_lights_mac.h
+ create mode 100644 chrome/browser/ui/views/open_arc/traffic_lights_mac.mm
+
+diff --git a/chrome/browser/ui/tabs/vertical_tab_strip_state.h b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+index 8552d9f84b..80cf50d21c 100644
+--- a/chrome/browser/ui/tabs/vertical_tab_strip_state.h
++++ b/chrome/browser/ui/tabs/vertical_tab_strip_state.h
+@@ -7,14 +7,17 @@
+ 
+ namespace tabs {
+ 
+-inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 240;
++// Open Arc: Dia's sidebar is 190 wide.
++inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 190;
+ // TODO(crbug.com/465833741): Replace constant with derived value based on
+ // caption buttons.
+ inline constexpr int kVerticalTabStripUncollapsedMinWidth = 126;
+ // TODO(crbug.com/465832180): Replace constant based width final max width for
+ // view.
+ inline constexpr int kVerticalTabStripUncollapsedMaxWidth = 400;
+-inline constexpr int kVerticalTabStripCollapsedWidth = 56;
++// Open Arc: like Dia, a collapsed sidebar is hidden, leaving the window's 6pt
++// margin, which shows it on hover.
++inline constexpr int kVerticalTabStripCollapsedWidth = 6;
+ // TODO(crbug.com/465833741): Determine snapping behavior.
+ // Open Arc: the window's titlebar height with vertical tabs. The traffic
+ // lights and the profile name are centered in it, 27pt from the top like
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index fb12929748..2b2d651ef9 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -527,6 +527,13 @@ source_set("horizontal_tab_strip_region_view") {
+ source_set("vertical_tab_strip_region_view") {
+   public = [ "vertical_tab_strip_region_view.h" ]
+   sources = [ "vertical_tab_strip_region_view.cc" ]
++  if (is_mac) {
++    sources += [
++      "../open_arc/traffic_lights_mac.h",
++      "../open_arc/traffic_lights_mac.mm",
++    ]
++    frameworks = [ "AppKit.framework" ]
++  }
+   public_deps = [
+     ":base_tab_strip_region_view",
+     "//base",
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index c529d9f7e3..44094cc005 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -774,31 +774,9 @@ BrowserViewTabbedLayoutImpl::GetVerticalTabStripCollapsedState() const {
+ 
+ int BrowserViewTabbedLayoutImpl::GetCollapsedVerticalTabStripRelativeTop()
+     const {
+-  // When the top container isn't in the browser view, the exclusion won't apply
+-  // and the tabstrip goes all the way to the top.
+-  if (!IsParentedTo(views().top_container, views().browser_view)) {
+-    return 0;
+-  }
+-
+-  const auto& params = layout_data_->revised_params;
+-
+-  // If there is no leading exclusion, the tabstrip goes all the way to the top.
+-  if (params.leading_exclusion.IsEmpty()) {
+-    return 0;
+-  }
+-
+-  const int exclusion_height =
+-      base::ClampCeil(params.leading_exclusion.ContentWithPadding().height());
+-
+-  // Try to align with toolbar. But if it's not visible, then don't.
+-  if (!delegate().IsToolbarVisible()) {
+-    return exclusion_height;
+-  }
+-
+-  // Gets where the bottom of the toolbar will be laid out.
+-  const int provisional_toolbar_height =
+-      GetBoundsWithExclusion(params, views().toolbar).height();
+-  return std::max(exclusion_height, provisional_toolbar_height);
++  // Open Arc: like Dia's, a collapsed sidebar is hidden, and shown on hover
++  // full height, traffic lights and all.
++  return 0;
+ }
+ 
+ gfx::Size BrowserViewTabbedLayoutImpl::GetMinimumSize(
+@@ -992,6 +970,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+                                GetVerticalTabStripContentOverlap();
+       params.InsetHorizontal(inset_amount, /*leading=*/true);
+ 
++      // Open Arc: like Dia, a hidden sidebar takes the traffic lights with it,
++      // so the toolbar needn't make room for them.
++      if (horizontal_layout.vertical_tab_strip_width <=
++          tabs::kVerticalTabStripCollapsedWidth) {
++        needs_exclusion = false;
++      }
++
+       // Let the vertical tab strip animate out over the content.
+       if (vertical_tab_strip_animation.current_motion) {
+         clip_content_for_animation =
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index ea9cf6444d..d20a72f633 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -17,6 +17,7 @@
+ #include "base/metrics/user_metrics_action.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/animation/browser_animation_controller.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+@@ -84,6 +85,10 @@
+ #include "ui/views/view_class_properties.h"
+ #include "ui/views/view_utils.h"
+ 
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/views/open_arc/traffic_lights_mac.h"
++#endif
++
+ namespace {
+ constexpr int kResizeAreaWidth = 5;
+ constexpr int kCollapsedResizeAreaWidth = 2;
+@@ -518,6 +523,15 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+   resize_area_->SetVisible(ShouldShowResizeArea());
+   shadow_frame_->SetBoundsRect(GetLocalBounds());
+ 
++  // Open Arc: like Dia, a collapsed sidebar is hidden, traffic lights and
++  // all, until it's hovered.
++  const bool hidden = state_controller_->IsCollapsed() &&
++                      width() <= tabs::kVerticalTabStripCollapsedWidth;
++  layer()->SetOpacity(hidden ? 0.0f : 1.0f);
++#if BUILDFLAG(IS_MAC)
++  open_arc::SetTrafficLightsHidden(GetWidget(), hidden);
++#endif
++
+   // Ensure that we update the drop arrow position so that it does not render in
+   // the collapsed state when expand on hover is active.
+   if (drop_arrow()) {
+diff --git a/chrome/browser/ui/views/open_arc/traffic_lights_mac.h b/chrome/browser/ui/views/open_arc/traffic_lights_mac.h
+new file mode 100644
+index 0000000000..83a591c488
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/traffic_lights_mac.h
+@@ -0,0 +1,20 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TRAFFIC_LIGHTS_MAC_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TRAFFIC_LIGHTS_MAC_H_
++
++namespace views {
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// Hides or shows the window's close, minimize and zoom buttons. Like Dia's,
++// they go away with the sidebar.
++void SetTrafficLightsHidden(views::Widget* widget, bool hidden);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TRAFFIC_LIGHTS_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm b/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm
+new file mode 100644
+index 0000000000..3d16874fd8
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm
+@@ -0,0 +1,29 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/traffic_lights_mac.h"
++
++#import <AppKit/AppKit.h>
++
++#include "ui/gfx/native_ui_types.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++void SetTrafficLightsHidden(views::Widget* widget, bool hidden) {
++  if (!widget) {
++    return;
++  }
++  NSWindow* const window = widget->GetNativeWindow().GetNativeNSWindow();
++  // Windows in an app shim process aren't reachable from here.
++  if (!window) {
++    return;
++  }
++  for (NSWindowButton type :
++       {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
++    [[window standardWindowButton:type] setHidden:hidden];
++  }
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index 656d03ed7f..bc1eeb0c9d 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1398,9 +1398,10 @@ int TabView::UncollapsedMinWidth() {
+ 
+ // static
+ int TabView::CollapsedWidth() {
+-  return tabs::kVerticalTabStripCollapsedWidth -
+-         2 * GetLayoutConstant(
+-                 LayoutConstant::kVerticalTabStripHorizontalPadding);
++  return std::max(0, tabs::kVerticalTabStripCollapsedWidth -
++                         2 * GetLayoutConstant(
++                                 LayoutConstant::
++                                     kVerticalTabStripHorizontalPadding));
+ }
+ 
+ bool TabView::IsInExpandOnHover(int width) const {
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+index eb51640ff2..b73f90c7ad 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -364,13 +364,17 @@ views::ProposedLayout VerticalTabStripTopContainer::CalculateProposedLayout(
+   }
+ 
+   // Open Arc: while expanded, show the profile name next to the caption
+-  // buttons instead of the strip's buttons.
++  // buttons instead of the strip's buttons. A collapsed strip is hidden, and
++  // looks the same as an expanded one while it's shown on hover.
+   if (profile_name_) {
+     const bool show_name =
+-        !is_collapsed && !is_collapsing &&
+-        combo_button_orientation_ == views::LayoutOrientation::kHorizontal;
++        available_width >= tabs::kVerticalTabStripCollapseSnapWidth;
+     gfx::Rect name_bounds;
+     if (show_name) {
++      if (combo_button_orientation_ == views::LayoutOrientation::kVertical) {
++        host_size.set_height(GetBaselineMinHeight(
++            /*show_segmented_control=*/false));
++      }
+       for (views::ChildLayout& child : layout.child_layouts) {
+         child.visible = false;
+       }
