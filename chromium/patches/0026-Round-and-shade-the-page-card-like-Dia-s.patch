@@ -1,0 +1,129 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 00:44:28 -0800
+Subject: [PATCH] Round and shade the page card like Dia's
+
+Dia's card has a 10pt radius and a faint shadow on every side, including
+over the sidebar next to it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../ui/views/frame/shadow_overlay_view.cc     | 19 +++++++++++---
+ .../frame/vertical_tab_strip_region_view.cc   | 26 +++++++++++++++++++
+ .../frame/vertical_tab_strip_region_view.h    |  1 +
+ 3 files changed, 42 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/shadow_overlay_view.cc b/chrome/browser/ui/views/frame/shadow_overlay_view.cc
+index fd2eefca92..51e0341cbc 100644
+--- a/chrome/browser/ui/views/frame/shadow_overlay_view.cc
++++ b/chrome/browser/ui/views/frame/shadow_overlay_view.cc
+@@ -152,6 +152,15 @@ class ShadowOverlayView::CornerView : public views::View {
+ 
+ using CornerView = ShadowOverlayView::CornerView;
+ 
++namespace {
++
++// Open Arc: the radius of Dia's page card.
++constexpr int kOpenArcCardCornerRadius = 10;
++// ...and the opacity of its shadow, as a share of the side panel's.
++constexpr double kOpenArcCardShadow = 0.3;
++
++}  // namespace
++
+ BEGIN_METADATA(CornerView)
+ END_METADATA
+ 
+@@ -231,13 +240,13 @@ void ShadowOverlayView::SetCornerThemeChoice(
+ 
+ void ShadowOverlayView::AddedToWidget() {
+   shadow_box_->SetShadowCornerRadius(
+-      GetLayoutProvider()->GetCornerRadiusMetric(views::Emphasis::kHigh));
++      kOpenArcCardCornerRadius);
+ }
+ 
+ views::ProposedLayout ShadowOverlayView::CalculateProposedLayout(
+     const views::SizeBounds& size_bounds) const {
+   const int corner_radius =
+-      GetLayoutProvider()->GetCornerRadiusMetric(views::Emphasis::kHigh);
++      kOpenArcCardCornerRadius;
+ 
+   views::ProposedLayout layout;
+   layout.host_size = gfx::Size(size_bounds.width().value_or(corner_radius),
+@@ -294,10 +303,12 @@ double ShadowOverlayView::GetShadowValue() const {
+   if (animation_value) {
+     return *animation_value;
+   }
++  // Open Arc: like Dia, the page card always casts a faint shadow.
+   if (const auto* panel = browser_view_->side_panel()) {
+-    return panel->state() == SidePanel::State::kOpen ? 1.0 : 0.0;
++    return panel->state() == SidePanel::State::kOpen ? 1.0
++                                                     : kOpenArcCardShadow;
+   }
+-  return 0.0;
++  return kOpenArcCardShadow;
+ }
+ 
+ void ShadowOverlayView::OnAnimationProgressed(
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 74b4946c9f..bcbf6ea93a 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -25,6 +25,8 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/omnibox/omnibox_tab_helper.h"
+@@ -70,6 +72,7 @@
+ #include "ui/compositor/layer.h"
+ #include "ui/display/screen.h"
+ #include "ui/events/event.h"
++#include "ui/gfx/canvas.h"
+ #include "ui/gfx/geometry/point.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/focus_ring.h"
+@@ -517,6 +520,29 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+   return layout;
+ }
+ 
++void VerticalTabStripRegionView::OnPaint(gfx::Canvas* canvas) {
++  views::View::OnPaint(canvas);
++
++  // Open Arc: like Dia, the page card's shadow falls on the sidebar beside
++  // it, darkest at the card's edge.
++  constexpr int kCardMargin = 6;
++  constexpr int kShadowWidth = 4;
++  constexpr SkColor kShadowColor = SkColorSetA(SK_ColorBLACK, 0x12);
++  if (width() <= kShadowWidth || height() <= 2 * kCardMargin) {
++    return;
++  }
++  const gfx::Rect bounds(width() - kShadowWidth, kCardMargin, kShadowWidth,
++                         height() - 2 * kCardMargin);
++  const SkPoint points[] = {SkPoint::Make(bounds.x(), 0),
++                            SkPoint::Make(bounds.right(), 0)};
++  const SkColor4f colors[] = {SkColors::kTransparent,
++                              SkColor4f::FromColor(kShadowColor)};
++  cc::PaintFlags flags;
++  flags.setShader(cc::PaintShader::MakeLinearGradient(
++      points, colors, nullptr, 2, SkTileMode::kClamp));
++  canvas->DrawRect(bounds, flags);
++}
++
+ void VerticalTabStripRegionView::Layout(PassKey) {
+   LayoutSuperclass<BaseTabStripRegionView>(this);
+ 
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index d4075b9500..0b96d2aec5 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -102,6 +102,7 @@ class VerticalTabStripRegionView final
+   void AddedToWidget() override;
+   void RemovedFromWidget() override;
+   void Layout(PassKey) override;
++  void OnPaint(gfx::Canvas* canvas) override;
+   views::View* GetDefaultFocusableChild() override;
+   gfx::Size GetMinimumSize() const override;
+   gfx::Size CalculatePreferredSize(
