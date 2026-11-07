@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 15:27:44 -0800
+Subject: [PATCH] Match Dia's File, Edit and Bookmarks menus
+
+File drops what Dia doesn't have and names Cmd-L Open Command Bar.
+Copy URL and Copy URL as Markdown follow Copy. Bookmarks starts with
+Add to Bookmarks and Manage Bookmarks, then the five most recently added
+bookmarks under a Recent Bookmarks header, then the Bookmarks Bar and
+Other Bookmarks folders.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            | 12 ++++
+ chrome/browser/app_controller_mac.mm          |  2 +-
+ .../cocoa/bookmarks/bookmark_menu_bridge.mm   | 52 +++++++++++++----
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 56 +++++--------------
+ 4 files changed, 68 insertions(+), 54 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 6f52bde9c8..4f8eb4f7c4 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10673,6 +10673,18 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_PIN_EXTENSIONS_MAC" desc="In Title Case: The Extensions menu item that opens the toolbar's extensions menu, where extensions are pinned.">
+         Pin Extensions…
+       </message>
++      <message name="IDS_OPEN_ARC_RECENT_BOOKMARKS_MAC" desc="In Title Case: The header above the most recently added bookmarks in the Bookmarks menu.">
++        Recent Bookmarks
++      </message>
++      <message name="IDS_OPEN_ARC_MANAGE_BOOKMARKS_MAC" desc="In Title Case: The Bookmarks menu item that opens the bookmarks manager.">
++        Manage Bookmarks
++      </message>
++      <message name="IDS_OPEN_ARC_OPEN_COMMAND_BAR_MAC" desc="In Title Case: The File menu item that focuses the command bar, where a URL or search is typed.">
++        Open Command Bar
++      </message>
++      <message name="IDS_OPEN_ARC_SHARE_MAC" desc="In Title Case: The File menu item with a submenu of ways to share the page.">
++        Share…
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 033e38f739..2302339d49 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -1977,7 +1977,7 @@ - (void)initProfileMenu {
+ - (void)initShareMenu {
+   _shareMenuController = [[ShareMenuController alloc] init];
+   NSMenu* fileMenu = [self fileMenu];
+-  NSString* shareMenuTitle = l10n_util::GetNSString(IDS_SHARE_MAC);
++  NSString* shareMenuTitle = l10n_util::GetNSString(IDS_OPEN_ARC_SHARE_MAC);
+   NSMenuItem* shareMenuItem = [fileMenu itemWithTitle:shareMenuTitle];
+   NSMenu* shareSubmenu = [[NSMenu alloc] initWithTitle:shareMenuTitle];
+   shareSubmenu.delegate = _shareMenuController;
+diff --git a/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm b/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
+index 2a45d7a1c1..aa6c16e274 100644
+--- a/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.mm
+@@ -20,6 +20,7 @@
+ #include "chrome/grit/theme_resources.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "components/bookmarks/browser/bookmark_node.h"
++#include "components/bookmarks/browser/bookmark_utils.h"
+ #include "components/bookmarks/managed/managed_bookmark_service.h"
+ #import "ui/base/cocoa/macos27_sdk.h"
+ #include "ui/base/l10n/l10n_util.h"
+@@ -33,6 +34,11 @@
+ 
+ namespace {
+ 
++// Open Arc: Dia lists this many recent bookmarks. Bookmark items are tagged
++// with their node's ID, which is never negative.
++constexpr size_t kRecentBookmarksCount = 5;
++constexpr NSInteger kRecentBookmarksHeaderTag = -1;
++
+ // Recursively clear any delegates from |menu| and its unbuilt submenus.
+ void ClearDelegatesFromSubmenu(NSMenu* menu) {
+   CHECK(menu);
+@@ -134,9 +140,41 @@ void ClearDelegatesFromSubmenu(NSMenu* menu) {
+       BookmarkParentFolder::BookmarkBarFolder();
+   BookmarkParentFolder managed_folder = BookmarkParentFolder::ManagedFolder();
+ 
++  // Open Arc: like Dia, the most recently added bookmarks under a header, then
++  // the bookmarks bar as a folder of its own.
++  for (NSMenuItem* item in [menu_root_ itemArray]) {
++    if (item.tag == kRecentBookmarksHeaderTag) {
++      [menu_root_ removeItem:item];
++    }
++  }
++  std::vector<const BookmarkNode*> recent;
++  bookmarks::GetMostRecentlyAddedEntries(bookmark_service_->bookmark_model(),
++                                         kRecentBookmarksCount, &recent);
++  if (!recent.empty()) {
++    [menu_root_ addItem:[NSMenuItem separatorItem]];
++    NSString* const title =
++        l10n_util::GetNSStringWithFixup(IDS_OPEN_ARC_RECENT_BOOKMARKS_MAC);
++    NSMenuItem* header;
++    if (@available(macOS 14, *)) {
++      header = [NSMenuItem sectionHeaderWithTitle:title];
++    } else {
++      header = [[NSMenuItem alloc] initWithTitle:title
++                                          action:nil
++                                   keyEquivalent:@""];
++      header.enabled = NO;
++    }
++    header.tag = kRecentBookmarksHeaderTag;
++    [menu_root_ addItem:header];
++    for (const BookmarkNode* node : recent) {
++      AddNodeToMenu(node, menu_root_, recurse);
++    }
++  }
++
+   // Add at most one separator for the bookmark bar and the managed bookmarks
+   // folder.
+-  if (HasContent(bookmark_bar_folder) || HasContent(managed_folder)) {
++  if (HasContent(bookmark_bar_folder) || HasContent(managed_folder) ||
++      HasContent(BookmarkParentFolder::OtherFolder()) ||
++      HasContent(BookmarkParentFolder::MobileFolder())) {
+     [menu_root_ addItem:[NSMenuItem separatorItem]];
+   }
+ 
+@@ -148,21 +186,13 @@ void ClearDelegatesFromSubmenu(NSMenu* menu) {
+     AddSubmenu(menu_root_, managed_folder, image, recurse);
+   }
+ 
+-  // Add entries from the bookmark bar to the root menu.
+-  for (const BookmarkNode* node :
+-       bookmark_service_->GetChildren(bookmark_bar_folder)) {
+-    AddNodeToMenu(node, menu_root_, recurse);
++  if (HasContent(bookmark_bar_folder)) {
++    AddSubmenu(menu_root_, bookmark_bar_folder, folder_image_, recurse);
+   }
+ 
+   BookmarkParentFolder other_folder = BookmarkParentFolder::OtherFolder();
+   BookmarkParentFolder mobile_folder = BookmarkParentFolder::MobileFolder();
+ 
+-  // Add at most one separator for the "Other Bookmarks" and "Mobile Bookmarks"
+-  // folders.
+-  if (HasContent(other_folder) || HasContent(mobile_folder)) {
+-    [menu_root_ addItem:[NSMenuItem separatorItem]];
+-  }
+-
+   if (HasContent(other_folder)) {
+     AddSubmenu(menu_root_, other_folder, folder_image_, recurse);
+   }
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index d7e50da9d3..8da5b6f9fd 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -132,46 +132,31 @@
+               Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
+                   .command_id(IDC_NEW_INCOGNITO_WINDOW)
+                   .remove_if(is_pwa),
+-              Item(IDS_NEW_ISOLATED_WINDOW_MAC)
+-                  .command_id(IDC_NEW_ISOLATED_WINDOW)
+-                  .remove_if(is_pwa),
+               Item(IDS_REOPEN_CLOSED_TABS_MAC)
+                   .command_id(IDC_RESTORE_TAB)
+                   .remove_if(is_pwa),
+-              Item(IDS_OPEN_FILE_MAC)
+-                  .command_id(IDC_OPEN_FILE)
++              Item().is_separator()
+                   .remove_if(is_pwa),
+-              Item(IDS_OPEN_LOCATION_MAC)
++              Item(IDS_OPEN_ARC_OPEN_COMMAND_BAR_MAC)
+                   .command_id(IDC_FOCUS_LOCATION)
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_CLOSE_WINDOW_MAC)
+                   .tag(IDC_CLOSE_WINDOW)
+                   .action(@selector(performClose:)),
+-              Item(IDS_CLOSE_ALL_WINDOWS_MAC)
+-                  .action(@selector(closeAll:))
+-                  .is_alternate()
+-                  .key_equivalent(@"W", NSEventModifierFlagCommand |
+-                                            NSEventModifierFlagOption),
+               Item(IDS_CLOSE_TAB_MAC)
+                   .command_id(IDC_CLOSE_TAB)
+                   .remove_if(is_pwa),
+               Item(IDS_CLOSE_UNPINNED_TABS_MAC)
+                   .command_id(IDC_CLOSE_UNPINNED_TABS)
+                   .remove_if(is_pwa),
+-              Item(IDS_SAVE_PAGE_MAC)
+-                  .command_id(IDC_SAVE_PAGE),
+               Item().is_separator()
+                   .remove_if(is_pwa),
+-              Item(IDS_SHARE_MAC)
++              Item(IDS_OPEN_ARC_SHARE_MAC)
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_PRINT)
+                   .command_id(IDC_PRINT),
+-              Item(IDS_PRINT_USING_SYSTEM_DIALOG_MAC)
+-                  .command_id(IDC_BASIC_PRINT)
+-                  .is_alternate()
+-                  .remove_if(is_pwa),
+           })
+           .Build();
+   // clang-format on
+@@ -202,30 +187,25 @@
+               Item(IDS_COPY_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_COPY)
+                   .action(@selector(copy:)),
++              // Open Arc: Dia's place for these.
++              Item(IDS_COPY_URL_MAC)
++                  .command_id(IDC_COPY_URL)
++                  .remove_if(is_pwa),
++              Item(IDS_COPY_URL_AS_MARKDOWN_MAC)
++                  .command_id(IDC_COPY_URL_AS_MARKDOWN)
++                  .remove_if(is_pwa),
+               Item(IDS_PASTE_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_PASTE)
+                   .action(@selector(paste:)),
+               Item(IDS_PASTE_MATCH_STYLE_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_PASTE_AND_MATCH_STYLE)
+                   .action(@selector(pasteAndMatchStyle:)),
+-              Item(IDS_PASTE_MATCH_STYLE_MAC)
+-                  .action(@selector(pasteAndMatchStyle:))
+-                  .is_alternate()
+-                  .key_equivalent(@"V", NSEventModifierFlagCommand |
+-                                            NSEventModifierFlagOption),
+               Item(IDS_EDIT_DELETE_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_DELETE)
+                   .action(@selector(delete:)),
+               Item(IDS_EDIT_SELECT_ALL_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_SELECTALL)
+                   .action(@selector(selectAll:)),
+-              Item().is_separator().remove_if(is_pwa),
+-              Item(IDS_COPY_URL_MAC)
+-                  .command_id(IDC_COPY_URL)
+-                  .remove_if(is_pwa),
+-              Item(IDS_COPY_URL_AS_MARKDOWN_MAC)
+-                  .command_id(IDC_COPY_URL_AS_MARKDOWN)
+-                  .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_EDIT_FIND_SUBMENU_MAC)
+                   .tag(IDC_FIND_MENU)
+@@ -446,24 +426,16 @@
+     return nil;
+   }
+ 
+-  const int bookmarks_manager_string_id =
+-      features::IsMenuSimplificationEnabled() ? IDS_BOOKMARK_MANAGER_V2_MAC
+-                                              : IDS_BOOKMARK_MANAGER_MAC;
+   // clang-format off
+   NSMenuItem* item =
+       Item(IDS_BOOKMARKS_MENU)
+           .tag(AppMenuModel::kBookmarksMenuPlaceholder)
+           .submenu({
+-              Item(bookmarks_manager_string_id)
+-                  .command_id(IDC_SHOW_BOOKMARK_MANAGER),
+-              Item().is_separator()
+-                  .tag(IDC_BOOKMARK_THIS_TAB),
+-              Item(IDS_BOOKMARK_THIS_TAB_MAC)
++              // Open Arc: Dia's items.
++              Item(IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC)
+                   .command_id(IDC_BOOKMARK_THIS_TAB),
+-              Item(IDS_BOOKMARK_ALL_TABS_MAC)
+-                  .command_id(IDC_BOOKMARK_ALL_TABS),
+-              Item().is_separator()
+-                  .tag(IDC_BOOKMARK_THIS_TAB),
++              Item(IDS_OPEN_ARC_MANAGE_BOOKMARKS_MAC)
++                  .command_id(IDC_SHOW_BOOKMARK_MANAGER),
+           })
+           .Build();
+   // clang-format on
