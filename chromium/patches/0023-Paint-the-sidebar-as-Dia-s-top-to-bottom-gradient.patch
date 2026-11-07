@@ -1,0 +1,179 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 00:04:18 -0800
+Subject: [PATCH] Paint the sidebar as Dia's top-to-bottom gradient
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/chrome_color_id.h     |  2 +
+ .../browser/ui/color/open_arc_color_mixer.cc  | 11 +++++
+ .../ui/views/frame/browser_frame_view_mac.mm  |  8 +++-
+ .../ui/views/frame/themed_background.cc       | 46 +++++++++++++++++--
+ .../ui/views/frame/themed_background.h        |  6 +++
+ 5 files changed, 69 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index 97af9e9360..2ddcd490ab 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -481,6 +481,8 @@
+   E_CPONLY(kColorOpenArcSidebarIcon) \
+   E_CPONLY(kColorOpenArcSidebarFooterIcon) \
+   E_CPONLY(kColorOpenArcProfileDot) \
++  E_CPONLY(kColorOpenArcSidebarTop) \
++  E_CPONLY(kColorOpenArcSidebarBottom) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index b00a004ff0..99ebc7ce04 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -18,6 +18,9 @@ namespace {
+ // pixel values, since that's what ends up on screen for these colors too.
+ struct Palette {
+   SkColor sidebar;
++  // The active sidebar is a gradient from top to bottom.
++  SkColor sidebar_top;
++  SkColor sidebar_bottom;
+   SkColor sidebar_inactive;
+   SkColor sidebar_hover;
+   SkColor page;
+@@ -51,6 +54,8 @@ struct Palette {
+ 
+ constexpr Palette kDark = {
+     .sidebar = SkColorSetRGB(0x2B, 0x3C, 0x47),
++    .sidebar_top = SkColorSetRGB(0x2A, 0x39, 0x45),
++    .sidebar_bottom = SkColorSetRGB(0x31, 0x45, 0x51),
+     .sidebar_inactive = SkColorSetRGB(0x2A, 0x36, 0x3F),
+     .sidebar_hover = SkColorSetRGB(0x37, 0x45, 0x4F),
+     .page = SkColorSetRGB(0x20, 0x27, 0x2B),
+@@ -85,6 +90,8 @@ constexpr Palette kDark = {
+ 
+ constexpr Palette kLight = {
+     .sidebar = SkColorSetRGB(0xDC, 0xE3, 0xE8),
++    .sidebar_top = SkColorSetRGB(0xDC, 0xE3, 0xE8),
++    .sidebar_bottom = SkColorSetRGB(0xDC, 0xE3, 0xE8),
+     .sidebar_inactive = SkColorSetRGB(0xE4, 0xE9, 0xED),
+     .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+@@ -132,6 +139,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   defaults[kColorOpenArcSidebarFooterIcon] = {
+       kColorTabForegroundInactiveFrameActive};
+   defaults[kColorOpenArcProfileDot] = {kColorTabForegroundActiveFrameActive};
++  defaults[kColorOpenArcSidebarTop] = {ui::kColorFrameActive};
++  defaults[kColorOpenArcSidebarBottom] = {ui::kColorFrameActive};
+ 
+   if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
+       key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
+@@ -202,6 +211,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOpenArcSidebarIcon] = {p.sidebar_icon};
+   mixer[kColorOpenArcSidebarFooterIcon] = {p.sidebar_footer_icon};
+   mixer[kColorOpenArcProfileDot] = {p.profile_dot};
++  mixer[kColorOpenArcSidebarTop] = {p.sidebar_top};
++  mixer[kColorOpenArcSidebarBottom] = {p.sidebar_bottom};
+ 
+   // The new tab page: a single search box on the page color.
+   mixer[kColorNewTabPageBackground] = {p.page};
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+index 8615eb60ac..4cc01015e2 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+@@ -517,7 +517,13 @@ FullscreenToolbarStyle GetUserPreferredToolbarStyle(bool always_show) {
+ 
+   const SkColor frame_color =
+       GetFrameColor(BrowserFrameActiveState::kUseCurrent);
+-  canvas->DrawColor(frame_color);
++  // Open Arc: the active frame, like the sidebar, is a gradient.
++  if (ShouldPaintAsActive() &&
++      frame_color == GetColorProvider()->GetColor(ui::kColorFrameActive)) {
++    ThemedBackground::PaintOpenArcFrameGradient(canvas, this, this);
++  } else {
++    canvas->DrawColor(frame_color);
++  }
+ 
+   auto* theme_service = ThemeServiceFactory::GetForProfile(
+       GetBrowserView()->browser()->GetProfile());
+diff --git a/chrome/browser/ui/views/frame/themed_background.cc b/chrome/browser/ui/views/frame/themed_background.cc
+index 169aee34fb..95cab454ab 100644
+--- a/chrome/browser/ui/views/frame/themed_background.cc
++++ b/chrome/browser/ui/views/frame/themed_background.cc
+@@ -15,7 +15,11 @@
+ #include "ui/base/theme_provider.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/skia_conversions.h"
+ 
+ namespace {
+ 
+@@ -109,10 +113,46 @@ void ThemedBackground::PaintBackground(gfx::Canvas* canvas,
+                                        ThemeChoice theme_choice) {
+   bool painted =
+       PaintThemeCustomImage(canvas, view, browser_view, theme_choice);
+-  if (!painted) {
+-    canvas->DrawColor(view->GetColorProvider()->GetColor(
+-        GetThemeChoiceInfo(theme_choice, view).second));
++  if (painted) {
++    return;
+   }
++  const ui::ColorId color_id = GetThemeChoiceInfo(theme_choice, view).second;
++  if (color_id == ui::kColorFrameActive && browser_view) {
++    PaintOpenArcFrameGradient(canvas, view, browser_view);
++    return;
++  }
++  canvas->DrawColor(view->GetColorProvider()->GetColor(color_id));
++}
++
++// static
++void ThemedBackground::PaintOpenArcFrameGradient(
++    gfx::Canvas* canvas,
++    const views::View* view,
++    const views::View* window_view) {
++  const ui::ColorProvider* const color_provider = view->GetColorProvider();
++  const SkColor top = color_provider->GetColor(kColorOpenArcSidebarTop);
++  const SkColor bottom = color_provider->GetColor(kColorOpenArcSidebarBottom);
++  if (top == bottom) {
++    canvas->DrawColor(top);
++    return;
++  }
++  // Like Dia's, the gradient runs from the top of the window to its bottom.
++  gfx::Point origin;
++  views::View::ConvertPointToTarget(view, window_view, &origin);
++  const SkPoint points[] = {
++      SkPoint::Make(0, -origin.y()),
++      SkPoint::Make(0, window_view->height() - origin.y())};
++  const SkColor4f colors[] = {SkColor4f::FromColor(top),
++                              SkColor4f::FromColor(bottom)};
++  cc::PaintFlags flags;
++  flags.setShader(cc::PaintShader::MakeLinearGradient(
++      points, colors, nullptr, std::size(colors), SkTileMode::kClamp));
++  gfx::Rect bounds = view->GetLocalBounds();
++  if (!view->clip_path().isEmpty()) {
++    bounds.Union(gfx::ToEnclosingRect(
++        gfx::SkRectToRectF(view->clip_path().getBounds())));
++  }
++  canvas->DrawRect(bounds, flags);
+ }
+ 
+ std::optional<SkColor> ThemedBackground::GetBackgroundColor(
+diff --git a/chrome/browser/ui/views/frame/themed_background.h b/chrome/browser/ui/views/frame/themed_background.h
+index 66b5ec2944..54a1dc6ae0 100644
+--- a/chrome/browser/ui/views/frame/themed_background.h
++++ b/chrome/browser/ui/views/frame/themed_background.h
+@@ -75,6 +75,12 @@ class ThemedBackground : public views::Background {
+                               const BrowserView* browser_view,
+                               ThemeChoice theme_choice = kToolbarTheme);
+ 
++  // Open Arc: fills `view` with the active sidebar's top-to-bottom gradient,
++  // which spans `window_view`.
++  static void PaintOpenArcFrameGradient(gfx::Canvas* canvas,
++                                        const views::View* view,
++                                        const views::View* window_view);
++
+   // Returns the theme-aware solid background color painted when
+   // IDR_THEME_TOOLBAR does not exist; otherwise returns a nullptr.
+   static std::optional<SkColor> GetBackgroundColor(
