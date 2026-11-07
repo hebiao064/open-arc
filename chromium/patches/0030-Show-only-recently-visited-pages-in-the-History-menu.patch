@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 15:31:34 -0800
+Subject: [PATCH] Show only recently visited pages in the History menu, like
+ Dia
+
+Home, Recently Closed and Show Full History go; Cmd-Y still opens
+history.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../browser/global_keyboard_shortcuts_mac.mm  |  2 ++
+ .../browser/ui/cocoa/history_menu_bridge.mm   |  5 ++++
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 25 ++-----------------
+ 3 files changed, 9 insertions(+), 23 deletions(-)
+
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 0f48ef23d5..72716b9ef5 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -121,6 +121,8 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {false, true,  true,  false, kVK_Tab,               IDC_CYCLE_TO_PREV_TAB},
+       // Open Arc: Downloads isn't in Dia's Window menu.
+       {true,  true,  false, false, kVK_ANSI_J,            IDC_SHOW_DOWNLOADS},
++      // Open Arc: Show Full History isn't in Dia's History menu.
++      {true,  false, false, false, kVK_ANSI_Y,            IDC_SHOW_HISTORY},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+       {false, false, true,  false, kVK_PageUp,            IDC_SELECT_PREVIOUS_TAB},
+       {true,  false, false, true,  kVK_RightArrow,        IDC_SELECT_NEXT_TAB},
+diff --git a/chrome/browser/ui/cocoa/history_menu_bridge.mm b/chrome/browser/ui/cocoa/history_menu_bridge.mm
+index 8d872f9ad6..12871282f4 100644
+--- a/chrome/browser/ui/cocoa/history_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/history_menu_bridge.mm
+@@ -151,6 +151,11 @@
+   NSMenu* menu = HistoryMenu();
+   ClearMenuSection(menu, kRecentlyClosed);
+ 
++  // Open Arc: like Dia, the History menu has no Recently Closed section.
++  if ([menu indexOfItemWithTag:kRecentlyClosedTitle] == -1) {
++    return;
++  }
++
+   // Index for the next menu item.
+   NSInteger index = [menu indexOfItemWithTag:kRecentlyClosedTitle] + 1;
+   NSUInteger added_count = 0;
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 8da5b6f9fd..a0a71c36a4 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -378,39 +378,18 @@
+       Item(IDS_HISTORY_MENU_MAC)
+           .tag(IDC_HISTORY_MENU)
+           .submenu({
+-              Item(IDS_HISTORY_HOME_MAC)
+-                  .command_id(IDC_HOME)
+-                  .remove_if(is_pwa),
+-              // Open Arc: elsewhere these are in the Tabs menu, which apps
+-              // don't have.
++              // Open Arc: like Dia, only the recently visited pages. Apps
++              // have no Tabs menu, so Back and Forward stay here.
+               Item(IDS_HISTORY_BACK_MAC)
+                   .command_id(IDC_BACK)
+                   .remove_if(!is_pwa),
+               Item(IDS_HISTORY_FORWARD_MAC)
+                   .command_id(IDC_FORWARD)
+                   .remove_if(!is_pwa),
+-              Item().is_separator()
+-                  .tag(HistoryMenuBridge::kRecentlyClosedSeparator)
+-                  .remove_if(is_pwa),
+-              Item(IDS_HISTORY_CLOSED_MAC)
+-                  .tag(HistoryMenuBridge::kRecentlyClosedTitle)
+-                  .is_section_header()
+-                  .remove_if(is_pwa),
+-              Item().is_separator()
+-                  .tag(HistoryMenuBridge::kVisitedSeparator)
+-                  .remove_if(is_pwa),
+               Item(IDS_HISTORY_VISITED_MAC)
+                   .tag(HistoryMenuBridge::kVisitedTitle)
+                   .is_section_header()
+                   .remove_if(is_pwa),
+-              Item().is_separator()
+-                  .tag(HistoryMenuBridge::kShowFullSeparator)
+-                  .remove_if(is_pwa),
+-              Item(IDS_HISTORY_SHOWFULLHISTORY_MAC)
+-                  .command_id(IDC_SHOW_HISTORY)
+-                  .sf_symbol(
+-                      @"clock.arrow.trianglehead.counterclockwise.rotate.90")
+-                  .remove_if(is_pwa),
+           })
+           .Build();
+   // clang-format on

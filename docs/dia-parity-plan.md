@@ -76,7 +76,7 @@
 
 菜单结构也照 Dia 调：Dia 有单独的 Tabs 菜单（后退、前进、切换标签、固定、标签组、重命名、换图标），Chromium 的对应项分散在"文件""标签页"和"历史"里。
 
-已做：菜单栏顺序改成 File、Edit、View、Tabs、Bookmarks、History、Window、Help，去掉 Profiles 菜单；Tabs 菜单照 Dia 的项目、顺序和快捷键，不再列出标签页；Back / Forward 从 History 移到 Tabs（网页应用没有 Tabs 菜单，仍留在 History）；⇧⌘] 这类快捷键照 Dia 显示成 ⇧ 加原键；分屏菜单项改叫 Open Split Pane / Focus Next Split Pane / Focus Previous Split Pane。加了 Extensions 菜单（列出扩展，点了等于点工具栏上的扩展；Add / Manage / Pin Extensions…）；Window 菜单只留 Minimize 和 macOS 自己的项（按住 ⌥ 时的备选项和 Dia 略有不同）。File / Edit / Bookmarks 菜单照 Dia 调了项目和顺序；Bookmarks 菜单有 Recent Bookmarks（最近 5 个）和 Bookmarks Bar / Other Bookmarks 两个子菜单（锁屏时打不开菜单，这部分还没实测）。History 菜单还是 Chromium 的（Dia 只有 Recently Visited）；File 里的 Chat 几项属于 AI。
+已做：菜单栏顺序改成 File、Edit、View、Tabs、Bookmarks、History、Window、Help，去掉 Profiles 菜单；Tabs 菜单照 Dia 的项目、顺序和快捷键，不再列出标签页；Back / Forward 从 History 移到 Tabs（网页应用没有 Tabs 菜单，仍留在 History）；⇧⌘] 这类快捷键照 Dia 显示成 ⇧ 加原键；分屏菜单项改叫 Open Split Pane / Focus Next Split Pane / Focus Previous Split Pane。加了 Extensions 菜单（列出扩展，点了等于点工具栏上的扩展；Add / Manage / Pin Extensions…）；Window 菜单只留 Minimize 和 macOS 自己的项（按住 ⌥ 时的备选项和 Dia 略有不同）。File / Edit / Bookmarks 菜单照 Dia 调了项目和顺序；Bookmarks 菜单有 Recent Bookmarks（最近 5 个）和 Bookmarks Bar / Other Bookmarks 两个子菜单（锁屏时打不开菜单，这部分还没实测）。History 菜单照 Dia 只留 Recently Visited（⌘Y 仍打开历史页）；File 里的 Chat 几项属于 AI。
 
 ## 取色方法
 
