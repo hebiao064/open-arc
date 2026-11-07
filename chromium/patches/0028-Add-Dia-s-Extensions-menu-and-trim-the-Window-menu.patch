@@ -1,0 +1,351 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 12:39:01 -0800
+Subject: [PATCH] Add Dia's Extensions menu and trim the Window menu
+
+The Extensions menu lists the window's extensions, which act as if
+clicked in the toolbar, then Add Extension, Manage Extensions and Pin
+Extensions (which opens the toolbar's extensions menu). The Window menu
+keeps only Minimize and macOS's own items, like Dia; Downloads stays on
+Shift-Cmd-J.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |  2 +
+ chrome/app/generated_resources.grd            | 12 +++
+ .../browser/global_keyboard_shortcuts_mac.mm  |  2 +
+ .../browser/ui/browser_command_controller.cc  |  8 ++
+ chrome/browser/ui/cocoa/BUILD.gn              |  2 +
+ .../browser/ui/cocoa/extensions_menu_bridge.h | 22 +++++
+ .../ui/cocoa/extensions_menu_bridge.mm        | 97 +++++++++++++++++++
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 59 ++++++-----
+ 8 files changed, 180 insertions(+), 24 deletions(-)
+ create mode 100644 chrome/browser/ui/cocoa/extensions_menu_bridge.h
+ create mode 100644 chrome/browser/ui/cocoa/extensions_menu_bridge.mm
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 51653667fc..fe332e34b3 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -107,6 +107,8 @@
+ // Open Arc: copy the page's link as Markdown, close all unpinned tabs.
+ #define IDC_COPY_URL_AS_MARKDOWN        34077
+ #define IDC_CLOSE_UNPINNED_TABS         34078
++// Open Arc: open the toolbar's extensions menu, to pin extensions.
++#define IDC_PIN_EXTENSIONS              34079
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ // Move window to other user commands
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index ac1dd4644a..6f52bde9c8 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10661,6 +10661,18 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC" desc="In Title Case: The Tabs menu item that bookmarks the active tab.">
+         Add to Bookmarks…
+       </message>
++      <message name="IDS_OPEN_ARC_EXTENSIONS_MENU_MAC" desc="In Title Case: The menu title of the Extensions menu.">
++        Extensions
++      </message>
++      <message name="IDS_OPEN_ARC_ADD_EXTENSION_MAC" desc="In Title Case: The Extensions menu item that opens the extension store.">
++        Add Extension…
++      </message>
++      <message name="IDS_OPEN_ARC_MANAGE_EXTENSIONS_MAC" desc="In Title Case: The Extensions menu item that opens the extensions page.">
++        Manage Extensions…
++      </message>
++      <message name="IDS_OPEN_ARC_PIN_EXTENSIONS_MAC" desc="In Title Case: The Extensions menu item that opens the toolbar's extensions menu, where extensions are pinned.">
++        Pin Extensions…
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index baea6f626b..0f48ef23d5 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -119,6 +119,8 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       // Open Arc: these were in the Tab menu, which Dia's Tabs menu replaces.
+       {false, false, true,  false, kVK_Tab,               IDC_CYCLE_TO_NEXT_TAB},
+       {false, true,  true,  false, kVK_Tab,               IDC_CYCLE_TO_PREV_TAB},
++      // Open Arc: Downloads isn't in Dia's Window menu.
++      {true,  true,  false, false, kVK_ANSI_J,            IDC_SHOW_DOWNLOADS},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+       {false, false, true,  false, kVK_PageUp,            IDC_SELECT_PREVIOUS_TAB},
+       {true,  false, false, true,  kVK_RightArrow,        IDC_SELECT_NEXT_TAB},
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index b5cfb521db..746691cb3e 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -72,6 +72,7 @@
+ #include "chrome/browser/ui/chrome_pages.h"
+ #include "chrome/browser/ui/customize_chrome/side_panel_controller.h"
+ #include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/browser/ui/extensions/extensions_container.h"
+ #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
+ #include "chrome/browser/ui/lens/lens_overlay_controller.h"
+ #include "chrome/browser/ui/managed_ui.h"
+@@ -1345,6 +1346,12 @@ void BrowserCommandController::HandleCommandWithDisposition(
+       ShowExtensions(webui::GetBrowserForOpeningWebUi(browser_));
+       break;
+     case IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE:
++    case IDC_PIN_EXTENSIONS:
++      if (ExtensionsContainer* const container =
++              ExtensionsContainer::From(*browser_)) {
++        container->ToggleExtensionsMenu();
++      }
++      break;
+     case IDC_FIND_EXTENSIONS:
+       ShowWebStore(browser_, extension_urls::kAppMenuUtmSource);
+       break;
+@@ -2095,6 +2102,7 @@ void BrowserCommandController::InitCommandState() {
+                                          normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_CLOSE_UNPINNED_TABS,
+                                          normal_window);
++  command_updater_->UpdateCommandEnabled(IDC_PIN_EXTENSIONS, normal_window);
+   for (int id = IDC_SWITCH_TO_PROFILE_1; id <= IDC_SWITCH_TO_PROFILE_LAST;
+        ++id) {
+     command_updater_->UpdateCommandEnabled(id, normal_window);
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index c8352aebb0..14775718c2 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -17,6 +17,7 @@ source_set("cocoa") {
+     "applescript/error_applescript.h",
+     "applescript/tab_applescript.h",
+     "applescript/window_applescript.h",
++    "extensions_menu_bridge.h",
+     "apps/quit_with_apps_controller_mac.h",
+     "apps/titlebar_background_view.h",
+     "bookmarks/bookmark_menu_bridge.h",
+@@ -83,6 +84,7 @@ source_set("cocoa") {
+     "fullscreen/fullscreen_toolbar_animation_controller.mm",
+     "fullscreen/fullscreen_toolbar_controller.mm",
+     "fullscreen/fullscreen_toolbar_mouse_tracker.h",
++    "extensions_menu_bridge.mm",
+     "fullscreen/fullscreen_toolbar_mouse_tracker.mm",
+     "group_menu_util.h",
+     "group_menu_util.mm",
+diff --git a/chrome/browser/ui/cocoa/extensions_menu_bridge.h b/chrome/browser/ui/cocoa/extensions_menu_bridge.h
+new file mode 100644
+index 0000000000..9e481116f7
+--- /dev/null
++++ b/chrome/browser/ui/cocoa/extensions_menu_bridge.h
+@@ -0,0 +1,22 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COCOA_EXTENSIONS_MENU_BRIDGE_H_
++#define CHROME_BROWSER_UI_COCOA_EXTENSIONS_MENU_BRIDGE_H_
++
++#import <Cocoa/Cocoa.h>
++
++// Fills Dia's Extensions menu with the last active window's extensions, above
++// the separator tagged `separatorTag`. Choosing one acts like clicking it in the
++// toolbar.
++@interface ExtensionsMenuBridge : NSObject <NSMenuDelegate>
++
+++ (NSInteger)separatorTag;
++
++// Makes a bridge the delegate of `menu`, and keeps it for as long as the menu.
+++ (void)attachToMenu:(NSMenu*)menu;
++
++@end
++
++#endif  // CHROME_BROWSER_UI_COCOA_EXTENSIONS_MENU_BRIDGE_H_
+diff --git a/chrome/browser/ui/cocoa/extensions_menu_bridge.mm b/chrome/browser/ui/cocoa/extensions_menu_bridge.mm
+new file mode 100644
+index 0000000000..a232d9783e
+--- /dev/null
++++ b/chrome/browser/ui/cocoa/extensions_menu_bridge.mm
+@@ -0,0 +1,97 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "chrome/browser/ui/cocoa/extensions_menu_bridge.h"
++
++#import <objc/runtime.h>
++
++#include <string>
++
++#include "base/strings/sys_string_conversions.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/extensions/extensions_container.h"
++#include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
++#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++
++namespace {
++
++constexpr NSInteger kSeparatorTag = 0x0A7C;
++const char kBridgeKey = 0;
++
++BrowserWindowInterface* GetBrowser() {
++  BrowserWindowInterface* const browser =
++      GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++  return browser &&
++                 browser->GetType() == BrowserWindowInterface::TYPE_NORMAL
++             ? browser
++             : nullptr;
++}
++
++}  // namespace
++
++@implementation ExtensionsMenuBridge
++
+++ (NSInteger)separatorTag {
++  return kSeparatorTag;
++}
++
+++ (void)attachToMenu:(NSMenu*)menu {
++  ExtensionsMenuBridge* const bridge = [[ExtensionsMenuBridge alloc] init];
++  menu.delegate = bridge;
++  objc_setAssociatedObject(menu, &kBridgeKey, bridge,
++                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
++
++- (void)menuNeedsUpdate:(NSMenu*)menu {
++  NSMenuItem* const separator = [menu itemWithTag:kSeparatorTag];
++  if (!separator) {
++    return;
++  }
++  while (menu.itemArray.firstObject != separator) {
++    [menu removeItemAtIndex:0];
++  }
++
++  BrowserWindowInterface* const browser = GetBrowser();
++  ExtensionsContainer* const container =
++      browser ? ExtensionsContainer::From(*browser) : nullptr;
++  NSInteger index = 0;
++  if (container) {
++    for (const ToolbarActionsModel::ActionId& action_id :
++         ToolbarActionsModel::Get(browser->GetProfile())->action_ids()) {
++      ToolbarActionViewModel* const action =
++          container->GetActionForId(action_id);
++      if (!action) {
++        continue;
++      }
++      NSMenuItem* const item = [[NSMenuItem alloc]
++          initWithTitle:base::SysUTF16ToNSString(action->GetActionName())
++                 action:@selector(runExtension:)
++          keyEquivalent:@""];
++      item.target = self;
++      item.keyEquivalentModifierMask = 0;
++      item.representedObject = base::SysUTF8ToNSString(action_id);
++      [menu insertItem:item atIndex:index++];
++    }
++  }
++  separator.hidden = index == 0;
++}
++
++- (void)runExtension:(id)sender {
++  BrowserWindowInterface* const browser = GetBrowser();
++  ExtensionsContainer* const container =
++      browser ? ExtensionsContainer::From(*browser) : nullptr;
++  if (!container) {
++    return;
++  }
++  const std::string action_id =
++      base::SysNSStringToUTF8([sender representedObject]);
++  if (ToolbarActionViewModel* const action =
++          container->GetActionForId(action_id)) {
++    action->ExecuteUserAction(
++        ToolbarActionViewModel::InvocationSource::kMenuEntry);
++  }
++}
++
++@end
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 414143b413..d7e50da9d3 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -15,6 +15,7 @@
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
+ #include "chrome/browser/ui/cocoa/accelerators_cocoa.h"
++#import "chrome/browser/ui/cocoa/extensions_menu_bridge.h"
+ #include "chrome/browser/ui/cocoa/history_menu_bridge.h"
+ #include "chrome/browser/ui/toolbar/app_menu_model.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -469,6 +470,35 @@
+   return item;
+ }
+ 
++NSMenuItem* BuildExtensionsMenu(NSApplication* nsapp,
++                                id app_delegate,
++                                const std::u16string& product_name,
++                                bool is_pwa,
++                                bool is_rtl) {
++  if (is_pwa) {
++    return nil;
++  }
++
++  // Dia's Extensions menu: the extensions, then these.
++  // clang-format off
++  NSMenuItem* item =
++      Item(IDS_OPEN_ARC_EXTENSIONS_MENU_MAC)
++          .submenu({
++              Item().is_separator()
++                  .tag([ExtensionsMenuBridge separatorTag]),
++              Item(IDS_OPEN_ARC_ADD_EXTENSION_MAC)
++                  .command_id(IDC_FIND_EXTENSIONS),
++              Item(IDS_OPEN_ARC_MANAGE_EXTENSIONS_MAC)
++                  .command_id(IDC_MANAGE_EXTENSIONS),
++              Item(IDS_OPEN_ARC_PIN_EXTENSIONS_MAC)
++                  .command_id(IDC_PIN_EXTENSIONS),
++          })
++          .Build();
++  // clang-format on
++  [ExtensionsMenuBridge attachToMenu:item.submenu];
++  return item;
++}
++
+ NSMenuItem* BuildWindowMenu(NSApplication* nsapp,
+                             id app_delegate,
+                             const std::u16string& product_name,
+@@ -482,32 +512,12 @@
+               Item(IDS_MINIMIZE_WINDOW_MAC)
+                   .tag(IDC_MINIMIZE_WINDOW)
+                   .action(@selector(performMiniaturize:)),
++              // Open Arc: like Dia, nothing else of Chromium's. macOS puts
++              // its own window items after Zoom, so keep it, hidden.
+               Item(IDS_ZOOM_WINDOW_MAC)
+                   .tag(IDC_MAXIMIZE_WINDOW)
+-                  .action(@selector(performZoom:)),
+-              Item().is_separator(),
+-              Item(IDS_SHOW_AS_TAB)
+-                  .command_id(IDC_SHOW_AS_TAB)
+-                  .remove_if(is_pwa),
+-               Item(IDS_NAME_WINDOW_MAC)
+-                   .command_id(IDC_NAME_WINDOW)
+-                   .remove_if(is_pwa),
+-              Item().is_separator()
+-                  .remove_if(is_pwa),
+-              Item(IDS_SHOW_DOWNLOADS_MAC)
+-                  .command_id(IDC_SHOW_DOWNLOADS)
+-                  .remove_if(is_pwa),
+-              Item(IDS_SHOW_EXTENSIONS_MAC)
+-                  .command_id(IDC_MANAGE_EXTENSIONS)
+-                  .remove_if(is_pwa),
+-              Item(IDS_TASK_MANAGER_MAC)
+-                  .command_id(IDC_TASK_MANAGER_MAIN_MENU)
+-                  .remove_if(is_pwa),
+-              Item().is_separator()
+-                  .remove_if(is_pwa),
+-              Item(IDS_ALL_WINDOWS_FRONT_MAC)
+-                  .tag(IDC_ALL_WINDOWS_FRONT)
+-                  .action(@selector(arrangeInFront:)),
++                  .action(@selector(performZoom:))
++                  .set_hidden(true),
+               Item().is_separator(),
+           })
+           .Build();
+@@ -620,6 +630,7 @@
+            &BuildTabMenu,
+            &BuildBookmarksMenu,
+            &BuildHistoryMenu,
++           &BuildExtensionsMenu,
+            &BuildWindowMenu,
+            &BuildHelpMenu,
+        }) {
