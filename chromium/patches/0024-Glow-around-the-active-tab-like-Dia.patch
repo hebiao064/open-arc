@@ -1,0 +1,251 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 00:17:56 -0800
+Subject: [PATCH] Glow around the active tab like Dia
+
+Dia lights up the sidebar around the active tab: the tab's shape blurred
+far more vertically than horizontally. Paint it beneath the tabs, and
+stop filling inactive vertical tabs so it and the sidebar's gradient
+show through.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/chrome_color_id.h     |  1 +
+ .../browser/ui/color/open_arc_color_mixer.cc  |  5 ++
+ .../browser/ui/views/tabs/common/tab_view.cc  | 18 ++++++
+ .../common/unpinned_tab_container_view.cc     | 61 +++++++++++++++++++
+ .../tabs/common/unpinned_tab_container_view.h |  5 ++
+ .../tabs/common/vertical_tab_style_views.cc   |  8 +--
+ 6 files changed, 93 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index 2ddcd490ab..63723ff7a2 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -483,6 +483,7 @@
+   E_CPONLY(kColorOpenArcProfileDot) \
+   E_CPONLY(kColorOpenArcSidebarTop) \
+   E_CPONLY(kColorOpenArcSidebarBottom) \
++  E_CPONLY(kColorOpenArcActiveTabGlow) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 99ebc7ce04..2ed5be5b7a 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -21,6 +21,8 @@ struct Palette {
+   // The active sidebar is a gradient from top to bottom.
+   SkColor sidebar_top;
+   SkColor sidebar_bottom;
++  // The faint light around the active tab.
++  SkColor active_tab_glow;
+   SkColor sidebar_inactive;
+   SkColor sidebar_hover;
+   SkColor page;
+@@ -56,6 +58,7 @@ constexpr Palette kDark = {
+     .sidebar = SkColorSetRGB(0x2B, 0x3C, 0x47),
+     .sidebar_top = SkColorSetRGB(0x2A, 0x39, 0x45),
+     .sidebar_bottom = SkColorSetRGB(0x31, 0x45, 0x51),
++    .active_tab_glow = SkColorSetARGB(0x4C, 0x98, 0xA5, 0xB0),
+     .sidebar_inactive = SkColorSetRGB(0x2A, 0x36, 0x3F),
+     .sidebar_hover = SkColorSetRGB(0x37, 0x45, 0x4F),
+     .page = SkColorSetRGB(0x20, 0x27, 0x2B),
+@@ -92,6 +95,7 @@ constexpr Palette kLight = {
+     .sidebar = SkColorSetRGB(0xDC, 0xE3, 0xE8),
+     .sidebar_top = SkColorSetRGB(0xDC, 0xE3, 0xE8),
+     .sidebar_bottom = SkColorSetRGB(0xDC, 0xE3, 0xE8),
++    .active_tab_glow = SK_ColorTRANSPARENT,
+     .sidebar_inactive = SkColorSetRGB(0xE4, 0xE9, 0xED),
+     .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+@@ -213,6 +217,7 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOpenArcProfileDot] = {p.profile_dot};
+   mixer[kColorOpenArcSidebarTop] = {p.sidebar_top};
+   mixer[kColorOpenArcSidebarBottom] = {p.sidebar_bottom};
++  mixer[kColorOpenArcActiveTabGlow] = {p.active_tab_glow};
+ 
+   // The new tab page: a single search box on the page color.
+   mixer[kColorNewTabPageBackground] = {p.page};
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index bc1eeb0c9d..e86db18e67 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -36,6 +36,7 @@
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
++#include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+@@ -143,6 +144,16 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+   }
+   return std::make_unique<TabViewHorizontalLayout>();
+ }
++// Open Arc: the active tab's glow is painted by its container, around it.
++void ScheduleGlowPaint(views::View* tab) {
++  for (views::View* view = tab->parent(); view; view = view->parent()) {
++    if (views::IsViewClass<UnpinnedTabContainerView>(view)) {
++      view->SchedulePaint();
++      return;
++    }
++  }
++}
++
+ }  // namespace
+ 
+ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -928,6 +939,9 @@ gfx::Size TabView::GetMinimumSize() const {
+ void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+   if (orientation_ == TabStripOrientation::kVertical) {
+     SetClipPath(GetPath());
++    if (active_) {
++      ScheduleGlowPaint(this);
++    }
+   }
+ }
+ 
+@@ -1138,6 +1152,7 @@ void TabView::OnTabStateChanged() {
+   int index = tab_strip_model->GetIndexOfTab(tab);
+   CHECK(index != TabStripModel::kNoTab);
+ 
++  const bool was_active = active_;
+   active_ = tab_strip_model->IsTabInForeground(index);
+   split_ = tab->IsSplit();
+   pinned_ = tab->IsPinned();
+@@ -1155,6 +1170,9 @@ void TabView::OnTabStateChanged() {
+   if (split_ && parent()) {
+     parent()->SchedulePaint();
+   }
++  if (active_ != was_active) {
++    ScheduleGlowPaint(this);
++  }
+ }
+ 
+ void TabView::UpdateZOrder() {
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index b4d0dcfe72..2eb601c70f 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ 
++#include "cc/paint/paint_filter.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+@@ -20,6 +23,9 @@
+ #include "components/tabs/public/tab_group.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_f.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/layout_types.h"
+@@ -94,6 +100,28 @@ CreateUnpinnedTabContainerViewLayout(TabStripOrientation orientation) {
+ 
+ }  // namespace
+ 
++namespace {
++
++// Dia's glow around the active tab is the tab's shape blurred much more
++// vertically than horizontally, measured from its window.
++constexpr float kActiveTabGlowSigmaX = 3.0f;
++constexpr float kActiveTabGlowSigmaY = 14.5f;
++
++const TabView* FindActiveTab(const views::View* view) {
++  for (const views::View* child : view->children()) {
++    if (const auto* tab = views::AsViewClass<TabView>(child)) {
++      if (tab->IsActive()) {
++        return tab;
++      }
++    } else if (const TabView* active = FindActiveTab(child)) {
++      return active;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace
++
+ UnpinnedTabContainerView::UnpinnedTabContainerView(
+     TabCollectionNode* collection_node)
+     : DraggedTabsContainer(
+@@ -472,3 +500,36 @@ const TabCollectionNode* UnpinnedTabContainerView::GetCollectionNodeFromView(
+ 
+ BEGIN_METADATA(UnpinnedTabContainerView)
+ END_METADATA
++
++void UnpinnedTabContainerView::OnPaint(gfx::Canvas* canvas) {
++  TabCollectionZOrderManager::OnPaint(canvas);
++  if (orientation_ != TabStripOrientation::kVertical) {
++    return;
++  }
++  const TabView* const tab = FindActiveTab(this);
++  if (!tab || !tab->GetVisible()) {
++    return;
++  }
++  const SkColor color =
++      GetColorProvider()->GetColor(kColorOpenArcActiveTabGlow);
++  if (!SkColorGetA(color)) {
++    return;
++  }
++  // An unpinned split is one row.
++  const views::View* row = tab;
++  if (tab->split() && views::IsViewClass<SplitTabView>(tab->parent())) {
++    row = tab->parent();
++  }
++  gfx::RectF bounds(row->GetLocalBounds());
++  views::View::ConvertRectToTarget(row, this, &bounds);
++
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(color);
++  flags.setImageFilter(sk_make_sp<cc::BlurPaintFilter>(
++      kActiveTabGlowSigmaX, kActiveTabGlowSigmaY, SkTileMode::kDecal,
++      nullptr));
++  canvas->DrawRoundRect(
++      bounds, GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
++      flags);
++}
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+index d68f0b3cf8..8b8d97c0ef 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -81,6 +81,11 @@ class UnpinnedTabContainerView
+   // ignoring any active tab closing mode override.
+   int GetUnconstrainedPreferredWidth() const;
+ 
++  // views::View:
++  // Open Arc: paints Dia's glow around the active vertical tab, beneath the
++  // tabs.
++  void OnPaint(gfx::Canvas* canvas) override;
++
+  private:
+   friend class UnpinnedTabContainerViewVerticalLayout;
+   friend class UnpinnedTabContainerViewHorizontalLayout;
+diff --git a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+index 465d2ad3bb..696e92a14b 100644
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+@@ -235,11 +235,9 @@ bool VerticalTabStyleViews::ShouldPaintTabBackgroundColor(
+     return false;
+   }
+ 
+-  if (hovered) {
+-    return true;
+-  }
+-
+-  return delegate_->ShouldPaintTabBackgroundColor();
++  // Open Arc: like Dia, inactive tabs have no fill, so the sidebar's gradient
++  // and the active tab's glow show through.
++  return hovered;
+ }
+ 
+ SkColor VerticalTabStyleViews::GetCurrentTabBackgroundColor(
