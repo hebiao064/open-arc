@@ -1,0 +1,229 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 21:09:22 -0800
+Subject: [PATCH] Show pinned tabs as Dia's two-column grid of tiles
+
+Tiles are 41 tall and 6 apart, translucent over the sidebar with a
+hairline outline, and the first row sits where Dia's does.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/chrome_color_id.h     |  3 ++
+ .../browser/ui/color/open_arc_color_mixer.cc  | 17 ++++++++++
+ chrome/browser/ui/layout_constants.cc         |  3 +-
+ .../frame/vertical_tab_strip_region_view.cc   | 12 +++----
+ .../tabs/common/pinned_tab_container_view.h   |  3 +-
+ ...nned_tab_container_view_vertical_layout.cc |  4 ++-
+ .../browser/ui/views/tabs/common/tab_view.cc  |  8 ++---
+ .../tabs/common/vertical_tab_style_views.cc   | 33 +++++++++++++++----
+ 8 files changed, 62 insertions(+), 21 deletions(-)
+
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index 8fae149484..be59a653fc 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -475,6 +475,9 @@
+   /* Open Arc colors. */ \
+   E_CPONLY(kColorOpenArcProfileName) \
+   E_CPONLY(kColorOpenArcTabOutline) \
++  E_CPONLY(kColorOpenArcPinnedTab) \
++  E_CPONLY(kColorOpenArcPinnedTabHovered) \
++  E_CPONLY(kColorOpenArcPinnedTabOutline) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 2a3b061c4d..85cc186feb 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -26,6 +26,9 @@ struct Palette {
+   SkColor tab_text_inactive;
+   SkColor profile_name;
+   SkColor new_tab_text;
++  SkColor pinned_tab;
++  SkColor pinned_tab_hovered;
++  SkColor pinned_tab_outline;
+   SkColor toolbar_separator;
+   SkColor toolbar_icon;
+   SkColor toolbar_icon_disabled;
+@@ -43,6 +46,10 @@ constexpr Palette kDark = {
+     .tab_text_inactive = SkColorSetRGB(0xD2, 0xD5, 0xD8),
+     .profile_name = SkColorSetRGB(0xBC, 0xDC, 0xEC),
+     .new_tab_text = SkColorSetRGB(0xA1, 0xA7, 0xAC),
++    // Dia's tiles are the sidebar lightened by these much white.
++    .pinned_tab = SkColorSetA(SK_ColorWHITE, 0x1B),
++    .pinned_tab_hovered = SkColorSetA(SK_ColorWHITE, 0x28),
++    .pinned_tab_outline = SkColorSetA(SK_ColorWHITE, 0x28),
+     .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
+     .toolbar_icon = SkColorSetRGB(0xCD, 0xCD, 0xCE),
+     .toolbar_icon_disabled = SkColorSetRGB(0x68, 0x69, 0x6B),
+@@ -60,6 +67,9 @@ constexpr Palette kLight = {
+     .tab_text_inactive = SkColorSetRGB(0x3C, 0x43, 0x49),
+     .profile_name = SkColorSetRGB(0x2E, 0x4A, 0x5C),
+     .new_tab_text = SkColorSetRGB(0x5F, 0x67, 0x6E),
++    .pinned_tab = SkColorSetA(SK_ColorBLACK, 0x0A),
++    .pinned_tab_hovered = SkColorSetA(SK_ColorBLACK, 0x14),
++    .pinned_tab_outline = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+     .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
+     .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
+@@ -74,6 +84,10 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   ui::ColorMixer& defaults = provider->AddMixer();
+   defaults[kColorOpenArcProfileName] = {kColorTabForegroundActiveFrameActive};
+   defaults[kColorOpenArcTabOutline] = {SK_ColorTRANSPARENT};
++  defaults[kColorOpenArcPinnedTab] = {SK_ColorTRANSPARENT};
++  defaults[kColorOpenArcPinnedTabHovered] = {
++      kColorTabBackgroundInactiveHoverFrameActive};
++  defaults[kColorOpenArcPinnedTabOutline] = {kColorVerticalTabPinnedOutline};
+ 
+   if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
+       key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
+@@ -115,6 +129,9 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorTabForegroundInactiveFrameInactive] = {p.tab_text_inactive};
+   mixer[kColorOpenArcTabOutline] = {p.tab_outline};
+   mixer[kColorOpenArcProfileName] = {p.profile_name};
++  mixer[kColorOpenArcPinnedTab] = {p.pinned_tab};
++  mixer[kColorOpenArcPinnedTabHovered] = {p.pinned_tab_hovered};
++  mixer[kColorOpenArcPinnedTabOutline] = {p.pinned_tab_outline};
+ 
+   // The new tab button is a plain row.
+   mixer[kColorNewTabButtonCRBackgroundFrameActive] = {p.sidebar};
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+index 87c539f623..7a58c85288 100644
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -164,7 +164,8 @@ int GetLayoutConstant(LayoutConstant constant) {
+       // Open Arc: Dia's tab rows.
+       return 34;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+-      return 32;
++      // Open Arc: Dia's pinned tiles.
++      return 41;
+     case LayoutConstant::kVerticalTabMinWidth:
+       return 32;
+     case LayoutConstant::kVerticalTabStripHorizontalPadding:
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 1648be3d85..ea9cf6444d 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -877,12 +877,12 @@ void VerticalTabStripRegionView::AddTabStripView(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+                                views::MaximumFlexSizeRule::kPreferred));
+-  view->SetProperty(
+-      views::kMarginsKey,
+-      gfx::Insets::VH(
+-          GetLayoutConstant(
+-              LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
+-          0));
++  // Open Arc: one less on top puts the first row where Dia's is.
++  const int vertical_padding =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripCollapsedVerticalPadding);
++  view->SetProperty(views::kMarginsKey,
++                    gfx::Insets::TLBR(vertical_padding - 1, 0,
++                                      vertical_padding, 0));
+ 
+   views::View* const content_parent =
+       content_area_view_ ? content_area_view_.get() : this;
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+index b23a13ce62..777904cc1d 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -58,7 +58,8 @@ class PinnedTabContainerView
+   friend class PinnedTabContainerViewVerticalLayout;
+   friend class PinnedTabContainerViewHorizontalLayout;
+ 
+-  static constexpr int kTabPadding = 4;
++  // Open Arc: Dia spaces its pinned tiles 6 apart.
++  static constexpr int kTabPadding = 6;
+ 
+   // DraggedTabsContainer:
+   views::ScrollView* GetScrollViewForContainer() const override;
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+index 8b3b8210cd..4f25c9b1a1 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+@@ -90,10 +90,12 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+ 
+     // When we are in collapsed state, only one child should be shown per row.
+     // During collapse animation and other cases, fit as many as possible.
++    // Open Arc: like Dia, pinned tabs are a two-column grid of tiles.
++    constexpr int kOpenArcColumns = 2;
+     children_on_row =
+         collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed
+             ? 1
+-            : std::min(children_on_row,
++            : std::min(kOpenArcColumns,
+                        static_cast<int>(
+                            std::floor((available_width - child_width) /
+                                       (child_width +
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index 2a41a1a76f..b04ebd293e 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1252,11 +1252,9 @@ void TabView::UpdateBorder() {
+       SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
+           LayoutConstant::kVerticalTabPinnedBorderThickness))));
+     } else {
+-      SetBorder(views::CreateRoundedRectBorder(
+-          GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness),
+-          GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
+-          IsFrameActive() ? kColorVerticalTabPinnedOutline
+-                          : kColorTabDividerFrameInactive));
++      // Open Arc: VerticalTabStyleViews paints Dia's hairline tile outline.
++      SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
++          LayoutConstant::kVerticalTabPinnedBorderThickness))));
+     }
+   } else if (GetBorder()) {
+     SetBorder(nullptr);
+diff --git a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+index 01e4781d57..5a8333efac 100644
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+@@ -152,8 +152,25 @@ void VerticalTabStyleViews::PaintTabBackgroundFill(
+ 
+   canvas->ClipPath(fill_path, true);
+ 
+-  if (ShouldPaintTabBackgroundColor(selection_state, fill_id.has_value(),
+-                                    hovered)) {
++  // Open Arc: like Dia, inactive pinned tabs are translucent tiles.
++  const bool is_pinned_tile =
++      delegate_->IsPinned() &&
++      selection_state != TabStyle::TabSelectionState::kActive &&
++      !fill_id.has_value();
++  const ui::ColorProvider* const color_provider =
++      delegate_->GetView()->GetColorProvider();
++
++  if (is_pinned_tile) {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color_provider->GetColor(
++        delegate_->IsHovering() ? kColorOpenArcPinnedTabHovered
++                                : kColorOpenArcPinnedTab));
++    canvas->DrawRect(gfx::ScaleToEnclosingRect(
++                         delegate_->GetView()->GetLocalBounds(), scale),
++                     flags);
++  } else if (ShouldPaintTabBackgroundColor(selection_state,
++                                           fill_id.has_value(), hovered)) {
+     cc::PaintFlags flags;
+     flags.setAntiAlias(true);
+     flags.setColor(GetCurrentTabBackgroundColor(selection_state));
+@@ -162,11 +179,13 @@ void VerticalTabStyleViews::PaintTabBackgroundFill(
+                      flags);
+   }
+ 
+-  // Open Arc: like Dia, the active row has a hairline outline.
+-  if (selection_state == TabStyle::TabSelectionState::kActive) {
+-    const SkColor outline =
+-        delegate_->GetView()->GetColorProvider()->GetColor(
+-            kColorOpenArcTabOutline);
++  // Open Arc: like Dia, the active row and pinned tiles have a hairline
++  // outline.
++  if (selection_state == TabStyle::TabSelectionState::kActive ||
++      is_pinned_tile) {
++    const SkColor outline = color_provider->GetColor(
++        is_pinned_tile ? kColorOpenArcPinnedTabOutline
++                       : kColorOpenArcTabOutline);
+     if (SkColorGetA(outline)) {
+       cc::PaintFlags flags;
+       flags.setAntiAlias(true);
