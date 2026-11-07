@@ -1,0 +1,349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 09:54:59 -0800
+Subject: [PATCH] Replace the Tab menu with Dia's Tabs menu
+
+Dia's items, order and shortcuts (Next/Previous Tab on Shift-Cmd-]/[),
+no list of tabs, and Dia's menu bar order without a Profiles menu.
+Shifted brackets and Ctrl-Shift-= show as Shift plus the unshifted key,
+as Dia shows them, and still match. Ctrl-Tab moves to the hidden
+shortcut table. The split items take Dia's names.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            | 36 ++++++-
+ chrome/browser/app_controller_mac.mm          | 11 ++-
+ .../browser/global_keyboard_shortcuts_mac.mm  |  3 +
+ chrome/browser/ui/cocoa/accelerators_cocoa.mm |  4 +
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 99 +++++++------------
+ .../platform_accelerator_cocoa.mm             | 14 ++-
+ ui/base/cocoa/nsmenuitem_additions.mm         | 24 ++++-
+ 7 files changed, 113 insertions(+), 78 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 5fa1ddc30a..ac1dd4644a 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10623,13 +10623,43 @@ Keep your key file in a safe place. You will need it to create new versions of y
+         Show tabs horizontally
+       </message>
+       <message name="IDS_OPEN_SPLIT_VIEW_MAC" desc="In Title Case: The View menu item that opens a new tab beside the active tab in split view.">
+-        Open Split View
++        Open Split Pane
+       </message>
+       <message name="IDS_FOCUS_NEXT_SPLIT_MAC" desc="In Title Case: The View menu item that activates the next side of the active split view.">
+-        Focus Next Split
++        Focus Next Split Pane
+       </message>
+       <message name="IDS_FOCUS_PREVIOUS_SPLIT_MAC" desc="In Title Case: The View menu item that activates the previous side of the active split view.">
+-        Focus Previous Split
++        Focus Previous Split Pane
++      </message>
++      <message name="IDS_OPEN_ARC_TABS_MENU_MAC" desc="In Title Case: The menu title of the Tabs menu.">
++        Tabs
++      </message>
++      <message name="IDS_OPEN_ARC_GO_BACK_MAC" desc="In Title Case: The Tabs menu item that goes back in the active tab's history.">
++        Go Back
++      </message>
++      <message name="IDS_OPEN_ARC_GO_FORWARD_MAC" desc="In Title Case: The Tabs menu item that goes forward in the active tab's history.">
++        Go Forward
++      </message>
++      <message name="IDS_OPEN_ARC_NEXT_TAB_MAC" desc="In Title Case: The Tabs menu item that activates the next tab.">
++        Next Tab
++      </message>
++      <message name="IDS_OPEN_ARC_PREVIOUS_TAB_MAC" desc="In Title Case: The Tabs menu item that activates the previous tab.">
++        Previous Tab
++      </message>
++      <message name="IDS_OPEN_ARC_SEARCH_TABS_MAC" desc="In Title Case: The Tabs menu item that opens tab search.">
++        Search Tabs…
++      </message>
++      <message name="IDS_OPEN_ARC_PIN_UNPIN_TAB_MAC" desc="In Title Case: The Tabs menu item that pins or unpins the active tab.">
++        Pin/Unpin Tab
++      </message>
++      <message name="IDS_OPEN_ARC_DUPLICATE_MAC" desc="In Title Case: The Tabs menu item that duplicates the active tab.">
++        Duplicate
++      </message>
++      <message name="IDS_OPEN_ARC_NEW_GROUP_WITH_TAB_MAC" desc="In Title Case: The Tabs menu item that puts the active tab in a new group.">
++        New Group with Tab
++      </message>
++      <message name="IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC" desc="In Title Case: The Tabs menu item that bookmarks the active tab.">
++        Add to Bookmarks…
+       </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index d482a21df8..033e38f739 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -1134,11 +1134,8 @@ - (void)windowDidBecomeMain:(NSNotification*)notify {
+   _verticalTabSubscription = {};
+ 
+   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+-    if (!_tabMenuBridge) {
+-      _tabMenuBridge = std::make_unique<TabMenuBridge>(
+-          [[NSApp mainMenu] itemWithTag:IDC_TAB_MENU]);
+-    }
+-    _tabMenuBridge->SetTabStripModel(browser->GetTabStripModel());
++    // Open Arc: like Dia, the Tabs menu doesn't list the window's tabs, so
++    // there's no TabMenuBridge.
+ 
+     if (auto* vertical_tab_strip_state_controller =
+             tabs::VerticalTabStripStateController::From(browser)) {
+@@ -1960,6 +1957,10 @@ - (void)initMenuState {
+ - (void)initProfileMenu {
+   NSMenu* mainMenu = [NSApp mainMenu];
+   NSMenuItem* profileMenu = [mainMenu itemWithTag:IDC_PROFILE_MAIN_MENU];
++  // Open Arc: like Dia, there's no Profiles menu.
++  if (!profileMenu) {
++    return;
++  }
+ 
+   if (!profiles::IsMultipleProfilesEnabled()) {
+     [mainMenu removeItem:profileMenu];
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index f338d82e06..baea6f626b 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -116,6 +116,9 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+     // ---    -----  -----  ------ --------               -------
+       {true,  true,  false, false, kVK_ANSI_RightBracket, IDC_SELECT_NEXT_TAB},
+       {true,  true,  false, false, kVK_ANSI_LeftBracket,  IDC_SELECT_PREVIOUS_TAB},
++      // Open Arc: these were in the Tab menu, which Dia's Tabs menu replaces.
++      {false, false, true,  false, kVK_Tab,               IDC_CYCLE_TO_NEXT_TAB},
++      {false, true,  true,  false, kVK_Tab,               IDC_CYCLE_TO_PREV_TAB},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+       {false, false, true,  false, kVK_PageUp,            IDC_SELECT_PREVIOUS_TAB},
+       {true,  false, false, true,  kVK_RightArrow,        IDC_SELECT_NEXT_TAB},
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index c506d65a15..ba25aa8fe7 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -116,6 +116,10 @@
+     {IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, ui::EF_COMMAND_DOWN, ui::VKEY_S},
+     {IDC_TOGGLE_VERTICAL_TABS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+      ui::VKEY_S},
++    {IDC_SELECT_NEXT_TAB, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_OEM_6},
++    {IDC_SELECT_PREVIOUS_TAB, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_OEM_4},
+     {IDC_WINDOW_PIN_TAB, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_D},
+     {IDC_WINDOW_GROUP_TAB, ui::EF_COMMAND_DOWN | ui::EF_CONTROL_DOWN,
+      ui::VKEY_N},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 88702fc314..414143b413 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -400,10 +400,14 @@
+               Item(IDS_HISTORY_HOME_MAC)
+                   .command_id(IDC_HOME)
+                   .remove_if(is_pwa),
++              // Open Arc: elsewhere these are in the Tabs menu, which apps
++              // don't have.
+               Item(IDS_HISTORY_BACK_MAC)
+-                  .command_id(IDC_BACK),
++                  .command_id(IDC_BACK)
++                  .remove_if(!is_pwa),
+               Item(IDS_HISTORY_FORWARD_MAC)
+-                  .command_id(IDC_FORWARD),
++                  .command_id(IDC_FORWARD)
++                  .remove_if(!is_pwa),
+               Item().is_separator()
+                   .tag(HistoryMenuBridge::kRecentlyClosedSeparator)
+                   .remove_if(is_pwa),
+@@ -465,21 +469,6 @@
+   return item;
+ }
+ 
+-NSMenuItem* BuildProfilesMenu(NSApplication* nsapp,
+-                              id app_delegate,
+-                              const std::u16string& product_name,
+-                              bool is_pwa,
+-                              bool is_rtl) {
+-  // clang-format off
+-  NSMenuItem* item =
+-      Item(IDS_PROFILES_MENU_NAME)
+-          .tag(IDC_PROFILE_MAIN_MENU)
+-          .submenu({})
+-          .Build();
+-  // clang-format on
+-  return item;
+-}
+-
+ NSMenuItem* BuildWindowMenu(NSApplication* nsapp,
+                             id app_delegate,
+                             const std::u16string& product_name,
+@@ -536,60 +525,40 @@
+     return nil;
+   }
+ 
++  // Dia's Tabs menu. It doesn't list the window's tabs.
+   // clang-format off
+   NSMenuItem* item =
+-      Item(IDS_TAB_MENU_MAC)
++      Item(IDS_OPEN_ARC_TABS_MENU_MAC)
+           .tag(IDC_TAB_MENU)
+           .submenu({
+-              Item(is_rtl ? IDS_TAB_CXMENU_NEWTABTOLEFT
+-                          : IDS_TAB_CXMENU_NEWTABTORIGHT)
+-                  .command_id(IDC_NEW_TAB_TO_RIGHT),
+-              Item(IDS_TAB_CXMENU_NEWTABBELOW)
+-                  .command_id(IDC_NEW_TAB_TO_RIGHT)
+-                  .set_hidden(true),
+-              Item(IDS_NEXT_TAB_MAC)
+-                  .command_id(IDC_CYCLE_TO_NEXT_TAB),
+-              Item(IDS_PREV_TAB_MAC)
+-                  .command_id(IDC_CYCLE_TO_PREV_TAB),
+-              Item(IDS_DUPLICATE_TAB_MAC)
+-                  .command_id(IDC_DUPLICATE_TAB),
+-              Item(IDS_DUPLICATE_TARGET_TAB_MAC)
+-                  .command_id(IDC_DUPLICATE_TARGET_TAB)
+-                  .is_alternate()
+-                  .key_equivalent(@"", NSEventModifierFlagOption),
+-              Item(IDS_MUTE_SITE_MAC)
+-                  .command_id(IDC_WINDOW_MUTE_SITE),
+-              Item(IDS_MUTE_TARGET_SITE_MAC)
+-                  .command_id(IDC_MUTE_TARGET_SITE)
+-                  .is_alternate()
+-                  .key_equivalent(@"", NSEventModifierFlagOption),
+-              Item(IDS_PIN_TAB_MAC)
++              Item(IDS_OPEN_ARC_GO_BACK_MAC)
++                  .command_id(IDC_BACK),
++              Item(IDS_OPEN_ARC_GO_FORWARD_MAC)
++                  .command_id(IDC_FORWARD),
++              Item().is_separator(),
++              Item(IDS_OPEN_ARC_NEXT_TAB_MAC)
++                  .command_id(IDC_SELECT_NEXT_TAB),
++              Item(IDS_OPEN_ARC_PREVIOUS_TAB_MAC)
++                  .command_id(IDC_SELECT_PREVIOUS_TAB),
++              Item().is_separator(),
++              Item(IDS_OPEN_ARC_SEARCH_TABS_MAC)
++                  .command_id(IDC_TAB_SEARCH),
++              Item(IDS_OPEN_ARC_PIN_UNPIN_TAB_MAC)
+                   .command_id(IDC_WINDOW_PIN_TAB),
+-              Item(IDS_PIN_TARGET_TAB_MAC)
+-                  .command_id(IDC_PIN_TARGET_TAB)
+-                  .is_alternate()
+-                  .key_equivalent(@"", NSEventModifierFlagOption),
+-              Item(IDS_GROUP_TAB_MAC)
++              Item().is_separator(),
++              Item(IDS_OPEN_ARC_DUPLICATE_MAC)
++                  .command_id(IDC_DUPLICATE_TAB),
++              Item().is_separator(),
++              Item(IDS_OPEN_ARC_NEW_GROUP_WITH_TAB_MAC)
+                   .command_id(IDC_WINDOW_GROUP_TAB),
+-              Item(IDS_GROUP_TARGET_TAB_MAC)
+-                  .command_id(IDC_GROUP_TARGET_TAB)
+-                  .is_alternate()
+-                  .key_equivalent(@"", NSEventModifierFlagOption),
+-              Item(IDS_TAB_CXMENU_CLOSEOTHERTABS)
+-                  .command_id(IDC_WINDOW_CLOSE_OTHER_TABS),
+-              Item(is_rtl ? IDS_TAB_CXMENU_CLOSETABSTOLEFT
+-                          : IDS_TAB_CXMENU_CLOSETABSTORIGHT)
+-                  .command_id(IDC_WINDOW_CLOSE_TABS_TO_RIGHT),
+-              Item(IDS_TAB_CXMENU_CLOSETABSBELOW)
+-                  .command_id(IDC_WINDOW_CLOSE_TABS_TO_RIGHT)
+-                  .set_hidden(true),
+               Item(IDS_MOVE_TAB_TO_NEW_WINDOW)
+                   .command_id(IDC_MOVE_TAB_TO_NEW_WINDOW),
+-              Item(IDS_TAB_CXMENU_ADD_TAB_TO_NEW_SPLIT)
+-                  .command_id(IDC_NEW_SPLIT_TAB),
+-              Item(IDS_SEARCH_TABS)
+-                  .command_id(IDC_TAB_SEARCH),
+               Item().is_separator(),
++              Item(IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC)
++                  .command_id(IDC_BOOKMARK_THIS_TAB),
++              Item().is_separator(),
++              Item(IDS_MUTE_SITE_MAC)
++                  .command_id(IDC_WINDOW_MUTE_SITE),
+           })
+           .Build();
+   // clang-format on
+@@ -647,10 +616,10 @@
+            &BuildFileMenu,
+            &BuildEditMenu,
+            &BuildViewMenu,
+-           &BuildHistoryMenu,
+-           &BuildBookmarksMenu,
+-           &BuildProfilesMenu,
++           // Open Arc: Dia's order, without a Profiles menu.
+            &BuildTabMenu,
++           &BuildBookmarksMenu,
++           &BuildHistoryMenu,
+            &BuildWindowMenu,
+            &BuildHelpMenu,
+        }) {
+diff --git a/ui/base/accelerators/platform_accelerator_cocoa.mm b/ui/base/accelerators/platform_accelerator_cocoa.mm
+index f0aa835b68..bbd718e022 100644
+--- a/ui/base/accelerators/platform_accelerator_cocoa.mm
++++ b/ui/base/accelerators/platform_accelerator_cocoa.mm
+@@ -50,17 +50,25 @@ @implementation KeyEquivalentAndModifierMask
+       accelerator.key_code(), cocoa_modifiers, &shifted_character, &character);
+   DCHECK_NE(result, -1);
+ 
++  // Open Arc: like Dia, show shifted brackets, and ⌃⇧=, as Shift plus the
++  // unshifted key, e.g. ⇧⌘] rather than ⌘}.
++  const bool show_shift =
++      accelerator.IsShiftDown() &&
++      (accelerator.key_code() == VKEY_OEM_4 ||
++       accelerator.key_code() == VKEY_OEM_6 ||
++       (accelerator.key_code() == VKEY_OEM_PLUS && accelerator.IsCtrlDown()));
++
+   // If the key equivalent is itself shifted, then drop Shift from the modifier
+   // flags, otherwise Shift will be required. E.g., curly braces and plus are
+   // both inherently shifted, so the key equivalents shouldn't require Shift.
+-  if (shifted_character != character) {
++  if (shifted_character != character && !show_shift) {
+     cocoa_modifiers &= ~NSEventModifierFlagShift;
+   }
+ 
+   KeyEquivalentAndModifierMask* equivalent =
+       [[KeyEquivalentAndModifierMask alloc] init];
+-  equivalent.keyEquivalent =
+-      [NSString stringWithFormat:@"%C", shifted_character];
++  equivalent.keyEquivalent = [NSString
++      stringWithFormat:@"%C", show_shift ? character : shifted_character];
+   equivalent.modifierMask = cocoa_modifiers;
+   return equivalent;
+ }
+diff --git a/ui/base/cocoa/nsmenuitem_additions.mm b/ui/base/cocoa/nsmenuitem_additions.mm
+index bec04b3ded..bb4629812e 100644
+--- a/ui/base/cocoa/nsmenuitem_additions.mm
++++ b/ui/base/cocoa/nsmenuitem_additions.mm
+@@ -157,6 +157,7 @@ - (BOOL)cr_firesForKeyEquivalentEvent:(NSEvent*)event {
+   NSString* eventString = event.charactersIgnoringModifiers;
+   NSUInteger eventModifiers =
+       event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
++  const bool eventHasShift = eventModifiers & NSEventModifierFlagShift;
+ 
+   // cmd-opt-a gives some weird char as characters and "a" as
+   // charactersWithoutModifiers with an US layout, but an "a" as characters and
+@@ -294,8 +295,27 @@ - (BOOL)cr_firesForKeyEquivalentEvent:(NSEvent*)event {
+   // Clear all non-interesting modifiers
+   eventModifiers &= ui::cocoa::ModifierMaskForKeyEvent(event);
+ 
+-  return [eventString isEqualToString:self.keyEquivalent] &&
+-         eventModifiers == self.keyEquivalentModifierMask;
++  if ([eventString isEqualToString:self.keyEquivalent] &&
++      eventModifiers == self.keyEquivalentModifierMask) {
++    return YES;
++  }
++
++  // Open Arc: some key equivalents are Shift plus an unshifted key, e.g. ⇧⌘]
++  // as Dia shows it. Match those against the key without Shift.
++  if (eventHasShift &&
++      (self.keyEquivalentModifierMask & NSEventModifierFlagShift)) {
++    unichar shifted_character, character;
++    if (ui::MacKeyCodeForWindowsKeyCode(
++            ui::KeyboardCodeFromKeyCode(event.keyCode), 0, &shifted_character,
++            &character) != -1 &&
++        shifted_character != character &&
++        [[NSString stringWithFormat:@"%C", character]
++            isEqualToString:self.keyEquivalent]) {
++      return (eventModifiers | NSEventModifierFlagShift) ==
++             self.keyEquivalentModifierMask;
++    }
++  }
++  return NO;
+ }
+ 
+ - (void)cr_setKeyEquivalent:(NSString*)aString
