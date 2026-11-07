@@ -1,0 +1,265 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 20:57:36 -0800
+Subject: [PATCH] Make vertical tab rows look like Dia's
+
+Rows are 34 tall and 36 apart, 6 in from the sidebar's edges, with the
+favicon 9 in and the title 7 after it; corners are rounded by 10 and the
+active row gets a hairline outline. Close buttons only show on hover.
+Colors are Dia's, read from its window as stored pixel values, which
+also corrects the earlier, too light sidebar.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/chrome_color_id.h     |  3 ++
+ .../browser/ui/color/open_arc_color_mixer.cc  | 53 +++++++++++++++----
+ chrome/browser/ui/layout_constants.cc         |  9 ++--
+ .../tabs/common/tab_view_vertical_layout.cc   |  7 ++-
+ .../tabs/common/vertical_tab_style_views.cc   | 31 +++++++++--
+ .../vertical_tab_strip_top_container.cc       |  2 +-
+ 6 files changed, 86 insertions(+), 19 deletions(-)
+
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index d5acaafd8c..8fae149484 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -472,6 +472,9 @@
+   E_CPONLY(kColorNewTabFooterBackground) \
+   E_CPONLY(kColorNewTabFooterText) \
+   E_CPONLY(kColorNewTabFooterLogoBackground) \
++  /* Open Arc colors. */ \
++  E_CPONLY(kColorOpenArcProfileName) \
++  E_CPONLY(kColorOpenArcTabOutline) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 3b7afca0a3..2a3b061c4d 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -13,11 +13,19 @@
+ 
+ namespace {
+ 
++// The dark values are Dia's, read from its window as stored (not converted)
++// pixel values, since that's what ends up on screen for these colors too.
+ struct Palette {
+   SkColor sidebar;
+   SkColor sidebar_inactive;
+   SkColor sidebar_hover;
+   SkColor page;
++  SkColor active_tab;
++  SkColor tab_outline;
++  SkColor tab_text;
++  SkColor tab_text_inactive;
++  SkColor profile_name;
++  SkColor new_tab_text;
+   SkColor toolbar_separator;
+   SkColor toolbar_icon;
+   SkColor toolbar_icon_disabled;
+@@ -25,14 +33,20 @@ struct Palette {
+ };
+ 
+ constexpr Palette kDark = {
+-    .sidebar = SkColorSetRGB(0x3B, 0x4A, 0x55),
+-    .sidebar_inactive = SkColorSetRGB(0x34, 0x40, 0x49),
+-    .sidebar_hover = SkColorSetRGB(0x46, 0x56, 0x62),
+-    .page = SkColorSetRGB(0x1C, 0x26, 0x2E),
+-    .toolbar_separator = SkColorSetRGB(0x33, 0x3D, 0x45),
+-    .toolbar_icon = SkColorSetRGB(0xD5, 0xD6, 0xD7),
+-    .toolbar_icon_disabled = SkColorSetRGB(0x7B, 0x7C, 0x7E),
+-    .text_dimmed = SkColorSetRGB(0x74, 0x77, 0x7A),
++    .sidebar = SkColorSetRGB(0x2B, 0x3C, 0x47),
++    .sidebar_inactive = SkColorSetRGB(0x2A, 0x36, 0x3F),
++    .sidebar_hover = SkColorSetRGB(0x37, 0x45, 0x4F),
++    .page = SkColorSetRGB(0x20, 0x27, 0x2B),
++    .active_tab = SkColorSetRGB(0x20, 0x27, 0x2B),
++    .tab_outline = SkColorSetRGB(0x44, 0x49, 0x4D),
++    .tab_text = SK_ColorWHITE,
++    .tab_text_inactive = SkColorSetRGB(0xD2, 0xD5, 0xD8),
++    .profile_name = SkColorSetRGB(0xBC, 0xDC, 0xEC),
++    .new_tab_text = SkColorSetRGB(0xA1, 0xA7, 0xAC),
++    .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
++    .toolbar_icon = SkColorSetRGB(0xCD, 0xCD, 0xCE),
++    .toolbar_icon_disabled = SkColorSetRGB(0x68, 0x69, 0x6B),
++    .text_dimmed = SkColorSetRGB(0x4E, 0x50, 0x53),
+ };
+ 
+ constexpr Palette kLight = {
+@@ -40,6 +54,12 @@ constexpr Palette kLight = {
+     .sidebar_inactive = SkColorSetRGB(0xE4, 0xE9, 0xED),
+     .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
++    .active_tab = SkColorSetRGB(0xF7, 0xF9, 0xFA),
++    .tab_outline = SkColorSetRGB(0xC4, 0xCC, 0xD2),
++    .tab_text = SkColorSetRGB(0x1F, 0x23, 0x28),
++    .tab_text_inactive = SkColorSetRGB(0x3C, 0x43, 0x49),
++    .profile_name = SkColorSetRGB(0x2E, 0x4A, 0x5C),
++    .new_tab_text = SkColorSetRGB(0x5F, 0x67, 0x6E),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+     .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
+     .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
+@@ -50,6 +70,11 @@ constexpr Palette kLight = {
+ 
+ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+                           const ui::ColorProviderKey& key) {
++  // Open Arc's own colors need values even when a theme takes over.
++  ui::ColorMixer& defaults = provider->AddMixer();
++  defaults[kColorOpenArcProfileName] = {kColorTabForegroundActiveFrameActive};
++  defaults[kColorOpenArcTabOutline] = {SK_ColorTRANSPARENT};
++
+   if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
+       key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
+     return;
+@@ -78,14 +103,22 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOmniboxTextDimmed] = {p.text_dimmed};
+ 
+   // Tabs: only the active one gets a background.
+-  mixer[kColorTabBackgroundActiveFrameActive] = {p.page};
+-  mixer[kColorTabBackgroundActiveFrameInactive] = {p.page};
++  mixer[kColorTabBackgroundActiveFrameActive] = {p.active_tab};
++  mixer[kColorTabBackgroundActiveFrameInactive] = {p.active_tab};
+   mixer[kColorTabBackgroundInactiveFrameActive] = {p.sidebar};
+   mixer[kColorTabBackgroundInactiveFrameInactive] = {p.sidebar_inactive};
+   mixer[kColorTabBackgroundInactiveHoverFrameActive] = {p.sidebar_hover};
+   mixer[kColorTabBackgroundInactiveHoverFrameInactive] = {p.sidebar_hover};
++  mixer[kColorTabForegroundActiveFrameActive] = {p.tab_text};
++  mixer[kColorTabForegroundActiveFrameInactive] = {p.tab_text};
++  mixer[kColorTabForegroundInactiveFrameActive] = {p.tab_text_inactive};
++  mixer[kColorTabForegroundInactiveFrameInactive] = {p.tab_text_inactive};
++  mixer[kColorOpenArcTabOutline] = {p.tab_outline};
++  mixer[kColorOpenArcProfileName] = {p.profile_name};
+ 
+   // The new tab button is a plain row.
+   mixer[kColorNewTabButtonCRBackgroundFrameActive] = {p.sidebar};
+   mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {p.sidebar_inactive};
++  mixer[kColorTabSearchButtonCRForegroundFrameActive] = {p.new_tab_text};
++  mixer[kColorTabSearchButtonCRForegroundFrameInactive] = {p.new_tab_text};
+ }
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+index b8206dc188..87c539f623 100644
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -158,15 +158,18 @@ int GetLayoutConstant(LayoutConstant constant) {
+     case LayoutConstant::kMainBackgroundRegionCornerRadius:
+     case LayoutConstant::kToolbarCornerRadius:
+     case LayoutConstant::kVerticalTabCornerRadius:
+-      return 8;
++      // Open Arc: Dia's page card and tab rows are rounded by 10.
++      return 10;
+     case LayoutConstant::kVerticalTabHeight:
+-      return 30;
++      // Open Arc: Dia's tab rows.
++      return 34;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+       return 32;
+     case LayoutConstant::kVerticalTabMinWidth:
+       return 32;
+     case LayoutConstant::kVerticalTabStripHorizontalPadding:
+-      return 12;
++      // Open Arc: Dia's sidebar rows are 6 from its edges.
++      return 6;
+     case LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding:
+       return 12;
+     case LayoutConstant::kVerticalTabStripCollapsedVerticalPadding:
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+index d2b935e0c8..5d312b848c 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -19,7 +19,8 @@
+ namespace {
+ constexpr int kIconDesignWidth = 16;
+ constexpr int kTitleMinWidth = 10;
+-constexpr int kHorizontalInset = 8;
++// Open Arc: Dia's titles start 7 after the favicon.
++constexpr int kHorizontalInset = 7;
+ constexpr int kDefaultPadding = 4;
+ }  // namespace
+ 
+@@ -186,7 +187,9 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+       return TabView().active_ && hovered_or_focused;
+     }
+ 
+-    return TabView().active_ || hovered_or_focused;
++    // Open Arc: like Dia, close buttons only show on hover, even on the
++    // active tab.
++    return hovered_or_focused;
+   }
+ 
+   NOTREACHED() << "Unknown tab child view";
+diff --git a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+index dd7a0a899f..01e4781d57 100644
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+@@ -8,6 +8,7 @@
+ #include <string>
+ 
+ #include "chrome/browser/themes/theme_properties.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/frame/browser_frame_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+@@ -19,6 +20,7 @@
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/base/theme_provider.h"
++#include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/scoped_canvas.h"
+@@ -160,6 +162,28 @@ void VerticalTabStyleViews::PaintTabBackgroundFill(
+                      flags);
+   }
+ 
++  // Open Arc: like Dia, the active row has a hairline outline.
++  if (selection_state == TabStyle::TabSelectionState::kActive) {
++    const SkColor outline =
++        delegate_->GetView()->GetColorProvider()->GetColor(
++            kColorOpenArcTabOutline);
++    if (SkColorGetA(outline)) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setStyle(cc::PaintFlags::kStroke_Style);
++      flags.setStrokeWidth(1);
++      flags.setColor(outline);
++      gfx::RectF outline_bounds(gfx::ScaleToEnclosingRect(
++          delegate_->GetView()->GetLocalBounds(), scale));
++      outline_bounds.Inset(0.5f);
++      const SkScalar radius = GetCornerRadius() * scale - 0.5f;
++      canvas->sk_canvas()->drawRRect(
++          SkRRect::MakeRectXY(gfx::RectFToSkRect(outline_bounds), radius,
++                              radius),
++          flags);
++    }
++  }
++
+   if (fill_id.has_value()) {
+     const ui::ThemeProvider* const theme_provider =
+         delegate_->GetView()->GetThemeProvider();
+@@ -225,9 +249,10 @@ SkScalar VerticalTabStyleViews::GetCornerRadius() const {
+ }
+ 
+ gfx::Insets VerticalTabStyleViews::GetContentsInsets() const {
+-  return gfx::Insets::VH(
+-      GetLayoutConstant(LayoutConstant::kTabVerticalPadding),
+-      GetLayoutConstant(LayoutConstant::kTabHorizontalPadding));
++  // Open Arc: Dia's favicons sit 9 in from the row's edge.
++  constexpr int kOpenArcHorizontalInset = 9;
++  return gfx::Insets::VH(GetLayoutConstant(LayoutConstant::kTabVerticalPadding),
++                         kOpenArcHorizontalInset);
+ }
+ 
+ int VerticalTabStyleViews::GetStrokeThickness() const {
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+index c0644eec21..065e95aa5b 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -84,7 +84,7 @@ VerticalTabStripTopContainer::VerticalTabStripTopContainer(
+       AddChildView(std::make_unique<views::Label>(GetProfileName(browser_)));
+   profile_name_->SetFontList(
+       profile_name_->font_list().DeriveWithWeight(gfx::Font::Weight::BOLD));
+-  profile_name_->SetEnabledColor(kColorTabForegroundActiveFrameActive);
++  profile_name_->SetEnabledColor(kColorOpenArcProfileName);
+   profile_name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+   profile_name_->SetAutoColorReadabilityEnabled(false);
+   profile_name_->SetCanProcessEventsWithinSubtree(false);
