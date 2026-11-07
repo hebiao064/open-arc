@@ -1,0 +1,479 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 00:39:50 -0800
+Subject: [PATCH] Match Dia's command bar more closely
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Open the panel even without matches, with the loupe and the URL minus
+  "https://"; one Escape closes it.
+- No "Ask Google about this page" row or entity pictures; entity
+  suggestions are just the query.
+- At most 6 rows; the verbatim search reads "query — Google".
+- Search suggestions bold what they add; URL rows aren't bold.
+- Text at Dia's size and tracking, gray text selection, a hairline edge,
+  bright icons in the input and selected row, a heavier loupe, and the
+  panel 1pt further left.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../omnibox_popup/omnibox_popup_searchbox.css | 21 +++++++++++++++++--
+ .../omnibox_popup_searchbox.html.ts           |  2 +-
+ .../omnibox_popup/omnibox_popup_searchbox.ts  | 17 ++++++++++++---
+ .../omnibox_popup_shared_style.css            |  8 +++----
+ .../browser/ui/color/open_arc_color_mixer.cc  |  9 +++++++-
+ .../views/omnibox/full_webui_omnibox_frame.h  |  2 +-
+ .../searchbox/searchbox_handler.cc            |  5 ++---
+ .../omnibox/browser/autocomplete_result.cc    |  6 ++++--
+ .../browser/contextual_search_provider.cc     |  8 +++++--
+ .../browser/location_bar_model_impl.cc        |  4 +++-
+ components/omnibox_strings.grdp               |  4 ++--
+ .../searchbox/icons/search_cr23.svg           |  2 +-
+ .../cr_components/searchbox/searchbox_icon.ts |  8 ++++---
+ .../searchbox/searchbox_input.css             |  4 ++++
+ .../searchbox/searchbox_match.css             |  8 +++++--
+ .../searchbox/searchbox_match.html.ts         | 10 +++++----
+ .../searchbox/searchbox_match.ts              | 14 ++++++++++---
+ 17 files changed, 96 insertions(+), 36 deletions(-)
+
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
+index 2c76590541..de7925a110 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
+@@ -13,7 +13,8 @@
+ :host {
+   --cr-searchbox-icon-top-position: 0;
+   --cr-searchbox-border-radius: calc(0.5 * var(--cr-searchbox-height));
+-  --cr-searchbox-font-size: var(--omnibox-primary-font-size);
++  /* Open Arc: the input's text is the same size as the rows', like Dia's. */
++  --cr-searchbox-font-size: var(--omnibox-font-size);
+   --cr-searchbox-height: var(--location-bar-height);
+   --cr-searchbox-icon-size-in-searchbox: var(--location-bar-icon-size);
+   --cr-searchbox-icon-spacing: 11px;
+@@ -33,6 +34,9 @@
+   font-family: var(--omnibox-primary-font-family);
+   font-size: var(--cr-searchbox-font-size);
+   font-weight: var(--omnibox-primary-font-weight);
++  /* Open Arc: Dia's text is tracked a little tighter, as AppKit does at this
++   * size. */
++  letter-spacing: -0.17px;
+   margin-top: 0;
+   margin-inline: auto;
+   height: var(--cr-searchbox-height);
+@@ -93,7 +97,7 @@
+   --cr-searchbox-icon-container-size: 28px;
+   --cr-searchbox-icon-left-position: calc(
+       16px - var(--alignment-inset-horizontal));
+-  --cr-searchbox-icon-right-position: 6px;
++  --cr-searchbox-icon-right-position: 4px;
+   --cr-searchbox-border-radius: 16px;
+   --cr-searchbox-width: 100%;
+   height: auto;
+@@ -128,6 +132,10 @@
+ }
+ 
+ :host([dropdown-is-visible]) #input {
++  /* Open Arc: Dia's input icon is as bright as its selected row's. */
++  --color-searchbox-results-icon: var(--color-searchbox-results-icon-selected);
++  --color-searchbox-search-icon-background:
++      var(--color-searchbox-results-icon-selected);
+   margin-top: var(--alignment-inset-top);
+   margin-bottom: var(--alignment-inset-bottom);
+   margin-inline: auto;
+@@ -472,6 +480,9 @@ omnibox-popup-contextual-entrypoint {
+  * popup widget grows by the same amount (see
+  * FullWebUIOmniboxFrame::kOpenArcTopExtension). */
+ :host([dropdown-is-visible]) #inputWrapper {
++  /* ...and has a hairline edge. */
++  outline: 0.5px solid #454749;
++  outline-offset: -0.5px;
+   padding-top: 5px;
+ }
+ 
+@@ -486,6 +497,12 @@ omnibox-popup-contextual-entrypoint {
+   display: none;
+ }
+ 
++/* Open Arc: without matches, Dia's footer sits a little lower. */
++cr-searchbox-dropdown[hidden] ~ #openArcFooter {
++  padding-bottom: 14.5px;
++  padding-top: 13px;
++}
++
+ #openArcGoButton {
+   align-items: center;
+   background-color: #D1E2F4;
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.html.ts b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.html.ts
+index c48ce297a5..45e3dd085b 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.html.ts
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.html.ts
+@@ -103,7 +103,7 @@ export function getHtml(this: OmniboxPopupSearchboxElement) {
+             @match-focusin="${this.onMatchFocusin}"
+             @match-click="${this.onMatchClick}"
+             @keyword-click="${this.onKeywordClick}"
+-            ?hidden="${!this.dropdownIsVisible}">
++            ?hidden="${!this.dropdownIsVisible || !this.hasMatches()}">
+         </cr-searchbox-dropdown>
+         <omnibox-popup-contextual-entrypoint
+             .dropdownIsVisible="${this.dropdownIsVisible}">
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.ts b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.ts
+index ca57aef294..3a149c4e34 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.ts
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.ts
+@@ -761,9 +761,9 @@ export class OmniboxPopupSearchboxElement extends
+    * TODO(crbug.com/555355466): Clean up contextual chip visibility logic.
+    */
+   override shouldDropdownBeVisible(): boolean {
+-    const hasContextualChips =
+-        this.isComposeboxChipEnabled_ && this.isLensSearchEligible_;
+-    return this.hasMatches() || hasContextualChips;
++    // Open Arc: like Dia's command bar, the panel opens even without matches;
++    // it's only shown while the omnibox has focus.
++    return true;
+   }
+   /**
+    * Dispatches an autocomplete query to the browser process via Mojo.
+@@ -2238,6 +2238,17 @@ export class OmniboxPopupSearchboxElement extends
+       return;
+     }
+ 
++    // Open Arc: like Dia's command bar, Escape otherwise closes it at once,
++    // dropping what was typed.
++    if (this.dropdownIsVisible) {
++      this.userInputInProgress_ = false;
++      this.popupPageHandler_.revert(this.currentSequenceNum_);
++      inputEl.blur();
++      this.popupPageHandler_.closeUI();
++      this.popupPageHandler_.logEscapeAction(OmniboxEscapeAction.kBlur);
++      return;
++    }
++
+     // Stage 2 (`kClosePopup`): Closes suggestion popup dropdown. Typed input
+     // and focus remain in Omnibox.
+     if (this.dropdownIsVisible) {
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css b/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css
+index 9e353916f8..a11e550213 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css
+@@ -57,10 +57,8 @@
+   --color-searchbox-search-icon-background: var(--color-omnibox-results-icon);
+   --cr-searchbox-match-text-padding-inline-start: 12px;
+ 
+-  /* Closely resembles the views Omnibox input font size.
+-   * TODO(crbug.com/450640041): Investigate webUI blink & views rendering
+-   * difference. */
+-  --omnibox-font-size: 14.3px;
++  /* Open Arc: Dia's command bar text, measured against its window. */
++  --omnibox-font-size: 13.4px;
+   --omnibox-context-menu-container-margin-top: 2px;
+ 
+   /* Popup drop shadow, matching views::BubbleBorder at
+@@ -102,7 +100,7 @@
+ cr-searchbox-dropdown {
+   --cr-searchbox-dropdown-header-padding-inline-start: 16px;
+   --cr-searchbox-icon-container-size: 28px;
+-  --cr-searchbox-match-font-weight: 400;
++  --cr-searchbox-match-font-weight: 700;
+   /* Open Arc: Dia's rows are 36 tall on a 40 pitch, with the icon 22 and
+    * the text 40 from the row's leading edge. */
+   --cr-searchbox-match-padding: 4px;
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 2ed5be5b7a..e69f29d8e5 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -46,6 +46,7 @@ struct Palette {
+   SkColor results_url;
+   SkColor results_url_selected;
+   SkColor results_icon;
++  SkColor text_selection;
+   SkColor split_focus_ring;
+   SkColor split_card_edge;
+   SkColor toolbar_separator;
+@@ -83,6 +84,7 @@ constexpr Palette kDark = {
+     .results_url = SkColorSetRGB(0xA2, 0xA4, 0xAA),
+     .results_url_selected = SkColorSetRGB(0xB4, 0xB8, 0xC0),
+     .results_icon = SkColorSetRGB(0x96, 0x96, 0x96),
++    .text_selection = SkColorSetRGB(0x51, 0x55, 0x59),
+     .split_focus_ring = SkColorSetRGB(0x10, 0x68, 0x94),
+     .split_card_edge = SkColorSetA(SK_ColorBLACK, 0x40),
+     .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
+@@ -119,6 +121,7 @@ constexpr Palette kLight = {
+     .results_url = SkColorSetRGB(0x6B, 0x71, 0x78),
+     .results_url_selected = SkColorSetRGB(0x5F, 0x65, 0x6B),
+     .results_icon = SkColorSetRGB(0x80, 0x86, 0x8B),
++    .text_selection = SkColorSetRGB(0xC9, 0xCE, 0xD3),
+     .split_focus_ring = SkColorSetRGB(0x3B, 0x8F, 0xD0),
+     .split_card_edge = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+@@ -193,7 +196,11 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOmniboxResultsUrl] = {p.results_url};
+   mixer[kColorOmniboxResultsUrlSelected] = {p.results_url_selected};
+   mixer[kColorOmniboxResultsIcon] = {p.results_icon};
+-  mixer[kColorOmniboxResultsIconSelected] = {p.results_url_selected};
++  // Dia selects the command bar's text in gray, not the accent color.
++  mixer[kColorOmniboxSelectionBackground] = {p.text_selection};
++  mixer[kColorOmniboxSelectionForeground] = {p.tab_text};
++  // Dia's selected row and its input have bright icons.
++  mixer[kColorOmniboxResultsIconSelected] = {p.tab_text};
+   mixer[kColorOmniboxBubbleOutline] = {p.search_box_outline};
+ 
+   // Tabs: only the active one gets a background.
+diff --git a/chrome/browser/ui/views/omnibox/full_webui_omnibox_frame.h b/chrome/browser/ui/views/omnibox/full_webui_omnibox_frame.h
+index 608051d059..a2fefc2da1 100644
+--- a/chrome/browser/ui/views/omnibox/full_webui_omnibox_frame.h
++++ b/chrome/browser/ui/views/omnibox/full_webui_omnibox_frame.h
+@@ -52,7 +52,7 @@ class FullWebUIOmniboxFrame : public RoundedOmniboxResultsFrame {
+ 
+   // Open Arc: like Dia's command bar, the popup reaches this far back over
+   // the reload button.
+-  static constexpr int kOpenArcLeadingExtension = 40;
++  static constexpr int kOpenArcLeadingExtension = 41;
+   // ...and, while open, this far up to the window's top edge.
+   static constexpr int kOpenArcTopExtension = 5;
+ 
+diff --git a/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc b/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
+index 5dce58f809..22053150a0 100644
+--- a/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
++++ b/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
+@@ -527,9 +527,8 @@ base::DictValue SearchboxHandler::GetProfileIndependentWebUIDataSourceDict(
+   for (const auto& entry : kStrings) {
+     dict.Set(entry.name, l10n_util::GetStringUTF16(entry.id));
+   }
+-  // Open Arc: like Dia, a match reads "Title — url". The spaces come from
+-  // the whitespace around the separator's element.
+-  dict.Set("searchboxSeparator", u"\u2014");
++  // Open Arc: like Dia, a match reads "Title — url".
++  dict.Set("searchboxSeparator", u" \u2014 ");
+ 
+   int lens_search_hint_id = IDS_GOOGLE_SEARCH_BOX_EMPTY_HINT_CONTEXTUAL;
+   if (base::FeatureList::IsEnabled(omnibox::kWebUIOmniboxAskGAboutThisPage) &&
+diff --git a/components/omnibox/browser/autocomplete_result.cc b/components/omnibox/browser/autocomplete_result.cc
+index 0b24734e66..f69c4c3b00 100644
+--- a/components/omnibox/browser/autocomplete_result.cc
++++ b/components/omnibox/browser/autocomplete_result.cc
+@@ -134,8 +134,9 @@ bool ShouldRemoveActionInSuggest(const scoped_refptr<OmniboxAction>& action,
+ size_t AutocompleteResult::GetMaxMatches(
+     bool is_zero_suggest,
+     AutocompleteInput::FeaturedKeywordMode featured_keyword_mode) {
++  // Open Arc: like Dia's command bar, 6 rows on desktop.
+   constexpr size_t kDefaultMaxAutocompleteMatches =
+-      is_android_mobile ? 10 : (is_ios ? 10 : 8);
++      is_android_mobile ? 10 : (is_ios ? 10 : 6);
+   constexpr size_t kDefaultMaxZeroSuggestMatches =
+       is_android_mobile ? 15 : (is_ios ? 20 : 8);
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+@@ -182,7 +183,8 @@ size_t AutocompleteResult::GetMaxMatches(
+ 
+ // static
+ size_t AutocompleteResult::GetDynamicMaxMatches() {
+-  constexpr const int kDynamicMaxMatchesLimit = is_android_mobile ? 15 : 10;
++  // Open Arc: Dia's command bar never shows more than 6 rows.
++  constexpr const int kDynamicMaxMatchesLimit = is_android_mobile ? 15 : 6;
+   if (!base::FeatureList::IsEnabled(omnibox::kDynamicMaxAutocomplete))
+     return AutocompleteResult::GetMaxMatches();
+   return base::GetFieldTrialParamByFeatureAsInt(
+diff --git a/components/omnibox/browser/contextual_search_provider.cc b/components/omnibox/browser/contextual_search_provider.cc
+index 99f401a4d5..4523d1fe7c 100644
+--- a/components/omnibox/browser/contextual_search_provider.cc
++++ b/components/omnibox/browser/contextual_search_provider.cc
+@@ -270,13 +270,17 @@ void ContextualSearchProvider::Start(const AutocompleteInput& input,
+ 
+   const EligibleMatchesAndActions eligibility(input, template_url, client());
+ 
+-  if (eligibility.toolbelt) {
++  // Open Arc: Dia's command bar has no "Ask Google about this page" row or
++  // Google toolbelt.
++  constexpr bool kShowGoogleEntrypoints = false;
++
++  if (kShowGoogleEntrypoints && eligibility.toolbelt) {
+     AddToolbeltMatch(keyword_input,
+                      eligibility.GetToolbeltActions(
+                          keyword_input, client()->GetTemplateURLService()));
+   }
+ 
+-  if (eligibility.lens_entry_match) {
++  if (kShowGoogleEntrypoints && eligibility.lens_entry_match) {
+     matches_.push_back(CreateLensEntrypointMatch(keyword_input));
+   }
+ 
+diff --git a/components/omnibox/browser/location_bar_model_impl.cc b/components/omnibox/browser/location_bar_model_impl.cc
+index 5445f8e535..3b8e9464c6 100644
+--- a/components/omnibox/browser/location_bar_model_impl.cc
++++ b/components/omnibox/browser/location_bar_model_impl.cc
+@@ -62,7 +62,9 @@ std::u16string LocationBarModelImpl::GetFormattedFullURL() const {
+   if (IsContextualTasksPage()) {
+     return GetContextualTasksDisplayURL();
+   }
+-  return GetFormattedURL(url_formatter::kFormatUrlOmitDefaults);
++  // Open Arc: like Dia, editing starts from the URL without "https://".
++  return GetFormattedURL(url_formatter::kFormatUrlOmitDefaults |
++                         url_formatter::kFormatUrlOmitHTTPS);
+ }
+ 
+ std::u16string LocationBarModelImpl::GetURLForDisplay() const {
+diff --git a/components/omnibox_strings.grdp b/components/omnibox_strings.grdp
+index 1792d1bd73..318e13afc1 100644
+--- a/components/omnibox_strings.grdp
++++ b/components/omnibox_strings.grdp
+@@ -9,8 +9,8 @@
+   </message>
+ 
+   <!-- Omnibox popup match descriptions. -->
+-  <message name="IDS_AUTOCOMPLETE_SEARCH_DESCRIPTION" desc="Description for the default search match.">
+-    <ph name="ENGINE">$1<ex>Google</ex></ph> Search
++  <message name="IDS_AUTOCOMPLETE_SEARCH_DESCRIPTION" desc="Description for the default search match: just the engine's name, as in Dia.">
++    <ph name="ENGINE">$1<ex>Google</ex></ph>
+   </message>
+   <message name="IDS_OMNIBOX_ILLS_USE_APPROXIMATE_LOCATION" desc="Text shown next to an omnibox suggestions row, which informs the user that clicking the row will send location to search engine. Specifically mentions 'approximate' (as in the opposite of 'precise').">
+     Use approximate location
+diff --git a/ui/webui/resources/cr_components/searchbox/icons/search_cr23.svg b/ui/webui/resources/cr_components/searchbox/icons/search_cr23.svg
+index 36992f1475..30d4452c57 100644
+--- a/ui/webui/resources/cr_components/searchbox/icons/search_cr23.svg
++++ b/ui/webui/resources/cr_components/searchbox/icons/search_cr23.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"><circle cx="6.9" cy="6.9" r="4.9"/><path d="M10.5 10.5 14 14"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round"><circle cx="6.9" cy="6.9" r="4.9"/><path d="M10.5 10.5 14 14"/></svg>
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_icon.ts b/ui/webui/resources/cr_components/searchbox/searchbox_icon.ts
+index 75c75ac632..cd0c6fa407 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_icon.ts
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_icon.ts
+@@ -396,7 +396,8 @@ export class SearchboxIconElement extends CrLitElement {
+   }
+ 
+   private computeHasImage_(): boolean {
+-    return !!this.match && !!this.match.suggestTemplate.image?.url;
++    // Open Arc: like Dia, suggestions show icons, not pictures.
++    return false;
+   }
+ 
+   private computeShowIconImg_(): boolean {
+@@ -434,9 +435,10 @@ export class SearchboxIconElement extends CrLitElement {
+ 
+     if (this.inSearchbox) {
+       // When focused on an unedited webpage URL without an active match,
+-      // fall back to the generic globe icon (page_cr23.svg).
++      // fall back to the search loupe. Open Arc: Dia's command bar shows the
++      // loupe here rather than a globe.
+       if (this.isTopChromeSearchbox_ && this.pageUrl && !this.match) {
+-        return 'url(//resources/cr_components/searchbox/icons/page_cr23.svg)';
++        return 'url(//resources/cr_components/searchbox/icons/search_cr23.svg)';
+       }
+       // A non-Google DSE favicon can't be drawn as a mask, so fall back to the
+       // search loupe while it loads or if it fails to load.
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_input.css b/ui/webui/resources/cr_components/searchbox/searchbox_input.css
+index b237d1788b..820acd1739 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_input.css
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_input.css
+@@ -44,6 +44,8 @@
+   /* Font metrics should match underlying input element. */
+   font-family: inherit;
+   font-size: inherit;
++  /* Open Arc: so the command bar's tracking reaches its input. */
++  letter-spacing: inherit;
+   /* Mirror text baseline should match underlying input element baseline. */
+   align-content: center;
+   line-height: normal;
+@@ -202,6 +204,8 @@
+   color: var(--color-searchbox-foreground);
+   font-family: inherit;
+   font-size: inherit;
++  /* Open Arc: so the command bar's tracking reaches its input. */
++  letter-spacing: inherit;
+   height: 100%;
+   outline: none;
+   padding-top: 20px;
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.css b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+index 0bb48bdfd0..204a4287ed 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.css
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+@@ -155,8 +155,12 @@
+ }
+ 
+ :host-context(cr-searchbox-match:-webkit-any(:focus-within, [selected])) #icon {
++  /* Open Arc: like Dia, the selected row's icon is bright, not dimmed. */
++  --color-searchbox-results-icon: var(--color-searchbox-results-icon-selected,
++      var(--color-searchbox-results-dim-selected));
+   --color-searchbox-search-icon-background:
+-      var(--color-searchbox-results-dim-selected);
++      var(--color-searchbox-results-icon-selected,
++          var(--color-searchbox-results-dim-selected));
+ }
+ 
+ #prefix {
+@@ -282,7 +286,7 @@
+ }
+ 
+ .bolded {
+-  font-weight: var(--cr-searchbox-match-font-weight, 400);
++  font-weight: var(--cr-searchbox-match-font-weight, 700);
+ }
+ 
+ /* Embedders can give the typed prefix of a match its own color. Make sure this
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts b/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts
+index aa6a9bd67e..68999aedb5 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts
+@@ -25,10 +25,12 @@ export function getHtml(this: SearchboxMatchElement) {
+           ellipsis prepended to the suggestion. -->
+       <span id="ellipsis" ?hidden="${!this.showEllipsis}">...&nbsp;</span>
+       <span id="suggestion">
+-        <span id="primaryText" .innerHTML="${this.primaryTextHtml_}"></span>
+-        <span id="separator"
+-            class="suggest-hint-text">${this.separatorText_}</span>
+-        <span id="secondaryText" .innerHTML="${this.secondaryTextHtml_}"
++        <!-- Open Arc: no whitespace between these; the separator's text has
++            its own spaces. -->
++        <span id="primaryText" .innerHTML="${this.primaryTextHtml_}"></span
++        ><span id="separator"
++            class="suggest-hint-text">${this.separatorText_}</span
++        ><span id="secondaryText" .innerHTML="${this.secondaryTextHtml_}"
+             ?has-icon="${!!this.match.descriptionIconPath}"
+             style="--description-icon: url(${this.match.descriptionIconPath})">
+         </span>
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.ts b/ui/webui/resources/cr_components/searchbox/searchbox_match.ts
+index 01cd8a168e..11aa1f2430 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.ts
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.ts
+@@ -413,7 +413,9 @@ export class SearchboxMatchElement extends CrLitElement {
+   }
+ 
+   private computeSecondaryTextHtml_(): TrustedHTML {
+-    const secondaryText = this.match?.suggestTemplate.secondaryText;
++    const secondaryText = this.getMatchSecondaryText_() ?
++        this.match.suggestTemplate.secondaryText :
++        null;
+     if (!secondaryText) {
+       return window.trustedTypes!.emptyHTML;
+     }
+@@ -430,7 +432,8 @@ export class SearchboxMatchElement extends CrLitElement {
+   }
+ 
+   private computeHasImage_(): boolean {
+-    return this.match && !!this.match.suggestTemplate.image?.url;
++    // Open Arc: like Dia, suggestions are plain rows without pictures.
++    return false;
+   }
+ 
+   private computeIsEntitySuggestion_(): boolean {
+@@ -504,7 +507,8 @@ export class SearchboxMatchElement extends CrLitElement {
+       default:
+         break;
+     }
+-    if (fragment.isBolded) {
++    // Open Arc: like Dia, only search suggestions bold what they add.
++    if (fragment.isBolded && this.match?.isSearchType) {
+       classes.push('bolded');
+     }
+     return classes;
+@@ -556,6 +560,10 @@ export class SearchboxMatchElement extends CrLitElement {
+   }
+ 
+   private getMatchSecondaryText_(): string {
++    // Open Arc: like Dia, an entity suggestion is just the query.
++    if (this.match?.type === ENTITY_MATCH_TYPE) {
++      return '';
++    }
+     return this.match?.suggestTemplate.secondaryText?.text ?? '';
+   }
+ 
