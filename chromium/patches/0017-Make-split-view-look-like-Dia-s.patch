@@ -1,0 +1,1339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 22:36:20 -0800
+Subject: [PATCH] Make split view look like Dia's
+
+Each side of a split is its own rounded card, 6 from the window and
+sidebar, with a focus ring around the active side. The browser toolbar
+sits atop the active side and a pane toolbar atop the other. The
+sidebar shows a split as one row holding both tabs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/vector_icons/BUILD.gn              |   1 +
+ chrome/app/vector_icons/open_arc_close.icon   |  10 +
+ chrome/browser/resources/new_tab_page/app.css |   2 +-
+ .../browser/ui/color/open_arc_color_mixer.cc  |  11 +
+ chrome/browser/ui/views/frame/BUILD.gn        |   6 +-
+ chrome/browser/ui/views/frame/browser_view.cc |   9 +
+ .../views/frame/contents_container_outline.cc |  36 +++
+ .../views/frame/contents_container_outline.h  |  10 +
+ .../ui/views/frame/contents_container_view.cc |  52 +++-
+ .../ui/views/frame/contents_container_view.h  |  16 ++
+ .../layout/browser_view_tabbed_layout_impl.cc |  42 +++-
+ .../ui/views/frame/multi_contents_view.cc     |  43 +++-
+ .../ui/views/frame/multi_contents_view.h      |   8 +
+ .../views/open_arc/sidebar_toggle_button.cc   |  26 +-
+ .../ui/views/open_arc/sidebar_toggle_button.h |  14 +-
+ .../ui/views/open_arc/split_close_button.cc   |  63 +++++
+ .../ui/views/open_arc/split_close_button.h    |  44 ++++
+ .../ui/views/open_arc/split_pane_toolbar.cc   | 233 ++++++++++++++++++
+ .../ui/views/open_arc/split_pane_toolbar.h    |  82 ++++++
+ .../ui/views/tabs/common/split_tab_view.cc    |  65 ++++-
+ .../ui/views/tabs/common/split_tab_view.h     |   1 +
+ .../browser/ui/views/tabs/common/tab_view.cc  |   4 +
+ .../tabs/common/vertical_tab_style_views.cc   |   5 +
+ chrome/browser/ui/views/toolbar/BUILD.gn      |   2 +
+ .../ui/views/toolbar/split_tabs_button.cc     |   4 +-
+ .../browser/ui/views/toolbar/toolbar_view.cc  |   4 +
+ 26 files changed, 774 insertions(+), 19 deletions(-)
+ create mode 100644 chrome/app/vector_icons/open_arc_close.icon
+ create mode 100644 chrome/browser/ui/views/open_arc/split_close_button.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/split_close_button.h
+ create mode 100644 chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/split_pane_toolbar.h
+
+diff --git a/chrome/app/vector_icons/BUILD.gn b/chrome/app/vector_icons/BUILD.gn
+index 03240cc9d8..286b2f396e 100644
+--- a/chrome/app/vector_icons/BUILD.gn
++++ b/chrome/app/vector_icons/BUILD.gn
+@@ -236,6 +236,7 @@ aggregate_vector_icons("chrome_vector_icons") {
+     "open_arc_back.icon",
+     "open_arc_chevron_down.icon",
+     "open_arc_chevron_right.icon",
++    "open_arc_close.icon",
+     "open_arc_forward.icon",
+     "open_arc_reload.icon",
+     "open_arc_sidebar.icon",
+diff --git a/chrome/app/vector_icons/open_arc_close.icon b/chrome/app/vector_icons/open_arc_close.icon
+new file mode 100644
+index 0000000000..4d4ae6c33e
+--- /dev/null
++++ b/chrome/app/vector_icons/open_arc_close.icon
+@@ -0,0 +1,10 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++CANVAS_DIMENSIONS, 20,
++STROKE, 1.1f,
++MOVE_TO, 5.75f, 5.75f,
++LINE_TO, 14.25f, 14.25f,
++MOVE_TO, 14.25f, 5.75f,
++LINE_TO, 5.75f, 14.25f
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index 07fb4a7337..34331d18ce 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -200,7 +200,7 @@ cr-most-visited {
+ ntp-searchbox {
+   /* Open Arc: Dia's search box. */
+   --cr-searchbox-height: 61px;
+-  --cr-searchbox-width: 652px;
++  --cr-searchbox-width: min(652px, calc(100vw - 48px));
+   --cr-searchbox-border-radius: 24px;
+   --cr-searchbox-shadow: none;
+   --cr-searchbox-border: 0.5px solid var(--color-searchbox-border);
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 3e9f3edf8a..41a5acdd8f 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -39,6 +39,8 @@ struct Palette {
+   SkColor results_url;
+   SkColor results_url_selected;
+   SkColor results_icon;
++  SkColor split_focus_ring;
++  SkColor split_card_edge;
+   SkColor toolbar_separator;
+   SkColor toolbar_icon;
+   SkColor toolbar_icon_disabled;
+@@ -69,6 +71,8 @@ constexpr Palette kDark = {
+     .results_url = SkColorSetRGB(0xA2, 0xA4, 0xAA),
+     .results_url_selected = SkColorSetRGB(0xB4, 0xB8, 0xC0),
+     .results_icon = SkColorSetRGB(0x96, 0x96, 0x96),
++    .split_focus_ring = SkColorSetRGB(0x10, 0x68, 0x94),
++    .split_card_edge = SkColorSetA(SK_ColorBLACK, 0x40),
+     .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
+     .toolbar_icon = SkColorSetRGB(0xCD, 0xCD, 0xCE),
+     .toolbar_icon_disabled = SkColorSetRGB(0x68, 0x69, 0x6B),
+@@ -98,6 +102,8 @@ constexpr Palette kLight = {
+     .results_url = SkColorSetRGB(0x6B, 0x71, 0x78),
+     .results_url_selected = SkColorSetRGB(0x5F, 0x65, 0x6B),
+     .results_icon = SkColorSetRGB(0x80, 0x86, 0x8B),
++    .split_focus_ring = SkColorSetRGB(0x3B, 0x8F, 0xD0),
++    .split_card_edge = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+     .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
+     .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
+@@ -145,6 +151,11 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOmniboxText] = {p.tab_text};
+   mixer[kColorOmniboxTextDimmed] = {p.text_dimmed};
+ 
++  // Split view: Dia's focus ring and card edges.
++  mixer[kColorMultiContentsViewActiveContentOutline] = {p.split_focus_ring};
++  mixer[kColorMultiContentsViewHighlightContentOutline] = {p.split_focus_ring};
++  mixer[kColorMultiContentsViewInactiveContentOutline] = {p.split_card_edge};
++
+   // The location bar's dropdown, which Dia calls the command bar.
+   mixer[kColorOmniboxResultsBackground] = {p.search_box};
+   mixer[kColorOmniboxResultsBackgroundHovered] = {p.results_selected};
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 4d737937c1..fb12929748 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3145,7 +3145,11 @@ source_set("contents_container_view") {
+ }
+ 
+ source_set("contents_container_view_impl") {
+-  sources = [ "contents_container_view.cc" ]
++  sources = [
++    "../open_arc/split_pane_toolbar.cc",
++    "../open_arc/split_pane_toolbar.h",
++    "contents_container_view.cc",
++  ]
+   public_deps = [ ":contents_container_view" ]
+   deps = [
+     ":browser_view_header",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 52141b2abc..e1a98ac4f1 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -966,6 +966,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+       this, std::make_unique<MultiContentsViewDelegateImpl>(*browser_));
+   multi_contents_view_ = AddChildView(std::move(multi_contents_view));
+ 
++  // Open Arc: paint the top container over the contents, so that in a split
++  // its toolbar can sit atop the active card (see BrowserViewTabbedLayoutImpl),
++  // but keep it first in the focus order.
++  ReorderChildView(top_container_, GetIndexOf(multi_contents_view_).value() + 1);
++  top_container_insertion_index_ = GetIndexOf(top_container_.get());
++  top_container_->SetPaintToLayer();
++  top_container_->layer()->SetFillsBoundsOpaquely(false);
++  top_container_->InsertBeforeInFocusList(multi_contents_view_);
++
+   set_contents_view(multi_contents_view_);
+ 
+   // InfoBarContainer needs to be added as a child here for drop-shadow, but
+diff --git a/chrome/browser/ui/views/frame/contents_container_outline.cc b/chrome/browser/ui/views/frame/contents_container_outline.cc
+index d4cf5067cc..2d524dccdc 100644
+--- a/chrome/browser/ui/views/frame/contents_container_outline.cc
++++ b/chrome/browser/ui/views/frame/contents_container_outline.cc
+@@ -124,7 +124,43 @@ void ContentsContainerOutline::UpdateState(bool is_active,
+   SchedulePaint();
+ }
+ 
++void ContentsContainerOutline::SetOpenArcStyle(bool open_arc_style) {
++  if (open_arc_style_ == open_arc_style) {
++    return;
++  }
++  open_arc_style_ = open_arc_style;
++  SchedulePaint();
++}
++
+ void ContentsContainerOutline::OnPaint(gfx::Canvas* canvas) {
++  if (open_arc_style_) {
++    cc::PaintFlags flags;
++    flags.setStyle(cc::PaintFlags::kStroke_Style);
++    flags.setAntiAlias(true);
++
++    // The card's edge.
++    gfx::RectF edge(GetLocalBounds());
++    edge.Inset(kOpenArcFocusRingSpace + 0.5f);
++    flags.setStrokeWidth(1);
++    flags.setColor(GetColorProvider()->GetColor(
++        kColorMultiContentsViewInactiveContentOutline));
++    canvas->DrawRoundRect(edge, kOpenArcCardRadius - 0.5f, flags);
++
++    if (is_active_) {
++      gfx::RectF ring(GetLocalBounds());
++      ring.Inset(kOpenArcFocusRingThickness / 2.0f);
++      flags.setStrokeWidth(kOpenArcFocusRingThickness);
++      flags.setColor(GetColorProvider()->GetColor(
++          kColorMultiContentsViewActiveContentOutline));
++      canvas->DrawRoundRect(
++          ring,
++          kOpenArcCardRadius + kOpenArcFocusRingSpace -
++              kOpenArcFocusRingThickness / 2.0f,
++          flags);
++    }
++    return;
++  }
++
+   // Draw the bordering stroke.
+   cc::PaintFlags flags;
+   flags.setStrokeWidth(GetThickness(is_highlighted_));
+diff --git a/chrome/browser/ui/views/frame/contents_container_outline.h b/chrome/browser/ui/views/frame/contents_container_outline.h
+index 3dd6c5cf30..80a50eef87 100644
+--- a/chrome/browser/ui/views/frame/contents_container_outline.h
++++ b/chrome/browser/ui/views/frame/contents_container_outline.h
+@@ -24,6 +24,12 @@ class ContentsContainerOutline : public views::View,
+   static constexpr int kThickness = 1;
+   static constexpr int kHighlightThickness = 3;
+ 
++  // Open Arc: like Dia's, each side of a split is a card with rounded corners,
++  // and the active one gets a ring this far outside it.
++  static constexpr int kOpenArcCardRadius = 10;
++  static constexpr int kOpenArcFocusRingThickness = 2;
++  static constexpr int kOpenArcFocusRingSpace = 3;
++
+   explicit ContentsContainerOutline(views::View* mini_toolbar);
+   ContentsContainerOutline(ContentsContainerOutline&) = delete;
+   ContentsContainerOutline& operator=(const ContentsContainerOutline&) = delete;
+@@ -40,6 +46,9 @@ class ContentsContainerOutline : public views::View,
+ 
+   void UpdateState(bool is_active, bool is_highlighted);
+ 
++  // Open Arc: draws Dia's card edge and focus ring instead.
++  void SetOpenArcStyle(bool open_arc_style);
++
+  private:
+   void SetClipPath();
+ 
+@@ -52,6 +61,7 @@ class ContentsContainerOutline : public views::View,
+ 
+   raw_ptr<views::View> mini_toolbar_ = nullptr;
+   bool is_active_ = false;
++  bool open_arc_style_ = false;
+   bool is_highlighted_ = false;
+   base::ScopedObservation<views::View, views::ViewObserver>
+       view_bounds_observer_{this};
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+index 413b2f626d..f315796787 100644
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -31,6 +31,7 @@
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
+ #include "chrome/browser/ui/views/indigo/indigo_toolbar.h"
+ #include "chrome/browser/ui/views/new_tab_footer/footer_web_view.h"
++#include "chrome/browser/ui/views/open_arc/split_pane_toolbar.h"
+ #include "chrome/common/chrome_features.h"
+ #include "components/search/ntp_features.h"
+ #include "content/public/browser/web_contents.h"
+@@ -159,6 +160,10 @@ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
+   mini_toolbar_ = AddChildView(std::make_unique<MultiContentsViewMiniToolbar>(
+       browser_view, contents_view_));
+ 
++  open_arc_toolbar_ = AddChildView(
++      std::make_unique<open_arc::SplitPaneToolbar>(browser_view, contents_view_));
++  open_arc_toolbar_->SetVisible(false);
++
+   container_outline_ =
+       AddChildView(std::make_unique<ContentsContainerOutline>(mini_toolbar_));
+ 
+@@ -198,6 +203,10 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+                                                    bool is_highlighted) {
+   const bool split_changed = is_in_split != is_in_split_;
+   is_in_split_ = is_in_split;
++  is_active_ = is_active;
++  // The active side's toolbar is the browser's own.
++  open_arc_toolbar_->SetVisible(is_in_split && !is_active &&
++                                open_arc_toolbar_height_ > 0);
+ 
+   if (!is_in_split) {
+     if (split_changed) {
+@@ -212,15 +221,17 @@ void ContentsContainerView::UpdateBorderAndOverlay(bool is_in_split,
+     }
+   } else {
+     if (split_changed) {
+-      SetBorder(views::CreateEmptyBorder(gfx::Insets(
+-          kSplitViewContentPadding + ContentsContainerOutline::kThickness)));
+-      UpdateBorderRoundedCorners();
++      UpdateSplitBorder();
+     }
+ 
+     container_outline_->UpdateState(is_active, is_highlighted);
+     // Mini toolbar should only be visible for the inactive contents
+     // container view or both depending on configuration.
+     mini_toolbar_->UpdateState(is_active, is_highlighted);
++    if (open_arc_toolbar_height_ > 0) {
++      // Open Arc: each card has its own toolbar instead.
++      mini_toolbar_->SetVisible(false);
++    }
+     if (capture_contents_border_view_) {
+       capture_contents_border_view_->SetIsInSplit(true);
+     }
+@@ -437,6 +448,33 @@ void ContentsContainerView::SetTargetContentBounds(
+   InvalidateLayout(/*avoid_propagate_during_layout=*/true);
+ }
+ 
++void ContentsContainerView::SetOpenArcToolbarHeight(int height) {
++  if (open_arc_toolbar_height_ == height) {
++    return;
++  }
++  open_arc_toolbar_height_ = height;
++  container_outline_->SetOpenArcStyle(height > 0);
++  open_arc_toolbar_->SetVisible(is_in_split_ && !is_active_ && height > 0);
++  if (is_in_split_) {
++    UpdateSplitBorder();
++  }
++}
++
++void ContentsContainerView::SetOpenArcIsLeading(bool is_leading) {
++  open_arc_toolbar_->SetIsLeading(is_leading);
++}
++
++void ContentsContainerView::UpdateSplitBorder() {
++  gfx::Insets insets(kSplitViewContentPadding +
++                     ContentsContainerOutline::kThickness);
++  if (open_arc_toolbar_height_ > 0) {
++    insets = gfx::Insets(ContentsContainerOutline::kOpenArcFocusRingSpace);
++    insets.set_top(insets.top() + open_arc_toolbar_height_);
++  }
++  SetBorder(views::CreateEmptyBorder(insets));
++  UpdateBorderRoundedCorners();
++}
++
+ void ContentsContainerView::SetRoundedCorners(
+     const gfx::RoundedCornersF& corner_radii) {
+   if (corner_radii == rounded_corner_radii_) {
+@@ -619,6 +657,14 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
+         mini_toolbar_.get(), mini_toolbar_->GetVisible(), mini_toolbar_rect);
+   }
+ 
++  {
++    const int ring_space = ContentsContainerOutline::kOpenArcFocusRingSpace;
++    layouts.child_layouts.emplace_back(
++        open_arc_toolbar_.get(), open_arc_toolbar_->GetVisible(),
++        gfx::Rect(ring_space, ring_space, std::max(0, width - 2 * ring_space),
++                  open_arc_toolbar_height_));
++  }
++
+   if (container_outline_) {
+     layouts.child_layouts.emplace_back(container_outline_.get(),
+                                        container_outline_->GetVisible(),
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.h b/chrome/browser/ui/views/frame/contents_container_view.h
+index e3ae9d104d..a4c10cb134 100644
+--- a/chrome/browser/ui/views/frame/contents_container_view.h
++++ b/chrome/browser/ui/views/frame/contents_container_view.h
+@@ -17,6 +17,10 @@
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/view.h"
+ 
++namespace open_arc {
++class SplitPaneToolbar;
++}  // namespace open_arc
++
+ class BrowserView;
+ class ContentsCaptureBorderView;
+ class ContentsContainerOutline;
+@@ -141,6 +145,13 @@ class ContentsContainerView : public views::View,
+ 
+   void SetRoundedCorners(const gfx::RoundedCornersF& corner_radii);
+ 
++  // Open Arc: in a split, reserves `height` atop the card for its toolbar (see
++  // MultiContentsView::SetOpenArcToolbarHeight()).
++  void SetOpenArcToolbarHeight(int height);
++  // Open Arc: whether this is the split's leading side, whose toolbar has the
++  // sidebar toggle.
++  void SetOpenArcIsLeading(bool is_leading);
++
+   views::View* GetToastAnchorView() { return toast_anchor_view_; }
+ 
+  private:
+@@ -152,6 +163,7 @@ class ContentsContainerView : public views::View,
+   void UpdateDevToolsDockedPlacement();
+ 
+   void UpdateBorderRoundedCorners();
++  void UpdateSplitBorder();
+   void SetBorderRoundedCornersFrom(const gfx::RoundedCornersF& corner_radii);
+ 
+   // views::View:
+@@ -167,6 +179,10 @@ class ContentsContainerView : public views::View,
+       const views::SizeBounds& size_bounds) const override;
+ 
+   bool is_in_split_ = false;
++  int open_arc_toolbar_height_ = 0;
++  bool is_active_ = false;
++  // Open Arc: stands in for the toolbar atop the inactive side of a split.
++  raw_ptr<open_arc::SplitPaneToolbar> open_arc_toolbar_ = nullptr;
+ 
+   raw_ptr<BrowserView> browser_view_ = nullptr;
+ 
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index dfeaaa6f6c..c529d9f7e3 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -30,6 +30,7 @@
+ #include "chrome/browser/ui/views/animations/side_panel_animations.h"
+ #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
+ #include "chrome/browser/ui/views/bookmarks/bookmark_bar_view.h"
++#include "chrome/browser/ui/views/frame/contents_container_outline.h"
+ #include "chrome/browser/ui/views/frame/custom_corners.h"
+ #include "chrome/browser/ui/views/frame/custom_corners_background.h"
+ #include "chrome/browser/ui/views/frame/custom_floating_corner.h"
+@@ -1192,10 +1193,14 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+         scaled_main_area_padding,
+         side_panel_leading ? scaled_main_area_padding : 0);
+     if (layout_data_->shows_open_arc_card()) {
+-      // Open Arc: the card has a margin on every side but the tab strip's.
++      // Open Arc: the card has a margin on every side but the tab strip's. In
++      // a split, each side is its own card instead (see below).
+       constexpr int kOpenArcCardMargin = 6;
+-      shadow_overlay_insets = gfx::Insets::TLBR(
+-          kOpenArcCardMargin, 0, kOpenArcCardMargin, kOpenArcCardMargin);
++      shadow_overlay_insets =
++          horizontal_layout.is_split_view
++              ? gfx::Insets()
++              : gfx::Insets::TLBR(kOpenArcCardMargin, 0, kOpenArcCardMargin,
++                                  kOpenArcCardMargin);
+     }
+     params.Inset(shadow_overlay_insets);
+     if (!side_panel_is_animating) {
+@@ -1203,15 +1208,39 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     }
+   }
+ 
++  // Open Arc: like Dia's, each side of a split is a card 6 from its
++  // surroundings, with a toolbar on top. The browser's toolbar goes atop the
++  // active card.
++  const bool open_arc_split =
++      layout_data_->shows_open_arc_card() && horizontal_layout.is_split_view;
++  int open_arc_toolbar_height = 0;
++
+   // Lay out the shadow overlay.
+   layout.AddChild(views().main_shadow_overlay, params.visual_client_area,
+-                  layout_data_->separator_info.shadow_box);
++                  layout_data_->separator_info.shadow_box && !open_arc_split);
+ 
+   // Lay out top container. The top container is laid out after the
+   // toolbar-height side panel with a horizontal tabstrip if the browser is wide
+   // enough.
+-  if (!horizontal_layout.force_top_container_to_top &&
++  if (open_arc_split &&
+       IsParentedTo(views().top_container, views().browser_view)) {
++    constexpr int kOpenArcCardMargin = 6;
++    views().multi_contents_view->SetSplitViewInsets(
++        gfx::Insets(kOpenArcCardMargin -
++                    ContentsContainerOutline::kOpenArcFocusRingSpace));
++    gfx::Rect card = views().multi_contents_view->GetOpenArcActiveCardBounds(
++        params.visual_client_area.size());
++    card.Offset(params.visual_client_area.OffsetFromOrigin());
++    auto& top_container_layout =
++        layout.AddChild(views().top_container, gfx::Rect());
++    const gfx::Rect top_container_local_bounds = CalculateTopContainerLayout(
++        top_container_layout, params.InLocalCoordinates(card),
++        /*needs_exclusion=*/false);
++    top_container_layout.bounds =
++        gfx::Rect(card.origin(), top_container_local_bounds.size());
++    open_arc_toolbar_height = top_container_local_bounds.height();
++  } else if (!horizontal_layout.force_top_container_to_top &&
++             IsParentedTo(views().top_container, views().browser_view)) {
+     auto& top_container_layout =
+         layout.AddChild(views().top_container, gfx::Rect());
+     const gfx::Rect top_container_local_bounds = CalculateTopContainerLayout(
+@@ -1221,6 +1250,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+         GetTopContainerBoundsInParent(top_container_local_bounds, params);
+     params.SetTop(top_container_layout.bounds.bottom());
+   }
++  views().multi_contents_view->SetOpenArcToolbarHeight(open_arc_toolbar_height);
+ 
+   // Lay out infobar container.
+   const bool infobar_visible = delegate().IsInfobarVisible();
+@@ -1258,7 +1288,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+ 
+   // Updating the top, left and right insets for contents container view when
+   // in split view. This is dependent on a number of other browser states.
+-  if (horizontal_layout.is_split_view) {
++  if (horizontal_layout.is_split_view && !open_arc_split) {
+     const bool include_top_inset =
+         layout_data_->window_state == WindowState::kFullscreen ||
+         infobar_visible;
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index a756f076ff..e68fc02f86 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/contents_container_outline.h"
+ #include "chrome/browser/ui/views/frame/contents_container_view.h"
+ #include "chrome/browser/ui/views/frame/contents_separator.h"
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
+@@ -744,6 +745,12 @@ MultiContentsView::ViewSizes MultiContentsView::GetViewSizes(
+     sizes.resize = GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide
+                        ? resize_area_->GetPreferredSize().width()
+                        : resize_area_->GetPreferredSize().height();
++    if (open_arc_toolbar_height_ > 0) {
++      // Open Arc: Dia's cards are 12 apart, focus rings included.
++      constexpr int kOpenArcCardGap = 12;
++      sizes.resize = kOpenArcCardGap -
++                     2 * ContentsContainerOutline::kOpenArcFocusRingSpace;
++    }
+     sizes.start = std::round(visual_data_.split_ratio() *
+                              (available_size - sizes.resize));
+     sizes.end = available_size - sizes.start - sizes.resize;
+@@ -794,15 +801,49 @@ int MultiContentsView::GetMinViewSize(gfx::Rect available_space) const {
+                   std::max(kConstrainedMinWebContentsSize, min_percentage));
+ }
+ 
++void MultiContentsView::SetOpenArcToolbarHeight(int height) {
++  if (open_arc_toolbar_height_ == height) {
++    return;
++  }
++  open_arc_toolbar_height_ = height;
++  for (auto& contents_container_view : contents_container_views_) {
++    contents_container_view->SetOpenArcToolbarHeight(height);
++  }
++  UpdateContentsBorderAndOverlay();
++  InvalidateLayout();
++}
++
++gfx::Rect MultiContentsView::GetOpenArcActiveCardBounds(
++    const gfx::Size& size) const {
++  const views::ProposedLayout layout =
++      CalculateProposedLayout(views::SizeBounds(size));
++  const views::ChildLayout* const active =
++      layout.GetLayoutFor(GetActiveContentsContainerView());
++  if (!active) {
++    return gfx::Rect(size);
++  }
++  gfx::Rect bounds = active->bounds;
++  bounds.Inset(ContentsContainerOutline::kOpenArcFocusRingSpace);
++  return bounds;
++}
++
+ void MultiContentsView::UpdateContentsBorderAndOverlay() {
+   const bool is_in_split = IsInSplitView();
++  // Open Arc: the card's top corners belong to its toolbar.
++  constexpr float kCardRadius = ContentsContainerOutline::kOpenArcCardRadius;
++  const gfx::RoundedCornersF split_corners =
++      open_arc_toolbar_height_ > 0
++          ? gfx::RoundedCornersF(0, 0, kCardRadius, kCardRadius)
++          : kSplitViewContentRoundedCorners;
+   for (auto& contents_container_view : contents_container_views_) {
+     const bool is_active =
+         contents_container_view->contents_view() == GetActiveContentsView();
+     contents_container_view->SetRoundedCorners(
+         is_in_split
+-            ? kSplitViewContentRoundedCorners
++            ? split_corners
+             : (is_active ? GetBackgroundRadii() : gfx::RoundedCornersF()));
++    contents_container_view->SetOpenArcIsLeading(
++        contents_container_view.get() == contents_container_views_[0].get());
+     contents_container_view->UpdateBorderAndOverlay(
+         is_in_split, is_active, is_active && active_contents_view_highlighted_);
+   }
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.h b/chrome/browser/ui/views/frame/multi_contents_view.h
+index e39f000c2a..23207cfadd 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.h
++++ b/chrome/browser/ui/views/frame/multi_contents_view.h
+@@ -118,6 +118,13 @@ class MultiContentsView
+ 
+   // Sets the index of the active contents view within contents_views_.
+   void SetActiveIndex(int index);
++
++  // Open Arc: like Dia's, each side of a split is a card with a toolbar on
++  // top. The browser's toolbar sits atop the active card; this reserves
++  // `height` atop both cards. 0 restores Chromium's split.
++  void SetOpenArcToolbarHeight(int height);
++  // Open Arc: where the active side's card would be in a view of `size`.
++  gfx::Rect GetOpenArcActiveCardBounds(const gfx::Size& size) const;
+   int GetActiveIndex() const { return active_index_; }
+ 
+   // Updates the size and layout of the contents views based on |visual_data|.
+@@ -324,6 +331,7 @@ class MultiContentsView
+ 
+   // The index in contents_views_ of the active contents view.
+   int active_index_ = 0;
++  int open_arc_toolbar_height_ = 0;
+ 
+   // Current ratio of |contents_views_|'s first ContentsContainerView's width /
+   // overall contents view width.
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+index 3d4ec184c6..3499bbd98d 100644
+--- a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
++++ b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+@@ -9,8 +9,12 @@
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser_actions.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/grit/generated_resources.h"
++#include "components/tabs/public/split_tab_data.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "ui/actions/actions.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -35,6 +39,7 @@ SidebarToggleButton::SidebarToggleButton(BrowserWindowInterface* browser)
+             base::BindRepeating(&SidebarToggleButton::UpdateVisibility,
+                                 base::Unretained(this))));
+   }
++  browser_->GetTabStripModel()->AddObserver(this);
+   UpdateVisibility();
+ }
+ 
+@@ -49,9 +54,28 @@ void SidebarToggleButton::Toggle() {
+   }
+ }
+ 
++void SidebarToggleButton::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  UpdateVisibility();
++}
++
++void SidebarToggleButton::OnSplitTabChanged(const SplitTabChange& change) {
++  UpdateVisibility();
++}
++
+ void SidebarToggleButton::UpdateVisibility() {
++  bool leads = true;
++  TabStripModel* const model = browser_->GetTabStripModel();
++  if (tabs::TabInterface* const tab = model->GetActiveTab();
++      tab && tab->IsSplit()) {
++    const split_tabs::SplitTabData* const split =
++        model->GetSplitData(tab->GetSplit().value());
++    leads = !split || split->ListTabs().front() == tab;
++  }
+   SetVisible(state_controller_ &&
+-             state_controller_->ShouldDisplayVerticalTabs());
++             state_controller_->ShouldDisplayVerticalTabs() && leads);
+ }
+ 
+ BEGIN_METADATA(SidebarToggleButton)
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h
+index 02990a7a1c..891245731e 100644
+--- a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h
++++ b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.h
+@@ -7,6 +7,7 @@
+ 
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_button.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ 
+@@ -19,8 +20,10 @@ class VerticalTabStripStateController;
+ namespace open_arc {
+ 
+ // The toolbar's leading button, which collapses and expands the vertical tab
+-// strip. It's only shown with vertical tabs.
+-class SidebarToggleButton : public ToolbarButton {
++// strip. It's only shown with vertical tabs, and in a split only when the
++// active side leads; otherwise the leading side's own toolbar has it.
++class SidebarToggleButton : public ToolbarButton,
++                            public TabStripModelObserver {
+   METADATA_HEADER(SidebarToggleButton, ToolbarButton)
+ 
+  public:
+@@ -30,6 +33,13 @@ class SidebarToggleButton : public ToolbarButton {
+   ~SidebarToggleButton() override;
+ 
+  private:
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void OnSplitTabChanged(const SplitTabChange& change) override;
++
+   void Toggle();
+   void UpdateVisibility();
+ 
+diff --git a/chrome/browser/ui/views/open_arc/split_close_button.cc b/chrome/browser/ui/views/open_arc/split_close_button.cc
+new file mode 100644
+index 0000000000..f9cf7a24a3
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/split_close_button.cc
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/split_close_button.h"
++
++#include "base/functional/bind.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/tabs/public/tab_interface.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/views/accessibility/view_accessibility.h"
++
++namespace open_arc {
++
++SplitCloseButton::SplitCloseButton(BrowserWindowInterface* browser)
++    : ToolbarButton(base::BindRepeating(&SplitCloseButton::CloseActiveTab,
++                                        base::Unretained(this))),
++      browser_(browser) {
++  SetVectorIcon(kOpenArcCloseIcon);
++  const std::u16string name = l10n_util::GetStringUTF16(IDS_SPLIT_TAB_CLOSE);
++  SetTooltipText(name);
++  GetViewAccessibility().SetName(name);
++  browser_->GetTabStripModel()->AddObserver(this);
++  UpdateVisibility();
++}
++
++SplitCloseButton::~SplitCloseButton() = default;
++
++void SplitCloseButton::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  UpdateVisibility();
++}
++
++void SplitCloseButton::OnSplitTabChanged(const SplitTabChange& change) {
++  UpdateVisibility();
++}
++
++void SplitCloseButton::CloseActiveTab() {
++  TabStripModel* const model = browser_->GetTabStripModel();
++  if (model->active_index() == TabStripModel::kNoTab) {
++    return;
++  }
++  model->CloseWebContentsAt(model->active_index(),
++                            TabCloseTypes::CLOSE_USER_GESTURE |
++                                TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++}
++
++void SplitCloseButton::UpdateVisibility() {
++  tabs::TabInterface* const tab = browser_->GetTabStripModel()->GetActiveTab();
++  SetVisible(tab && tab->IsSplit());
++}
++
++BEGIN_METADATA(SplitCloseButton)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/split_close_button.h b/chrome/browser/ui/views/open_arc/split_close_button.h
+new file mode 100644
+index 0000000000..41af34f7a5
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/split_close_button.h
+@@ -0,0 +1,44 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_CLOSE_BUTTON_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_CLOSE_BUTTON_H_
++
++#include "base/memory/raw_ptr.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_button.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++
++class BrowserWindowInterface;
++
++namespace open_arc {
++
++// The toolbar's trailing button in a split, which closes the active side, as
++// in Dia. The inactive side's own toolbar has one too (see SplitPaneToolbar).
++class SplitCloseButton : public ToolbarButton, public TabStripModelObserver {
++  METADATA_HEADER(SplitCloseButton, ToolbarButton)
++
++ public:
++  explicit SplitCloseButton(BrowserWindowInterface* browser);
++  SplitCloseButton(const SplitCloseButton&) = delete;
++  SplitCloseButton& operator=(const SplitCloseButton&) = delete;
++  ~SplitCloseButton() override;
++
++ private:
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++  void OnSplitTabChanged(const SplitTabChange& change) override;
++
++  void CloseActiveTab();
++  void UpdateVisibility();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_CLOSE_BUTTON_H_
+diff --git a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+new file mode 100644
+index 0000000000..84205d95b7
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+@@ -0,0 +1,233 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/split_pane_toolbar.h"
++
++#include <array>
++#include <cmath>
++
++#include "base/functional/bind.h"
++#include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/actions/chrome_action_id.h"
++#include "chrome/browser/ui/browser.h"
++#include "chrome/browser/ui/browser_actions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/tabs/tab_enums.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/frame/contents_web_view.h"
++#include "chrome/browser/ui/views/open_arc/location_breadcrumb.h"
++#include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
++#include "chrome/grit/generated_resources.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/reload_type.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/actions/actions.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/compositor/layer.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/image_button.h"
++#include "ui/views/controls/webview/webview.h"
++
++namespace open_arc {
++
++namespace {
++
++constexpr int kButtonSize = 28;
++
++// Where the toolbar's buttons are centered, in Dia's toolbar: the sidebar
++// toggle, back, forward and reload. Without the sidebar toggle, the others
++// move over one slot.
++constexpr std::array<float, 4> kSlotCenters = {21, 55, 92, 126};
++
++// Where the "site / title" text starts with all four buttons.
++constexpr float kTextStart = 154.7f;
++
++// The close button's center is this far from the trailing edge.
++constexpr float kCloseCenterInset = 20.5f;
++
++// LocationBreadcrumb draws its text this far in.
++constexpr int kBreadcrumbPadding = 2;
++
++}  // namespace
++
++SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
++                                   ContentsWebView* web_view)
++    : browser_view_(browser_view) {
++  // Above the split's background, which has a layer of its own.
++  SetPaintToLayer();
++  layer()->SetFillsBoundsOpaquely(false);
++
++  auto add_button = [this](const gfx::VectorIcon& icon, int tooltip_id,
++                           void (SplitPaneToolbar::*method)()) {
++    auto button = std::make_unique<views::ImageButton>(
++        base::BindRepeating(method, base::Unretained(this)));
++    button->SetImageModel(
++        views::Button::STATE_NORMAL,
++        ui::ImageModel::FromVectorIcon(icon, kColorToolbarButtonIcon));
++    button->SetImageModel(
++        views::Button::STATE_DISABLED,
++        ui::ImageModel::FromVectorIcon(icon, kColorToolbarButtonIconInactive));
++    button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
++    button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
++    const std::u16string name = l10n_util::GetStringUTF16(tooltip_id);
++    button->SetTooltipText(name);
++    button->GetViewAccessibility().SetName(name);
++    ConfigureInkDrop(button.get());
++    return AddChildView(std::move(button));
++  };
++  sidebar_button_ =
++      add_button(kOpenArcSidebarIcon, IDS_COLLAPSE_VERTICAL_TABS_TOOLTIP,
++                 &SplitPaneToolbar::ToggleSidebar);
++  back_button_ = add_button(kOpenArcBackIcon, IDS_TOOLTIP_BACK,
++                            &SplitPaneToolbar::GoBack);
++  forward_button_ = add_button(kOpenArcForwardIcon, IDS_TOOLTIP_FORWARD,
++                               &SplitPaneToolbar::GoForward);
++  reload_button_ = add_button(kOpenArcReloadIcon, IDS_TOOLTIP_RELOAD,
++                              &SplitPaneToolbar::Reload);
++  breadcrumb_ = AddChildView(std::make_unique<LocationBreadcrumb>());
++  close_button_ = add_button(kOpenArcCloseIcon, IDS_SPLIT_TAB_CLOSE,
++                             &SplitPaneToolbar::Close);
++
++  web_contents_attached_subscription_ =
++      web_view->AddWebContentsAttachedCallback(
++          base::BindRepeating(&SplitPaneToolbar::OnWebViewContentsChanged,
++                              base::Unretained(this)));
++  web_contents_detached_subscription_ =
++      web_view->AddWebContentsDetachedCallback(
++          base::BindRepeating(&SplitPaneToolbar::OnWebViewContentsChanged,
++                              base::Unretained(this)));
++  OnWebViewContentsChanged(web_view);
++}
++
++SplitPaneToolbar::~SplitPaneToolbar() = default;
++
++void SplitPaneToolbar::SetIsLeading(bool is_leading) {
++  if (is_leading_ == is_leading) {
++    return;
++  }
++  is_leading_ = is_leading;
++  InvalidateLayout();
++}
++
++void SplitPaneToolbar::Layout(PassKey) {
++  const int top = (height() - kButtonSize) / 2;
++  auto place = [top](views::View* button, float center_x) {
++    button->SetBounds(std::lround(center_x - kButtonSize / 2.0f), top,
++                      kButtonSize, kButtonSize);
++  };
++
++  sidebar_button_->SetVisible(is_leading_);
++  const size_t first = is_leading_ ? 1 : 0;
++  if (is_leading_) {
++    place(sidebar_button_, kSlotCenters[0]);
++  }
++  place(back_button_, kSlotCenters[first]);
++  place(forward_button_, kSlotCenters[first + 1]);
++  place(reload_button_, kSlotCenters[first + 2]);
++
++  const float close_center = width() - kCloseCenterInset;
++  place(close_button_, close_center);
++
++  const float text_start =
++      kTextStart - (is_leading_ ? 0 : kSlotCenters[1] - kSlotCenters[0]);
++  const int breadcrumb_x = std::lround(text_start) - kBreadcrumbPadding;
++  const int breadcrumb_right = close_button_->x() - kBreadcrumbPadding;
++  breadcrumb_->SetBounds(breadcrumb_x, 0,
++                         std::max(0, breadcrumb_right - breadcrumb_x),
++                         height());
++}
++
++bool SplitPaneToolbar::OnMousePressed(const ui::MouseEvent& event) {
++  Activate();
++  return false;
++}
++
++void SplitPaneToolbar::NavigationEntryCommitted(
++    const content::LoadCommittedDetails& load_details) {
++  UpdateButtons();
++}
++
++void SplitPaneToolbar::DidStartLoading() {
++  UpdateButtons();
++}
++
++void SplitPaneToolbar::DidStopLoading() {
++  UpdateButtons();
++}
++
++void SplitPaneToolbar::OnWebViewContentsChanged(views::WebView* web_view) {
++  Observe(web_view->web_contents());
++  breadcrumb_->SetWebContents(web_contents());
++  UpdateButtons();
++}
++
++void SplitPaneToolbar::UpdateButtons() {
++  content::WebContents* const contents = web_contents();
++  back_button_->SetEnabled(contents &&
++                           contents->GetController().CanGoBack());
++  forward_button_->SetEnabled(contents &&
++                              contents->GetController().CanGoForward());
++}
++
++void SplitPaneToolbar::Activate() {
++  TabStripModel* const model = browser_view_->browser()->GetTabStripModel();
++  const int index = model->GetIndexOfWebContents(web_contents());
++  if (index != TabStripModel::kNoTab && index != model->active_index()) {
++    model->ActivateTabAt(index);
++  }
++}
++
++void SplitPaneToolbar::ToggleSidebar() {
++  actions::ActionItem* const action = actions::ActionManager::Get().FindAction(
++      kActionToggleCollapseVertical,
++      BrowserActions::From(browser_view_->browser())->root_action_item());
++  if (action) {
++    action->InvokeAction();
++  }
++}
++
++void SplitPaneToolbar::GoBack() {
++  content::WebContents* const contents = web_contents();
++  Activate();
++  if (contents && contents->GetController().CanGoBack()) {
++    contents->GetController().GoBack();
++  }
++}
++
++void SplitPaneToolbar::GoForward() {
++  content::WebContents* const contents = web_contents();
++  Activate();
++  if (contents && contents->GetController().CanGoForward()) {
++    contents->GetController().GoForward();
++  }
++}
++
++void SplitPaneToolbar::Reload() {
++  content::WebContents* const contents = web_contents();
++  Activate();
++  if (contents) {
++    contents->GetController().Reload(content::ReloadType::NORMAL,
++                                     /*check_for_repost=*/true);
++  }
++}
++
++void SplitPaneToolbar::Close() {
++  content::WebContents* const contents = web_contents();
++  TabStripModel* const model = browser_view_->browser()->GetTabStripModel();
++  if (!contents ||
++      model->GetIndexOfWebContents(contents) == TabStripModel::kNoTab) {
++    return;
++  }
++  model->CloseWebContents(contents,
++                          TabCloseTypes::CLOSE_USER_GESTURE |
++                              TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++}
++
++BEGIN_METADATA(SplitPaneToolbar)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/split_pane_toolbar.h b/chrome/browser/ui/views/open_arc/split_pane_toolbar.h
+new file mode 100644
+index 0000000000..caed1e57b9
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/split_pane_toolbar.h
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_PANE_TOOLBAR_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_PANE_TOOLBAR_H_
++
++#include "base/callback_list.h"
++#include "base/memory/raw_ptr.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++class BrowserView;
++class ContentsWebView;
++
++namespace views {
++class ImageButton;
++class WebView;
++}  // namespace views
++
++namespace open_arc {
++
++class LocationBreadcrumb;
++
++// Dia gives each side of a split its own toolbar. The browser's toolbar sits
++// atop the active side; this stands in for it atop the other side, with the
++// same buttons in the same places: the sidebar toggle (on the leading side
++// only), back, forward, reload, "site / title" and close. Using it activates
++// its side first.
++class SplitPaneToolbar : public views::View,
++                         public content::WebContentsObserver {
++  METADATA_HEADER(SplitPaneToolbar, views::View)
++
++ public:
++  SplitPaneToolbar(BrowserView* browser_view, ContentsWebView* web_view);
++  SplitPaneToolbar(const SplitPaneToolbar&) = delete;
++  SplitPaneToolbar& operator=(const SplitPaneToolbar&) = delete;
++  ~SplitPaneToolbar() override;
++
++  // Whether this side leads the split, and so has the sidebar toggle.
++  void SetIsLeading(bool is_leading);
++
++  // views::View:
++  void Layout(PassKey) override;
++  bool OnMousePressed(const ui::MouseEvent& event) override;
++
++ private:
++  // content::WebContentsObserver:
++  void NavigationEntryCommitted(
++      const content::LoadCommittedDetails& load_details) override;
++  void DidStartLoading() override;
++  void DidStopLoading() override;
++
++  void OnWebViewContentsChanged(views::WebView* web_view);
++  void UpdateButtons();
++
++  // Makes this side the active one.
++  void Activate();
++  void ToggleSidebar();
++  void GoBack();
++  void GoForward();
++  void Reload();
++  void Close();
++
++  const raw_ptr<BrowserView> browser_view_;
++  bool is_leading_ = false;
++
++  raw_ptr<views::ImageButton> sidebar_button_ = nullptr;
++  raw_ptr<views::ImageButton> back_button_ = nullptr;
++  raw_ptr<views::ImageButton> forward_button_ = nullptr;
++  raw_ptr<views::ImageButton> reload_button_ = nullptr;
++  raw_ptr<LocationBreadcrumb> breadcrumb_ = nullptr;
++  raw_ptr<views::ImageButton> close_button_ = nullptr;
++
++  base::CallbackListSubscription web_contents_attached_subscription_;
++  base::CallbackListSubscription web_contents_detached_subscription_;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_PANE_TOOLBAR_H_
+diff --git a/chrome/browser/ui/views/tabs/common/split_tab_view.cc b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
+index cb89b66d9d..addf606562 100644
+--- a/chrome/browser/ui/views/tabs/common/split_tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/split_tab_view.cc
+@@ -23,6 +23,9 @@
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/scoped_canvas.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/border.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+@@ -116,11 +119,65 @@ void SplitTabView::OnPaint(gfx::Canvas* canvas) {
+           GetInsets().top() / 2.0;
+       canvas->DrawRoundRect(GetContentsBounds(), corner_radius, flags);
+     }
++  } else if (orientation_ == TabStripOrientation::kVertical) {
++    PaintOpenArcRow(canvas);
+   }
+ 
+   views::View::OnPaint(canvas);
+ }
+ 
++void SplitTabView::PaintOpenArcRow(gfx::Canvas* canvas) {
++  // Open Arc: like Dia, a split is one row holding both tabs, which has the
++  // background and outline of the active tab whenever either of its tabs is
++  // active (or the hover background when hovered). The tabs themselves paint
++  // no background.
++  const auto children = collection_node_
++                            ? collection_node_->GetDirectChildren()
++                            : TabCollectionNode::ChildViews();
++  std::optional<SkColor> background_color;
++  bool active = false;
++  for (views::View* child : children) {
++    auto* const tab_view = views::AsViewClass<TabView>(child);
++    if (!tab_view) {
++      continue;
++    }
++    const std::optional<SkColor> color = tab_view->GetBackgroundColor();
++    if (tab_view->IsActive()) {
++      active = true;
++      background_color = color;
++    } else if (!background_color.has_value()) {
++      background_color = color;
++    }
++  }
++  if (!background_color.has_value()) {
++    return;
++  }
++
++  const float radius =
++      GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius);
++  gfx::RectF bounds(GetContentsBounds());
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(background_color.value());
++  canvas->DrawRoundRect(bounds, radius, flags);
++
++  if (!active) {
++    return;
++  }
++  const SkColor outline = GetColorProvider()->GetColor(kColorOpenArcTabOutline);
++  if (!SkColorGetA(outline)) {
++    return;
++  }
++  gfx::ScopedCanvas scoped_canvas(canvas);
++  const float scale = canvas->UndoDeviceScaleFactor();
++  bounds.Scale(scale);
++  bounds.Inset(0.5f);
++  flags.setStyle(cc::PaintFlags::kStroke_Style);
++  flags.setStrokeWidth(1);
++  flags.setColor(outline);
++  canvas->DrawRoundRect(bounds, radius * scale - 0.5f, flags);
++}
++
+ views::ProposedLayout SplitTabView::CalculateProposedLayout(
+     const views::SizeBounds& size_bounds) const {
+   if (orientation_ == TabStripOrientation::kHorizontal) {
+@@ -327,6 +384,8 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
+       pinned_
+           ? GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness)
+           : 0;
++  // Open Arc: like Dia, an unpinned split's tabs share one row with no gap.
++  const int gap = pinned_ ? kSplitViewGap : 0;
+ 
+   // Layout children in order. Children will have their preferred height and
+   // fill available width. If unbounded or uncollapsed and both children fit on
+@@ -348,13 +407,13 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
+         // is done for the first child, the second fills the remaining space.
+         bounds.set_width(
+             is_first_child ? (std::floor(size_bounds.width().value() +
+-                                         2 * border_thickness - kSplitViewGap) /
++                                         2 * border_thickness - gap) /
+                               2)
+                            : size_bounds.width().value() - x);
+       }
+       // Advance x position by child width, accounting for any border and gap.
+       x += bounds.width() - 2 * border_thickness +
+-           (is_first_child ? kSplitViewGap : 0);
++           (is_first_child ? gap : 0);
+       height = std::max(height, bounds.height());
+       layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
+     }
+@@ -368,7 +427,7 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
+       bounds.set_height(bounds.height());
+       // Advance y position by child height, accounting for any border and gap.
+       y +=
+-          bounds.height() - 2 * border_thickness + (y == 0 ? kSplitViewGap : 0);
++          bounds.height() - 2 * border_thickness + (y == 0 ? gap : 0);
+       layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
+     }
+     width = size_bounds.width().value();
+diff --git a/chrome/browser/ui/views/tabs/common/split_tab_view.h b/chrome/browser/ui/views/tabs/common/split_tab_view.h
+index 7d3ba3148f..544407ff76 100644
+--- a/chrome/browser/ui/views/tabs/common/split_tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/split_tab_view.h
+@@ -70,6 +70,7 @@ class SplitTabView : public TabCollectionZOrderManager,
+   void ResetCollectionNode();
+   void OnDataChanged();
+   void UpdateBorder();
++  void PaintOpenArcRow(gfx::Canvas* canvas);
+   void UpdateHovered(bool hovered);
+ 
+   int ComputeHorizontalWidth(
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index b04ebd293e..656d03ed7f 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1151,6 +1151,10 @@ void TabView::OnTabStateChanged() {
+   alert_indicator_->UpdateEnabledForMuteToggle();
+   UpdateZOrder();
+   InvalidateLayout();
++  // Open Arc: a split paints one row for both tabs, so repaint all of it.
++  if (split_ && parent()) {
++    parent()->SchedulePaint();
++  }
+ }
+ 
+ void TabView::UpdateZOrder() {
+diff --git a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+index 5a8333efac..465d2ad3bb 100644
+--- a/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/vertical_tab_style_views.cc
+@@ -144,6 +144,11 @@ void VerticalTabStyleViews::PaintTabBackgroundFill(
+     TabStyle::TabSelectionState selection_state,
+     bool hovered,
+     std::optional<int> fill_id) const {
++  // Open Arc: an unpinned split paints one row for both of its tabs.
++  if (delegate_->IsSplit() && !delegate_->IsPinned() && !fill_id.has_value()) {
++    return;
++  }
++
+   const SkPath fill_path =
+       GetPath(TabStyle::PathType::kHighlight, canvas->image_scale(), {});
+ 
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+index b2609efee9..c62b339fd5 100644
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -169,6 +169,8 @@ source_set("impl") {
+   sources = [
+     "../open_arc/sidebar_toggle_button.cc",
+     "../open_arc/sidebar_toggle_button.h",
++    "../open_arc/split_close_button.cc",
++    "../open_arc/split_close_button.h",
+     "ai_overlay_toolbar_button.cc",
+     "app_menu.cc",
+     "avatar_toolbar_button_interface.cc",
+diff --git a/chrome/browser/ui/views/toolbar/split_tabs_button.cc b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+index aba398bb94..63fab40807 100644
+--- a/chrome/browser/ui/views/toolbar/split_tabs_button.cc
++++ b/chrome/browser/ui/views/toolbar/split_tabs_button.cc
+@@ -200,7 +200,9 @@ void SplitTabsToolbarButton::UpdateButtonVisibility() {
+   const bool is_active_tab_in_split = IsActiveTabInSplit();
+   UpdateButtonIcon();
+   UpdateStatusIndicator(is_active_tab_in_split);
+-  SetVisible(pin_state_.GetValue() || is_active_tab_in_split);
++  // Open Arc: like Dia, a split is run from its sides' own toolbars.
++  constexpr bool kShowButton = false;
++  SetVisible(kShowButton && (pin_state_.GetValue() || is_active_tab_in_split));
+   UpdateAccessibilityRole(is_active_tab_in_split);
+   UpdateAccessibilityLabel(is_active_tab_in_split);
+   MaybeAbortIndirectAccessIPH();
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 515415bf74..57c438f07b 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -89,6 +89,7 @@
+ #include "chrome/browser/ui/views/intent_picker_bubble_view.h"
+ #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
+ #include "chrome/browser/ui/views/open_arc/sidebar_toggle_button.h"
++#include "chrome/browser/ui/views/open_arc/split_close_button.h"
+ #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view.h"
+ #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
+@@ -640,6 +641,9 @@ void ToolbarView::Init() {
+     app_menu_button_->SetVisible(false);
+   }
+ 
++  // Open Arc: in a split, the toolbar ends with a button to close its side.
++  AddChildView(std::make_unique<open_arc::SplitCloseButton>(browser_));
++
+   if (base::FeatureList::IsEnabled(contextual_tasks::kContextualTasks) &&
+       contextual_tasks::GetExpandButtonOption() ==
+           contextual_tasks::ExpandButtonOption::kToolbarCloseButton) {

@@ -1,0 +1,295 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 23:05:02 -0800
+Subject: [PATCH] Add Dia's split view shortcuts
+
+Control-Shift-= opens a split, Control-Shift-] and Control-Shift-[
+focus its next and previous side, and they're in the View menu.
+Option-clicking the new tab button opens the new tab in a split.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |  3 +++
+ chrome/app/generated_resources.grd            |  9 ++++++++
+ .../browser/global_keyboard_shortcuts_mac.mm  | 16 ++++++++++++++
+ chrome/browser/ui/accelerator_table.cc        |  3 +++
+ chrome/browser/ui/actions/chrome_action_id.h  |  2 ++
+ chrome/browser/ui/browser_actions.cc          | 16 ++++++++++++++
+ .../browser/ui/browser_command_controller.cc  | 10 +++++++++
+ chrome/browser/ui/browser_commands.cc         | 22 +++++++++++++++++++
+ chrome/browser/ui/browser_commands.h          |  3 +++
+ chrome/browser/ui/cocoa/accelerators_cocoa.mm |  8 ++++++-
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 11 ++++++++++
+ .../ui/views/tabs/shared/new_tab_button.cc    | 19 ++++++++++++++++
+ 12 files changed, 121 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 06e842a6f3..fbad0a9f53 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -87,6 +87,9 @@
+ #define IDC_VERTICAL_TABS_SEND_FEEDBACK 34059
+ #define IDC_TOGGLE_VERTICAL_TABS_EXPAND_ON_HOVER 34060
+ #define IDC_TOGGLE_VERTICAL_TABS_COLLAPSE 34061
++// Open Arc: move focus between the sides of a split.
++#define IDC_FOCUS_NEXT_SPLIT            34068
++#define IDC_FOCUS_PREVIOUS_SPLIT        34069
+ #if BUILDFLAG(IS_ANDROID)
+ #define IDC_TOGGLE_MULTISELECT          34064
+ #define IDC_OPEN_TAB_STRIP_CONTEXT_MENU 34065
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 199b1a3811..25a848a816 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10622,6 +10622,15 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_SWITCH_TO_HORIZONTAL_TAB" desc="The button in context menu that switches to horizontal tab view.">
+         Show tabs horizontally
+       </message>
++      <message name="IDS_OPEN_SPLIT_VIEW_MAC" desc="In Title Case: The View menu item that opens a new tab beside the active tab in split view.">
++        Open Split View
++      </message>
++      <message name="IDS_FOCUS_NEXT_SPLIT_MAC" desc="In Title Case: The View menu item that activates the next side of the active split view.">
++        Focus Next Split
++      </message>
++      <message name="IDS_FOCUS_PREVIOUS_SPLIT_MAC" desc="In Title Case: The View menu item that activates the previous side of the active split view.">
++        Focus Previous Split
++      </message>
+       <if expr="use_titlecase">
+         <then>
+           <message name="IDS_SWITCH_TO_VERTICAL_TAB_MAC" desc="In Title Case: The button in context menu that switches to vertical tab view.">
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 4e41528d09..fa0bd9fa72 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -208,6 +208,22 @@ CommandForKeyEventResult CommandForKeyEvent(NSEvent* event) {
+   if ([event type] != NSEventTypeKeyDown)
+     return NoCommand();
+ 
++  // Open Arc: Dia's ⌃⇧] and ⌃⇧[ focus the next and previous split. With
++  // control down, AppKit reports these keys as control characters, which no
++  // key equivalent matches, so match them by key code.
++  const NSUInteger modifiers =
++      event.modifierFlags &
++      (NSEventModifierFlagCommand | NSEventModifierFlagShift |
++       NSEventModifierFlagControl | NSEventModifierFlagOption);
++  if (modifiers == (NSEventModifierFlagShift | NSEventModifierFlagControl)) {
++    if (event.keyCode == kVK_ANSI_RightBracket) {
++      return ShortcutCommand(IDC_FOCUS_NEXT_SPLIT);
++    }
++    if (event.keyCode == kVK_ANSI_LeftBracket) {
++      return ShortcutCommand(IDC_FOCUS_PREVIOUS_SPLIT);
++    }
++  }
++
+   int cmdNum = MenuCommandForKeyEvent(event);
+   if (cmdNum != NO_COMMAND)
+     return MainMenuCommand(cmdNum);
+diff --git a/chrome/browser/ui/accelerator_table.cc b/chrome/browser/ui/accelerator_table.cc
+index f074c958b0..65bdce35c7 100644
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -354,6 +354,9 @@ constexpr int kReservedCommandIds[] = {
+     IDC_RESTORE_TAB,
+     IDC_SELECT_NEXT_TAB,
+     IDC_SELECT_PREVIOUS_TAB,
++    // Open Arc: like switching tabs, switching splits beats the page.
++    IDC_FOCUS_NEXT_SPLIT,
++    IDC_FOCUS_PREVIOUS_SPLIT,
+     IDC_CYCLE_TO_NEXT_TAB,
+     IDC_CYCLE_TO_PREV_TAB,
+     IDC_EXIT,
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 4bcf8e9afd..93568a594b 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -387,6 +387,8 @@
+   E(kActionTabGroupsMenu, IDC_SAVED_TAB_GROUPS_MENU) \
+   E(kActionTabSearch, IDC_TAB_SEARCH) \
+   E(kActionSplitTab, IDC_NEW_SPLIT_TAB) \
++  E(kActionFocusNextSplit, IDC_FOCUS_NEXT_SPLIT) \
++  E(kActionFocusPreviousSplit, IDC_FOCUS_PREVIOUS_SPLIT) \
+   E(kActionFederation) \
+   E(kActionGlicContextualCueing) \
+   E(kActionGlicTogglePin, IDC_GLIC_TOGGLE_PIN) \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 70e244a810..8c14370cc7 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -2695,6 +2695,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+           .SetActionId(kActionSplitTab)
+           .Build());
+ 
++  // Open Arc: Dia's focus next and previous split.
++  for (const bool forward : {true, false}) {
++    root_action_item_->AddChild(
++        actions::ActionItem::Builder(
++            base::BindRepeating(
++                [](BrowserWindowInterface* bwi, bool forward,
++                   actions::ActionItem* item,
++                   actions::ActionInvocationContext context) {
++                  chrome::FocusAdjacentSplit(bwi, forward);
++                },
++                bwi, forward))
++            .SetActionId(forward ? kActionFocusNextSplit
++                                 : kActionFocusPreviousSplit)
++            .Build());
++  }
++
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+           base::BindRepeating(
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 98ec66d600..6f7cfbb6eb 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -890,6 +890,12 @@ void BrowserCommandController::HandleCommandWithDisposition(
+                     split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
+       }
+       break;
++    case IDC_FOCUS_NEXT_SPLIT:
++      FocusAdjacentSplit(browser_, /*forward=*/true);
++      break;
++    case IDC_FOCUS_PREVIOUS_SPLIT:
++      FocusAdjacentSplit(browser_, /*forward=*/false);
++      break;
+     case IDC_NAME_WINDOW:
+       PromptToNameWindow(browser_);
+       break;
+@@ -2081,6 +2087,10 @@ void BrowserCommandController::InitCommandState() {
+                                          normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_WINDOW_CLOSE_OTHER_TABS,
+                                          normal_window);
++  // Open Arc: these do nothing without a split.
++  command_updater_->UpdateCommandEnabled(IDC_FOCUS_NEXT_SPLIT, normal_window);
++  command_updater_->UpdateCommandEnabled(IDC_FOCUS_PREVIOUS_SPLIT,
++                                         normal_window);
+ 
+   const bool enable_tab_search_commands =
+       browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL;
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 7ceed3229a..7a54bd6362 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -1824,6 +1824,28 @@ void NewSplitTab(BrowserWindowInterface* browser,
+   tab_strip_model->ActivateTabAt(active_index + 1);
+ }
+ 
++void FocusAdjacentSplit(BrowserWindowInterface* browser, bool forward) {
++  TabStripModel* const tab_strip_model = browser->GetTabStripModel();
++  tabs::TabInterface* const active_tab = tab_strip_model->GetActiveTab();
++  if (!active_tab || !active_tab->IsSplit()) {
++    return;
++  }
++  const split_tabs::SplitTabData* const split =
++      tab_strip_model->GetSplitData(active_tab->GetSplit().value());
++  if (!split) {
++    return;
++  }
++  const std::vector<tabs::TabInterface*> tabs = split->ListTabs();
++  const auto it = std::ranges::find(tabs, active_tab);
++  if (it == tabs.end()) {
++    return;
++  }
++  const size_t index = static_cast<size_t>(it - tabs.begin());
++  const size_t target =
++      (index + (forward ? 1 : tabs.size() - 1)) % tabs.size();
++  tab_strip_model->ActivateTabAt(tab_strip_model->GetIndexOfTab(tabs[target]));
++}
++
+ void AddNewTabToGroup(BrowserWindowInterface* browser) {
+   if (!browser->GetTabStripModel()->SupportsTabGroups()) {
+     return;
+diff --git a/chrome/browser/ui/browser_commands.h b/chrome/browser/ui/browser_commands.h
+index cd5696602e..8d968a80f2 100644
+--- a/chrome/browser/ui/browser_commands.h
++++ b/chrome/browser/ui/browser_commands.h
+@@ -201,6 +201,9 @@ void GroupTab(BrowserWindowInterface* browser);
+ void NewSplitTab(BrowserWindowInterface* browser,
+                  split_tabs::SplitTabLayout layout,
+                  split_tabs::SplitTabCreatedSource source);
++// Activates the next (or previous) side of the active tab's split, wrapping
++// around.
++void FocusAdjacentSplit(BrowserWindowInterface* browser, bool forward);
+ 
+ // Tab group commands
+ // These values are persisted to logs. Entries should not be renumbered
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index 7182077016..10fceb2874 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -116,7 +116,13 @@
+     {IDC_TAB_SEARCH, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_A},
+     {IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+      ui::VKEY_L},
+-    {IDC_NEW_SPLIT_TAB, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN, ui::VKEY_N},
++    // Open Arc: Dia's split view shortcuts.
++    {IDC_NEW_SPLIT_TAB, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_OEM_PLUS},
++    {IDC_FOCUS_NEXT_SPLIT, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_OEM_6},
++    {IDC_FOCUS_PREVIOUS_SPLIT, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_OEM_4},
+ };
+ 
+ ui::Accelerator AcceleratorForCloseWindow() {
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 0476742487..4e8c0d6991 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -313,6 +313,17 @@
+               Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
+                   .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
+                   .key_equivalent(@"L", NSEventModifierFlagCommand),
++              Item().is_separator().remove_if(is_pwa),
++              Item(IDS_OPEN_SPLIT_VIEW_MAC)
++                  .command_id(IDC_NEW_SPLIT_TAB)
++                  .remove_if(is_pwa),
++              Item(IDS_FOCUS_NEXT_SPLIT_MAC)
++                  .command_id(IDC_FOCUS_NEXT_SPLIT)
++                  .remove_if(is_pwa),
++              Item(IDS_FOCUS_PREVIOUS_SPLIT_MAC)
++                  .command_id(IDC_FOCUS_PREVIOUS_SPLIT)
++                  .remove_if(is_pwa),
++              Item().is_separator().remove_if(is_pwa),
+               Item(IDS_CUSTOMIZE_TOUCH_BAR)
+                   .tag(IDC_CUSTOMIZE_TOUCH_BAR)
+                   .action(@selector(toggleTouchBarCustomizationPalette:))
+diff --git a/chrome/browser/ui/views/tabs/shared/new_tab_button.cc b/chrome/browser/ui/views/tabs/shared/new_tab_button.cc
+index 863c7c995c..d1445ec42b 100644
+--- a/chrome/browser/ui/views/tabs/shared/new_tab_button.cc
++++ b/chrome/browser/ui/views/tabs/shared/new_tab_button.cc
+@@ -11,8 +11,12 @@
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/split_tab_metrics.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/tabs/shared/new_tab_button_menu_model.h"
++#include "components/split_tabs/split_tab_visual_data.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "ui/actions/actions.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/compositor/layer.h"
+@@ -132,6 +136,21 @@ void NewTabButton::NotifyClick(const ui::Event& event) {
+     }
+   }
+ #endif
++  // Open Arc: like Dia, an option-click opens the new tab in a split with the
++  // active tab.
++  if (event.IsAltDown() && browser_->GetType() ==
++                               BrowserWindowInterface::Type::TYPE_NORMAL) {
++    tabs::TabInterface* const active_tab =
++        browser_->GetTabStripModel()->GetActiveTab();
++    if (active_tab && !active_tab->IsSplit()) {
++      views::InkDrop::Get(this)->AnimateToState(
++          views::InkDropState::ACTION_TRIGGERED,
++          ui::LocatedEvent::FromIfValid(&event));
++      chrome::NewSplitTab(browser_, split_tabs::SplitTabLayout::kSideBySide,
++                          split_tabs::SplitTabCreatedSource::kKeyboardShortcut);
++      return;
++    }
++  }
+   TabStripFlatEdgeButton::NotifyClick(event);
+ }
+ 
