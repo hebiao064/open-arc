@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 21:36:42 -0800
+Subject: [PATCH] Make the new tab page a centered search box like Dia's
+
+Hide the Google logo, shortcuts, modules, footer, customize button and
+the voice/lens buttons; size and color the search box like Dia's; focus
+it on load instead of the location bar, and blank the location bar on the
+new tab page.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/resources/new_tab_page/app.css | 13 ++++++-
+ chrome/browser/resources/new_tab_page/app.ts  |  6 +++
+ .../browser_web_contents_delegate.cc          |  3 +-
+ .../browser/ui/color/open_arc_color_mixer.cc  | 38 +++++++++++++++++++
+ .../views/location_bar/location_bar_view.cc   |  2 +-
+ .../ui/views/open_arc/location_breadcrumb.cc  |  2 +
+ .../ui/views/open_arc/location_breadcrumb.h   |  6 ++-
+ .../ui/webui/new_tab_page/new_tab_page_ui.cc  | 14 +++++--
+ 8 files changed, 75 insertions(+), 9 deletions(-)
+
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index bacd66a9ca..07fb4a7337 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -176,7 +176,8 @@ cr-most-visited {
+ #searchboxContainer {
+   --cr-focus-outline-color: var(--color-searchbox-results-icon-focused-outline);
+   display: inherit;
+-  margin-bottom: 16px;
++  /* Open Arc: nothing follows the search box. */
++  margin-bottom: 0;
+   position: relative;
+   z-index: 2;
+ }
+@@ -197,6 +198,12 @@ cr-most-visited {
+ }
+ 
+ ntp-searchbox {
++  /* Open Arc: Dia's search box. */
++  --cr-searchbox-height: 61px;
++  --cr-searchbox-width: 652px;
++  --cr-searchbox-border-radius: 24px;
++  --cr-searchbox-shadow: none;
++  --cr-searchbox-border: 0.5px solid var(--color-searchbox-border);
+   visibility: hidden;
+ }
+ 
+@@ -558,9 +565,10 @@ ntp-lens-upload-dialog {
+   display: flex;
+   flex-direction: column;
+   height: 100%;
++  /* Open Arc: like Dia, the search box sits in the middle of the page. */
++  justify-content: center;
+   min-width: fit-content; /* Prevents OneGoogleBar cutoff at 500% zoom. */
+   overflow: auto;
+-  padding-top: var(--ntp-one-google-bar-height);
+   position: relative;
+   z-index: 1;
+ }
+@@ -568,3 +576,4 @@ ntp-lens-upload-dialog {
+ :host(:not([show-background-image_])) #rhsContent {
+   background-color: var(--color-new-tab-page-background);
+ }
++
+diff --git a/chrome/browser/resources/new_tab_page/app.ts b/chrome/browser/resources/new_tab_page/app.ts
+index 39f14ae9bc..083122dfa5 100644
+--- a/chrome/browser/resources/new_tab_page/app.ts
++++ b/chrome/browser/resources/new_tab_page/app.ts
+@@ -854,6 +854,12 @@ export class AppElement extends AppElementBase {
+     const changedPrivateProperties =
+         changedProperties as Map<PropertyKey, unknown>;
+ 
++    // Open Arc: like Dia, a new tab puts the cursor in the page's search box
++    // as soon as it's shown.
++    if (changedPrivateProperties.has('realboxShown_') && this.realboxShown_) {
++      this.$.searchbox.focusInput();
++    }
++
+     if (changedPrivateProperties.has('lazyRender_') && this.lazyRender_) {
+       this.onLazyRendered_();
+     }
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index 19678721c0..f4d397f207 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -970,7 +970,8 @@ bool BrowserWebContentsDelegate::ShouldFocusLocationBarByDefault(
+          url.host() == chrome::kChromeUINewTabHost) ||
+         (virtual_url.SchemeIs(content::kChromeUIScheme) &&
+          virtual_url.host() == chrome::kChromeUINewTabHost)) {
+-      return true;
++      // Open Arc: like Dia, the new tab page's own search box takes focus.
++      return false;
+     }
+ 
+     if (url.spec() == chrome::kChromeUISplitViewNewTabPageURL) {
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 5ff5e3d516..d219277d8f 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -10,6 +10,7 @@
+ #include "ui/color/color_mixer.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/color/color_recipe.h"
++#include "ui/color/color_transform.h"
+ 
+ namespace {
+ 
+@@ -30,6 +31,10 @@ struct Palette {
+   SkColor pinned_tab_hovered;
+   SkColor pinned_tab_outline;
+   SkColor sidebar_icon;
++  SkColor search_box;
++  SkColor search_box_outline;
++  SkColor search_box_text;
++  SkColor search_box_placeholder;
+   SkColor toolbar_separator;
+   SkColor toolbar_icon;
+   SkColor toolbar_icon_disabled;
+@@ -52,6 +57,10 @@ constexpr Palette kDark = {
+     .pinned_tab_hovered = SkColorSetA(SK_ColorWHITE, 0x28),
+     .pinned_tab_outline = SkColorSetA(SK_ColorWHITE, 0x28),
+     .sidebar_icon = SkColorSetRGB(0x9B, 0xA2, 0xA8),
++    .search_box = SkColorSetRGB(0x2D, 0x2D, 0x2D),
++    .search_box_outline = SkColorSetRGB(0x45, 0x47, 0x49),
++    .search_box_text = SkColorSetRGB(0xE3, 0xE3, 0xE3),
++    .search_box_placeholder = SkColorSetRGB(0x9C, 0x9C, 0x9C),
+     .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
+     .toolbar_icon = SkColorSetRGB(0xCD, 0xCD, 0xCE),
+     .toolbar_icon_disabled = SkColorSetRGB(0x68, 0x69, 0x6B),
+@@ -73,6 +82,10 @@ constexpr Palette kLight = {
+     .pinned_tab_hovered = SkColorSetA(SK_ColorBLACK, 0x14),
+     .pinned_tab_outline = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .sidebar_icon = SkColorSetRGB(0x6B, 0x74, 0x7C),
++    .search_box = SK_ColorWHITE,
++    .search_box_outline = SkColorSetRGB(0xD5, 0xD9, 0xDD),
++    .search_box_text = SkColorSetRGB(0x1F, 0x23, 0x28),
++    .search_box_placeholder = SkColorSetRGB(0x80, 0x86, 0x8B),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+     .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
+     .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
+@@ -138,6 +151,31 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOpenArcPinnedTabOutline] = {p.pinned_tab_outline};
+   mixer[kColorOpenArcSidebarIcon] = {p.sidebar_icon};
+ 
++  // The new tab page: a single search box on the page color.
++  mixer[kColorNewTabPageBackground] = {p.page};
++  mixer[kColorNewTabPageSearchBoxBackground] = {p.search_box};
++  mixer[kColorNewTabPageSearchBoxBackgroundHovered] = {p.search_box};
++  mixer[kColorSearchboxBackground] = {p.search_box};
++  mixer[kColorSearchboxBackgroundHovered] = {p.search_box};
++  mixer[kColorSearchboxResultsBackground] = {p.search_box};
++  mixer[kColorSearchboxBorder] = {p.search_box_outline};
++  mixer[kColorSearchboxForeground] = {p.search_box_text};
++  mixer[kColorSearchboxPlaceholder] = {p.search_box_placeholder};
++  mixer[kColorSearchboxResultsForeground] = {p.search_box_text};
++  mixer[kColorSearchboxResultsForegroundDimmed] = {p.search_box_placeholder};
++  mixer[kColorSearchboxResultsDimSelected] = {p.search_box_placeholder};
++  mixer[kColorSearchboxResultsIcon] = {p.search_box_placeholder};
++  mixer[kColorSearchboxResultsIconSelected] = {p.search_box_text};
++  mixer[kColorSearchboxSearchIconBackground] = {p.search_box_placeholder};
++  mixer[kColorSearchboxResultsUrl] = {p.search_box_placeholder};
++  mixer[kColorSearchboxResultsUrlSelected] = {p.search_box_text};
++  mixer[kColorSearchboxResultsBackgroundHovered] =
++      ui::SetAlpha(p.search_box_text, 0x14);
++  mixer[kColorSearchboxResultsButtonHover] = {
++      kColorSearchboxResultsBackgroundHovered};
++  mixer[kColorSearchboxResultsFocusIndicator] = {p.search_box_outline};
++  mixer[kColorSearchboxResultsIconFocusedOutline] = {p.search_box_outline};
++
+   // The new tab button is a plain row.
+   mixer[kColorNewTabButtonCRBackgroundFrameActive] = {p.sidebar};
+   mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {p.sidebar_inactive};
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 96c835ec6a..b776e0685a 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -2194,7 +2194,7 @@ void LocationBarView::UpdateOpenArcBreadcrumb() {
+   const bool idle =
+       !omnibox_view_->HasFocus() &&
+       !GetOmniboxController()->edit_model()->user_input_in_progress();
+-  breadcrumb_->SetVisible(idle && breadcrumb_->HasText());
++  breadcrumb_->SetVisible(idle && breadcrumb_->ShouldShow());
+ }
+ 
+ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 4a198d2137..149dd226d5 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -90,10 +90,12 @@ void LocationBreadcrumb::TitleWasSet(content::NavigationEntry* entry) {
+ void LocationBreadcrumb::Refresh() {
+   site_.clear();
+   title_.clear();
++  is_new_tab_page_ = false;
+   if (content::WebContents* contents = web_contents()) {
+     const GURL& url = contents->GetVisibleURL();
+     const bool is_new_tab_page = url.SchemeIs(content::kChromeUIScheme) &&
+                                  url.host() == chrome::kChromeUINewTabHost;
++    is_new_tab_page_ = is_new_tab_page;
+     if (url.is_valid() && !is_new_tab_page) {
+       site_ = SiteForUrl(url);
+       const std::u16string& title = contents->GetTitle();
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index 92b608f685..5a84240057 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -29,8 +29,9 @@ class LocationBreadcrumb : public views::View,
+   // Follows `contents`, which may be null, and refreshes the text.
+   void SetWebContents(content::WebContents* contents);
+ 
+-  // Whether there's anything to show for the current page.
+-  bool HasText() const { return !site_.empty(); }
++  // Whether to cover the idle omnibox: with "site / title", or with nothing
++  // on the new tab page, whose own search box stands in for it, as in Dia.
++  bool ShouldShow() const { return !site_.empty() || is_new_tab_page_; }
+ 
+   // views::View:
+   void OnPaint(gfx::Canvas* canvas) override;
+@@ -44,6 +45,7 @@ class LocationBreadcrumb : public views::View,
+ 
+   std::u16string site_;
+   std::u16string title_;
++  bool is_new_tab_page_ = false;
+ };
+ 
+ }  // namespace open_arc
+diff --git a/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.cc b/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.cc
+index d3a05167fa..65cc34e3ff 100644
+--- a/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.cc
++++ b/chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.cc
+@@ -927,6 +927,15 @@ base::DictValue NewTabPageUI::GetLoadTimeData(
+                should_animate_wallpaper_search_button);
+   dict.Set("wallpaperSearchButtonHideCondition",
+            ntp_features::GetWallpaperSearchButtonHideCondition());
++
++  // Open Arc: like Dia, the new tab page is just a search box.
++  dict.Set("oneGoogleBarEnabled", false);
++  dict.Set("shortcutsEnabled", false);
++  dict.Set("logoEnabled", false);
++  dict.Set("footerEnabled", false);
++  dict.Set("showCustomizeButton", false);
++  dict.Set("searchboxVoiceSearch", false);
++  dict.Set("searchboxLensSearch", false);
+   return dict;
+ }
+ 
+@@ -1537,9 +1546,8 @@ void NewTabPageUI::OnLoad() {
+   base::DictValue update;
+   update.Set("navigationStartTime",
+              navigation_start_time_.InMillisecondsFSinceUnixEpoch());
+-  const bool modules_enabled = ntp::HasModulesEnabled(
+-      module_id_details_, IdentityManagerFactory::GetForProfile(profile_));
+-  update.Set("modulesEnabled", modules_enabled);
++  // Open Arc: like Dia, the new tab page has no modules.
++  update.Set("modulesEnabled", false);
+ 
+   // Set up the NTP promo, if any.
+   update.Set("browserPromoType", GetNtpPromoType());
