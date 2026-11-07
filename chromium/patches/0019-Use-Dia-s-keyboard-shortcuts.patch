@@ -1,0 +1,358 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 6 Nov 2026 23:18:51 -0800
+Subject: [PATCH] Use Dia's keyboard shortcuts
+
+Command-S collapses the sidebar and Shift-Command-S switches between
+vertical and horizontal tabs. Shift-Command-D pins a tab,
+Control-Command-N groups it and Option-Command-T opens a new tab in its
+group. Shift-Command-C copies the page's URL, Option-Shift-Command-C
+copies it as a Markdown link, and Shift-Command-K closes all unpinned
+tabs. The new commands are in the File and Edit menus.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |  3 ++
+ chrome/app/generated_resources.grd            |  9 +++++
+ chrome/browser/ui/actions/chrome_action_id.h  |  2 +
+ chrome/browser/ui/browser_actions.cc          | 22 ++++++++++
+ .../browser/ui/browser_command_controller.cc  |  6 ++-
+ chrome/browser/ui/browser_commands.cc         | 40 +++++++++++++++++++
+ chrome/browser/ui/browser_commands.h          |  4 ++
+ chrome/browser/ui/cocoa/accelerators_cocoa.mm | 20 +++++++---
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 16 +++++++-
+ .../views/open_arc/sidebar_toggle_button.cc   | 15 ++++---
+ .../ui/views/open_arc/split_pane_toolbar.cc   | 10 ++++-
+ 11 files changed, 132 insertions(+), 15 deletions(-)
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index fbad0a9f53..32097f0b7c 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -104,6 +104,9 @@
+ #define IDC_WEB_APP_MENU_APP_INFO       34074
+ #define IDC_WEB_APP_UPGRADE_DIALOG      34075
+ #define IDC_UNINSTALL_WEB_APP           34076
++// Open Arc: copy the page's link as Markdown, close all unpinned tabs.
++#define IDC_COPY_URL_AS_MARKDOWN        34077
++#define IDC_CLOSE_UNPINNED_TABS         34078
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+ // Move window to other user commands
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 25a848a816..5fa1ddc30a 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10631,6 +10631,15 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_FOCUS_PREVIOUS_SPLIT_MAC" desc="In Title Case: The View menu item that activates the previous side of the active split view.">
+         Focus Previous Split
+       </message>
++      <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
++        Copy URL
++      </message>
++      <message name="IDS_COPY_URL_AS_MARKDOWN_MAC" desc="In Title Case: The Edit menu item that copies the active page's title and URL as a Markdown link.">
++        Copy URL as Markdown
++      </message>
++      <message name="IDS_CLOSE_UNPINNED_TABS_MAC" desc="In Title Case: The File menu item that closes all of the window's unpinned tabs.">
++        Close All Tabs
++      </message>
+       <if expr="use_titlecase">
+         <then>
+           <message name="IDS_SWITCH_TO_VERTICAL_TAB_MAC" desc="In Title Case: The button in context menu that switches to vertical tab view.">
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 93568a594b..fd8efbaa17 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -389,6 +389,8 @@
+   E(kActionSplitTab, IDC_NEW_SPLIT_TAB) \
+   E(kActionFocusNextSplit, IDC_FOCUS_NEXT_SPLIT) \
+   E(kActionFocusPreviousSplit, IDC_FOCUS_PREVIOUS_SPLIT) \
++  E(kActionCopyUrlAsMarkdown, IDC_COPY_URL_AS_MARKDOWN) \
++  E(kActionCloseUnpinnedTabs, IDC_CLOSE_UNPINNED_TABS) \
+   E(kActionFederation) \
+   E(kActionGlicContextualCueing) \
+   E(kActionGlicTogglePin, IDC_GLIC_TOGGLE_PIN) \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 8c14370cc7..bf3551ff01 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -2711,6 +2711,28 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+             .Build());
+   }
+ 
++  // Open Arc: Dia's "Copy URL as Markdown" and "Close All Tabs".
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                chrome::CopyURLAsMarkdown(bwi);
++              },
++              bwi))
++          .SetActionId(kActionCopyUrlAsMarkdown)
++          .Build());
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                chrome::CloseUnpinnedTabs(bwi);
++              },
++              bwi))
++          .SetActionId(kActionCloseUnpinnedTabs)
++          .Build());
++
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+           base::BindRepeating(
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 6f7cfbb6eb..1b3e6f640a 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -2087,10 +2087,14 @@ void BrowserCommandController::InitCommandState() {
+                                          normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_WINDOW_CLOSE_OTHER_TABS,
+                                          normal_window);
+-  // Open Arc: these do nothing without a split.
++  // Open Arc: Dia's commands. Focusing a split does nothing without one.
+   command_updater_->UpdateCommandEnabled(IDC_FOCUS_NEXT_SPLIT, normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_FOCUS_PREVIOUS_SPLIT,
+                                          normal_window);
++  command_updater_->UpdateCommandEnabled(IDC_COPY_URL_AS_MARKDOWN,
++                                         normal_window);
++  command_updater_->UpdateCommandEnabled(IDC_CLOSE_UNPINNED_TABS,
++                                         normal_window);
+ 
+   const bool enable_tab_search_commands =
+       browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL;
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 7a54bd6362..0ae73cbf1d 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -26,6 +26,8 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/strings/escape.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
+@@ -1846,6 +1848,44 @@ void FocusAdjacentSplit(BrowserWindowInterface* browser, bool forward) {
+   tab_strip_model->ActivateTabAt(tab_strip_model->GetIndexOfTab(tabs[target]));
+ }
+ 
++void CopyURLAsMarkdown(BrowserWindowInterface* browser) {
++  content::WebContents* const web_contents =
++      browser->GetTabStripModel()->GetActiveWebContents();
++  if (!web_contents) {
++    return;
++  }
++  std::u16string title = web_contents->GetTitle();
++  base::ReplaceChars(title, u"[]", u"", &title);
++  const std::u16string url =
++      base::UTF8ToUTF16(web_contents->GetVisibleURL().spec());
++  ui::ScopedClipboardWriter scw(ui::ClipboardBuffer::kCopyPaste);
++  scw.WriteText(base::StrCat({u"[", title.empty() ? url : title, u"](", url,
++                              u")"}));
++}
++
++void CloseUnpinnedTabs(BrowserWindowInterface* browser) {
++  TabStripModel* const tab_strip_model = browser->GetTabStripModel();
++  std::vector<content::WebContents*> unpinned;
++  for (int i = 0; i < tab_strip_model->count(); ++i) {
++    if (!tab_strip_model->IsTabPinned(i)) {
++      unpinned.push_back(tab_strip_model->GetWebContentsAt(i));
++    }
++  }
++  if (unpinned.empty()) {
++    return;
++  }
++  // Like Dia, leave a new tab rather than closing the window.
++  NewTab(browser, NewTabTypes::kNewTabCommand);
++  for (content::WebContents* contents : unpinned) {
++    const int index = tab_strip_model->GetIndexOfWebContents(contents);
++    if (index != TabStripModel::kNoTab) {
++      tab_strip_model->CloseWebContentsAt(
++          index, TabCloseTypes::CLOSE_USER_GESTURE |
++                     TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++    }
++  }
++}
++
+ void AddNewTabToGroup(BrowserWindowInterface* browser) {
+   if (!browser->GetTabStripModel()->SupportsTabGroups()) {
+     return;
+diff --git a/chrome/browser/ui/browser_commands.h b/chrome/browser/ui/browser_commands.h
+index 8d968a80f2..4961df5162 100644
+--- a/chrome/browser/ui/browser_commands.h
++++ b/chrome/browser/ui/browser_commands.h
+@@ -204,6 +204,10 @@ void NewSplitTab(BrowserWindowInterface* browser,
+ // Activates the next (or previous) side of the active tab's split, wrapping
+ // around.
+ void FocusAdjacentSplit(BrowserWindowInterface* browser, bool forward);
++// Copies the active page's link as "[title](url)".
++void CopyURLAsMarkdown(BrowserWindowInterface* browser);
++// Closes all of the window's unpinned tabs, leaving a new tab.
++void CloseUnpinnedTabs(BrowserWindowInterface* browser);
+ 
+ // Tab group commands
+ // These values are persisted to logs. Entries should not be renumbered
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index 10fceb2874..c506d65a15 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -46,7 +46,7 @@
+     {IDC_PASTE, ui::EF_COMMAND_DOWN, ui::VKEY_V},
+     {IDC_PRINT, ui::EF_COMMAND_DOWN, ui::VKEY_P},
+     {IDC_RESTORE_TAB, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_T},
+-    {IDC_SAVE_PAGE, ui::EF_COMMAND_DOWN, ui::VKEY_S},
++    // Open Arc: Dia gives Command-S to hiding the sidebar.
+     {IDC_SHOW_BOOKMARK_BAR, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+      ui::VKEY_B},
+     {IDC_SHOW_BOOKMARK_MANAGER, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN,
+@@ -99,8 +99,6 @@
+     {IDC_HOME, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_H},
+     {IDC_BACK, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_4},
+     {IDC_FORWARD, ui::EF_COMMAND_DOWN, ui::VKEY_OEM_6},
+-    {IDC_BOOKMARK_ALL_TABS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+-     ui::VKEY_D},
+     {IDC_MINIMIZE_WINDOW, ui::EF_COMMAND_DOWN, ui::VKEY_M},
+     {IDC_CYCLE_TO_NEXT_TAB, ui::EF_CONTROL_DOWN, ui::VKEY_TAB},
+     {IDC_CYCLE_TO_PREV_TAB, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN,
+@@ -114,8 +112,20 @@
+      ui::VKEY_I},
+ #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+     {IDC_TAB_SEARCH, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_A},
+-    {IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
+-     ui::VKEY_L},
++    // Open Arc: Dia's shortcuts.
++    {IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, ui::EF_COMMAND_DOWN, ui::VKEY_S},
++    {IDC_TOGGLE_VERTICAL_TABS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_S},
++    {IDC_WINDOW_PIN_TAB, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_D},
++    {IDC_WINDOW_GROUP_TAB, ui::EF_COMMAND_DOWN | ui::EF_CONTROL_DOWN,
++     ui::VKEY_N},
++    {IDC_ADD_NEW_TAB_TO_GROUP, ui::EF_COMMAND_DOWN | ui::EF_ALT_DOWN,
++     ui::VKEY_T},
++    {IDC_COPY_URL, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN, ui::VKEY_C},
++    {IDC_COPY_URL_AS_MARKDOWN,
++     ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN, ui::VKEY_C},
++    {IDC_CLOSE_UNPINNED_TABS, ui::EF_COMMAND_DOWN | ui::EF_SHIFT_DOWN,
++     ui::VKEY_K},
+     // Open Arc: Dia's split view shortcuts.
+     {IDC_NEW_SPLIT_TAB, ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN,
+      ui::VKEY_OEM_PLUS},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 4e8c0d6991..88702fc314 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -123,6 +123,9 @@
+               Item(IDS_NEW_TAB_MAC)
+                   .command_id(IDC_NEW_TAB)
+                   .remove_if(is_pwa),
++              Item(IDS_NEW_TAB_IN_GROUP_NO_GROUPS)
++                  .command_id(IDC_ADD_NEW_TAB_TO_GROUP)
++                  .remove_if(is_pwa),
+               Item(IDS_NEW_WINDOW_MAC)
+                   .command_id(IDC_NEW_WINDOW),
+               Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
+@@ -152,6 +155,9 @@
+               Item(IDS_CLOSE_TAB_MAC)
+                   .command_id(IDC_CLOSE_TAB)
+                   .remove_if(is_pwa),
++              Item(IDS_CLOSE_UNPINNED_TABS_MAC)
++                  .command_id(IDC_CLOSE_UNPINNED_TABS)
++                  .remove_if(is_pwa),
+               Item(IDS_SAVE_PAGE_MAC)
+                   .command_id(IDC_SAVE_PAGE),
+               Item().is_separator()
+@@ -212,6 +218,13 @@
+               Item(IDS_EDIT_SELECT_ALL_MAC)
+                   .tag(IDC_CONTENT_CONTEXT_SELECTALL)
+                   .action(@selector(selectAll:)),
++              Item().is_separator().remove_if(is_pwa),
++              Item(IDS_COPY_URL_MAC)
++                  .command_id(IDC_COPY_URL)
++                  .remove_if(is_pwa),
++              Item(IDS_COPY_URL_AS_MARKDOWN_MAC)
++                  .command_id(IDC_COPY_URL_AS_MARKDOWN)
++                  .remove_if(is_pwa),
+               Item().is_separator(),
+               Item(IDS_EDIT_FIND_SUBMENU_MAC)
+                   .tag(IDC_FIND_MENU)
+@@ -311,8 +324,7 @@
+                Item(IDS_SWITCH_TO_VERTICAL_TAB_MAC)
+                    .command_id(IDC_TOGGLE_VERTICAL_TABS),
+               Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
+-                  .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
+-                  .key_equivalent(@"L", NSEventModifierFlagCommand),
++                  .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE),
+               Item().is_separator().remove_if(is_pwa),
+               Item(IDS_OPEN_SPLIT_VIEW_MAC)
+                   .command_id(IDC_NEW_SPLIT_TAB)
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+index 3499bbd98d..41a276a351 100644
+--- a/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
++++ b/chrome/browser/ui/views/open_arc/sidebar_toggle_button.cc
+@@ -12,11 +12,9 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+-#include "chrome/grit/generated_resources.h"
+ #include "components/tabs/public/split_tab_data.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "ui/actions/actions.h"
+-#include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ 
+@@ -28,10 +26,6 @@ SidebarToggleButton::SidebarToggleButton(BrowserWindowInterface* browser)
+       browser_(browser),
+       state_controller_(tabs::VerticalTabStripStateController::From(browser)) {
+   SetVectorIcon(kOpenArcSidebarIcon);
+-  const std::u16string name =
+-      l10n_util::GetStringUTF16(IDS_COLLAPSE_VERTICAL_TABS_TOOLTIP);
+-  SetTooltipText(name);
+-  GetViewAccessibility().SetName(name);
+ 
+   if (state_controller_) {
+     mode_subscription_ = state_controller_->RegisterOnModeChanged(
+@@ -76,6 +70,15 @@ void SidebarToggleButton::UpdateVisibility() {
+   }
+   SetVisible(state_controller_ &&
+              state_controller_->ShouldDisplayVerticalTabs() && leads);
++
++  // The collapse action's tooltip includes its shortcut.
++  if (actions::ActionItem* const action =
++          actions::ActionManager::Get().FindAction(
++              kActionToggleCollapseVertical,
++              BrowserActions::From(browser_)->root_action_item())) {
++    SetTooltipText(std::u16string(action->GetTooltipText()));
++    GetViewAccessibility().SetName(std::u16string(action->GetText()));
++  }
+ }
+ 
+ BEGIN_METADATA(SidebarToggleButton)
+diff --git a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+index 84205d95b7..6436aa6f97 100644
+--- a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
++++ b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+@@ -80,8 +80,16 @@ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+     return AddChildView(std::move(button));
+   };
+   sidebar_button_ =
+-      add_button(kOpenArcSidebarIcon, IDS_COLLAPSE_VERTICAL_TABS_TOOLTIP,
++      add_button(kOpenArcSidebarIcon, IDS_COLLAPSE_VERTICAL_TABS,
+                  &SplitPaneToolbar::ToggleSidebar);
++  // The collapse action's tooltip includes its shortcut.
++  if (actions::ActionItem* const action =
++          actions::ActionManager::Get().FindAction(
++              kActionToggleCollapseVertical,
++              BrowserActions::From(browser_view_->browser())
++                  ->root_action_item())) {
++    sidebar_button_->SetTooltipText(std::u16string(action->GetTooltipText()));
++  }
+   back_button_ = add_button(kOpenArcBackIcon, IDS_TOOLTIP_BACK,
+                             &SplitPaneToolbar::GoBack);
+   forward_button_ = add_button(kOpenArcForwardIcon, IDS_TOOLTIP_FORWARD,
