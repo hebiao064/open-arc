@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 19:48:52 -0800
+Subject: [PATCH] Trim the app menu like Dia's
+
+Import from Another Browser sits under Settings; Delete Browsing Data
+(still on Shift-Cmd-Delete) and Warn Before Quitting go.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd              |  3 +++
+ chrome/browser/global_keyboard_shortcuts_mac.mm |  2 ++
+ chrome/browser/ui/cocoa/main_menu_builder.mm    | 12 ++----------
+ 3 files changed, 7 insertions(+), 10 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index d00df9134a..bff6c917bf 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10730,6 +10730,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_ZOOM_ACTUAL_SIZE_MAC" desc="In Title Case: The View menu item that resets the zoom.">
+         Zoom to Actual Size
+       </message>
++      <message name="IDS_OPEN_ARC_IMPORT_MAC" desc="In Title Case: The app menu item that imports bookmarks, history and settings from another browser.">
++        Import from Another Browser…
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index e4fcd6bbec..1722702d14 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -125,6 +125,8 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {true,  false, false, false, kVK_ANSI_Y,            IDC_SHOW_HISTORY},
+       // Open Arc: nor is Stop in Dia's View menu.
+       {true,  false, false, false, kVK_ANSI_Period,       IDC_STOP},
++      // Open Arc: nor is Delete Browsing Data in Dia's app menu.
++      {true,  true,  false, false, kVK_Delete,            IDC_CLEAR_BROWSING_DATA},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+       {false, false, true,  false, kVK_PageUp,            IDC_SELECT_PREVIOUS_TAB},
+       {true,  false, false, true,  kVK_RightArrow,        IDC_SELECT_NEXT_TAB},
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 90e9e153c2..74b8c939b9 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -69,11 +69,8 @@
+               Item(IDS_PREFERENCES)
+                   .command_id(IDC_WEB_APP_SETTINGS)
+                   .remove_if(!is_pwa),
+-              Item().is_separator(),
+-              Item(IDS_CLEAR_BROWSING_DATA_MAC)
+-                  .command_id(IDC_CLEAR_BROWSING_DATA)
+-                  .remove_if(is_pwa),
+-              Item(IDS_IMPORT_SETTINGS_MENU_MAC)
++              // Open Arc: Dia's import item, right below Settings.
++              Item(IDS_OPEN_ARC_IMPORT_MAC)
+                   .command_id(IDC_IMPORT_SETTINGS)
+                   .remove_if(is_pwa),
+               Item().is_separator(),
+@@ -92,11 +89,6 @@
+               Item(IDS_SHOW_ALL_MAC)
+                   .action(@selector(unhideAllApplications:)),
+               Item().is_separator(),
+-              Item(IDS_CONFIRM_TO_QUIT_OPTION)
+-                  .target(app_delegate)
+-                  .action(@selector(toggleConfirmToQuit:))
+-                  .remove_if(is_pwa),
+-              Item().is_separator(),
+               Item(IDS_EXIT_MAC)
+                   .string_format_1(product_name)
+                   .tag(IDC_EXIT)
