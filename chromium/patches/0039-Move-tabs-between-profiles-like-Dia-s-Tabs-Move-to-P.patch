@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:02:22 -0800
+Subject: [PATCH] Move tabs between profiles like Dia's Tabs > Move to Profile
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The submenu lists every profile with the window's checked, then New
+Profile…, which opens the profile picker's new profile flow. Picking
+another profile opens the page there and closes it here.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h              |   5 +-
+ chrome/app/generated_resources.grd           |   6 +
+ chrome/browser/ui/cocoa/main_menu_builder.mm |   5 +
+ chrome/browser/ui/cocoa/tabs_menu_bridge.h   |   5 +-
+ chrome/browser/ui/cocoa/tabs_menu_bridge.mm  | 121 ++++++++++++++++---
+ 5 files changed, 125 insertions(+), 17 deletions(-)
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index b8f21f74bd..b6dca3642e 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -635,11 +635,12 @@
+ // Open Arc: View > Appearance and View > Show Bookmarks Bar.
+ #define IDC_OPEN_ARC_APPEARANCE_MENU 57306
+ #define IDC_OPEN_ARC_BOOKMARKS_BAR_MENU 57305
+-// Open Arc: the Tabs menu's Move to Group, Move to Window and Add Bookmark to
+-// Folder submenus.
++// Open Arc: the Tabs menu's Move to Group, Move to Window, Add Bookmark to
++// Folder and Move to Profile submenus.
+ #define IDC_OPEN_ARC_MOVE_TO_GROUP_MENU 57304
+ #define IDC_OPEN_ARC_MOVE_TO_WINDOW_MENU 57303
+ #define IDC_OPEN_ARC_BOOKMARK_FOLDER_MENU 57302
++#define IDC_OPEN_ARC_MOVE_TO_PROFILE_MENU 57301
+ 
+ // Linux System menu containers
+ #define IDC_INPUT_METHODS_MENU 57319
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 58fccddcb8..7d4952c026 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10736,6 +10736,12 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_MOVE_TO_GROUP_MAC" desc="In Title Case: The Tabs submenu that moves the active tab into one of the window's groups.">
+         Move to Group
+       </message>
++      <message name="IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC" desc="In Title Case: The Tabs submenu that moves the active tab to another profile.">
++        Move to Profile
++      </message>
++      <message name="IDS_OPEN_ARC_NEW_PROFILE_MAC" desc="In Title Case: The Move to Profile menu item that creates a new profile.">
++        New Profile…
++      </message>
+       <message name="IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC" desc="In Title Case: The Tabs submenu that moves the active tab to another window.">
+         Move to Window
+       </message>
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index efd4eba31c..d5fe0d8fbd 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -536,6 +536,9 @@
+               Item(IDS_OPEN_ARC_MOVE_TO_GROUP_MAC)
+                   .tag(IDC_OPEN_ARC_MOVE_TO_GROUP_MENU)
+                   .submenu({}),
++              Item(IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC)
++                  .tag(IDC_OPEN_ARC_MOVE_TO_PROFILE_MENU)
++                  .submenu({}),
+               Item(IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC)
+                   .tag(IDC_OPEN_ARC_MOVE_TO_WINDOW_MENU)
+                   .submenu({}),
+@@ -558,6 +561,8 @@
+   TabsMenuBridge* const bridge = [TabsMenuBridge sharedBridge];
+   [item.submenu itemWithTag:IDC_OPEN_ARC_MOVE_TO_GROUP_MENU].submenu.delegate =
+       bridge.moveToGroupDelegate;
++  [item.submenu itemWithTag:IDC_OPEN_ARC_MOVE_TO_PROFILE_MENU]
++      .submenu.delegate = bridge.moveToProfileDelegate;
+   [item.submenu itemWithTag:IDC_OPEN_ARC_MOVE_TO_WINDOW_MENU].submenu.delegate =
+       bridge.moveToWindowDelegate;
+   [item.submenu itemWithTag:IDC_OPEN_ARC_BOOKMARK_FOLDER_MENU].submenu.delegate =
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.h b/chrome/browser/ui/cocoa/tabs_menu_bridge.h
+index 9ac402ac9d..eb34ccc5a8 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.h
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.h
+@@ -10,6 +10,8 @@
+ // Fills the submenus of Dia's Tabs menu that list things, when they open,
+ // and moves or bookmarks the last active window's active tab:
+ // - Move to Group: the window's groups.
++// - Move to Profile: every profile, the window's checked, then New Profile…,
++//   which opens the profile picker.
+ // - Move to Window: the profile's other windows, then New Window.
+ // - Add Bookmark to Folder: the bookmarks bar, its folders and Other
+ //   Bookmarks, then New Folder…, which opens the bookmark editor.
+@@ -17,8 +19,9 @@
+ 
+ + (TabsMenuBridge*)sharedBridge;
+ 
+-// Delegates for the three submenus.
++// Delegates for the four submenus.
+ - (id<NSMenuDelegate>)moveToGroupDelegate;
++- (id<NSMenuDelegate>)moveToProfileDelegate;
+ - (id<NSMenuDelegate>)moveToWindowDelegate;
+ - (id<NSMenuDelegate>)bookmarkFolderDelegate;
+ 
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+index 8459509fae..b200b15bca 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+@@ -10,12 +10,20 @@
+ #include "base/strings/sys_string_conversions.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
+ #include "chrome/browser/ui/bookmarks/bookmark_editor.h"
+ #include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+-#include "chrome/browser/ui/browser_window.h"
++#include "chrome/browser/ui/navigator/browser_navigator.h"
++#include "chrome/browser/ui/navigator/browser_navigator_params.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
+@@ -26,6 +34,7 @@
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/tab_groups/tab_group_visual_data.h"
+ #include "components/tabs/public/tab_group.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/base/l10n/l10n_util.h"
+ 
+@@ -34,8 +43,7 @@
+ BrowserWindowInterface* GetBrowser() {
+   BrowserWindowInterface* const browser =
+       GetLastActiveBrowserWindowInterfaceWithAnyProfile();
+-  return browser &&
+-                 browser->GetType() == BrowserWindowInterface::TYPE_NORMAL
++  return browser && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL
+              ? browser
+              : nullptr;
+ }
+@@ -52,6 +60,21 @@
+   return model && model->loaded() ? model : nullptr;
+ }
+ 
++// Profiles in the order the profile menu lists them.
++std::vector<ProfileAttributesEntry*> GetProfiles() {
++  ProfileManager* const manager = g_browser_process->profile_manager();
++  if (!manager) {
++    return {};
++  }
++  std::vector<ProfileAttributesEntry*> entries =
++      manager->GetProfileAttributesStorage()
++          .GetAllProfilesAttributesSortedForDisplay();
++  std::erase_if(entries, [](const ProfileAttributesEntry* entry) {
++    return entry->IsOmitted();
++  });
++  return entries;
++}
++
+ }  // namespace
+ 
+ @interface TabsMenuSubmenu : NSObject <NSMenuDelegate>
+@@ -74,9 +97,8 @@ - (void)menuNeedsUpdate:(NSMenu*)menu {
+   TabsMenuBridge* const bridge = [TabsMenuBridge sharedBridge];
+   // performSelector can't take a raw method signature check here; the
+   // selectors are all -(void)fill...:(NSMenu*).
+-  void (*fill)(id, SEL, NSMenu*) =
+-      reinterpret_cast<void (*)(id, SEL, NSMenu*)>(
+-          [bridge methodForSelector:_fill]);
++  void (*fill)(id, SEL, NSMenu*) = reinterpret_cast<void (*)(id, SEL, NSMenu*)>(
++      [bridge methodForSelector:_fill]);
+   fill(bridge, _fill, menu);
+ }
+ 
+@@ -84,6 +106,7 @@ - (void)menuNeedsUpdate:(NSMenu*)menu {
+ 
+ @implementation TabsMenuBridge {
+   TabsMenuSubmenu* __strong _moveToGroup;
++  TabsMenuSubmenu* __strong _moveToProfile;
+   TabsMenuSubmenu* __strong _moveToWindow;
+   TabsMenuSubmenu* __strong _bookmarkFolder;
+ }
+@@ -95,10 +118,12 @@ + (TabsMenuBridge*)sharedBridge {
+ 
+ - (instancetype)init {
+   if ((self = [super init])) {
+-    _moveToGroup = [[TabsMenuSubmenu alloc]
+-        initWithSelector:@selector(fillMoveToGroup:)];
+-    _moveToWindow = [[TabsMenuSubmenu alloc]
+-        initWithSelector:@selector(fillMoveToWindow:)];
++    _moveToGroup =
++        [[TabsMenuSubmenu alloc] initWithSelector:@selector(fillMoveToGroup:)];
++    _moveToProfile = [[TabsMenuSubmenu alloc]
++        initWithSelector:@selector(fillMoveToProfile:)];
++    _moveToWindow =
++        [[TabsMenuSubmenu alloc] initWithSelector:@selector(fillMoveToWindow:)];
+     _bookmarkFolder = [[TabsMenuSubmenu alloc]
+         initWithSelector:@selector(fillBookmarkFolder:)];
+   }
+@@ -109,6 +134,10 @@ - (instancetype)init {
+   return _moveToGroup;
+ }
+ 
++- (id<NSMenuDelegate>)moveToProfileDelegate {
++  return _moveToProfile;
++}
++
+ - (id<NSMenuDelegate>)moveToWindowDelegate {
+   return _moveToWindow;
+ }
+@@ -147,9 +176,8 @@ - (void)fillMoveToGroup:(NSMenu*)menu {
+     const std::u16string& title = group->visual_data()->title();
+     [self addItemTo:menu
+               title:base::SysUTF16ToNSString(
+-                        title.empty()
+-                            ? tab_groups::GetGroupContentString(group)
+-                            : title)
++                        title.empty() ? tab_groups::GetGroupContentString(group)
++                                      : title)
+              action:@selector(moveToGroup:)
+              object:base::SysUTF8ToNSString(id.ToString())];
+   }
+@@ -161,7 +189,8 @@ - (void)moveToGroup:(id)sender {
+     return;
+   }
+   TabStripModel* const model = browser->GetTabStripModel();
+-  const std::string wanted = base::SysNSStringToUTF8([sender representedObject]);
++  const std::string wanted =
++      base::SysNSStringToUTF8([sender representedObject]);
+   for (const tab_groups::TabGroupId& id :
+        model->group_model()->ListTabGroups()) {
+     if (id.ToString() == wanted) {
+@@ -171,6 +200,70 @@ - (void)moveToGroup:(id)sender {
+   }
+ }
+ 
++// Move to Profile.
++
++- (void)fillMoveToProfile:(NSMenu*)menu {
++  BrowserWindowInterface* const browser = GetBrowser();
++  if (!browser) {
++    return;
++  }
++  const base::FilePath current =
++      browser->GetProfile()->GetOriginalProfile()->GetPath();
++  for (ProfileAttributesEntry* const entry : GetProfiles()) {
++    NSMenuItem* const item =
++        [self addItemTo:menu
++                  title:base::SysUTF16ToNSString(entry->GetName())
++                 action:@selector(moveToProfile:)
++                 object:base::SysUTF8ToNSString(entry->GetPath().value())];
++    if (entry->GetPath() == current) {
++      item.state = NSControlStateValueOn;
++    }
++  }
++  [menu addItem:[NSMenuItem separatorItem]];
++  [self addItemTo:menu
++            title:l10n_util::GetNSStringWithFixup(IDS_OPEN_ARC_NEW_PROFILE_MAC)
++           action:@selector(moveToNewProfile:)
++           object:nil];
++}
++
++- (void)moveToProfile:(id)sender {
++  BrowserWindowInterface* const browser = GetBrowser();
++  tabs::TabInterface* const tab =
++      browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
++  if (!tab) {
++    return;
++  }
++  const base::FilePath path(
++      base::SysNSStringToUTF8([sender representedObject]));
++  if (path == browser->GetProfile()->GetOriginalProfile()->GetPath()) {
++    return;
++  }
++  // Open the page in the other profile, then close it here.
++  const GURL url = tab->GetContents()->GetLastCommittedURL();
++  profiles::LoadProfileAsync(
++      path, base::BindOnce(
++                [](GURL url, tabs::TabHandle handle, Profile* profile) {
++                  if (!profile) {
++                    return;
++                  }
++                  NavigateParams params(profile, url,
++                                        ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++                  params.disposition = WindowOpenDisposition::kNewForegroundTab;
++                  params.window_action =
++                      NavigateParams::WindowAction::kShowWindow;
++                  Navigate(&params);
++                  if (tabs::TabInterface* const old = handle.Get()) {
++                    old->Close();
++                  }
++                },
++                url, tab->GetHandle()));
++}
++
++- (void)moveToNewProfile:(id)sender {
++  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++      ProfilePicker::EntryPoint::kProfileMenuAddNewProfile));
++}
++
+ // Move to Window.
+ 
+ - (void)fillMoveToWindow:(NSMenu*)menu {
