@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 20:28:24 -0800
+Subject: [PATCH] Take the light palette from Dia's light mode
+
+The sidebar's top-to-bottom gradient, the active tab's fill, white edge
+and faint shadow, the tab, profile name and New Tab text, the pinned
+tiles and the footer icons, measured from Dia in light mode.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../browser/ui/color/open_arc_color_mixer.cc  | 34 ++++++++++---------
+ 1 file changed, 18 insertions(+), 16 deletions(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 51a5b0bfaf..7913171174 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -95,25 +95,27 @@ constexpr Palette kDark = {
+ };
+ 
+ constexpr Palette kLight = {
+-    .sidebar = SkColorSetRGB(0xDC, 0xE3, 0xE8),
+-    .sidebar_top = SkColorSetRGB(0xDC, 0xE3, 0xE8),
+-    .sidebar_bottom = SkColorSetRGB(0xDC, 0xE3, 0xE8),
+-    .active_tab_glow = SK_ColorTRANSPARENT,
+-    .sidebar_inactive = SkColorSetRGB(0xE4, 0xE9, 0xED),
++    .sidebar = SkColorSetRGB(0xCE, 0xDE, 0xEA),
++    .sidebar_top = SkColorSetRGB(0xC4, 0xD5, 0xE6),
++    .sidebar_bottom = SkColorSetRGB(0xDB, 0xE5, 0xEE),
++    // In light mode it's a faint shadow instead.
++    .active_tab_glow = SkColorSetA(SK_ColorBLACK, 0x0A),
++    .sidebar_inactive = SkColorSetRGB(0xD6, 0xE2, 0xED),
+     .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+-    .active_tab = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+-    .tab_outline = SkColorSetRGB(0xC4, 0xCC, 0xD2),
+-    .tab_text = SkColorSetRGB(0x1F, 0x23, 0x28),
+-    .tab_text_inactive = SkColorSetRGB(0x3C, 0x43, 0x49),
+-    .profile_name = SkColorSetRGB(0x2E, 0x4A, 0x5C),
+-    .new_tab_text = SkColorSetRGB(0x5F, 0x67, 0x6E),
+-    .pinned_tab = SkColorSetA(SK_ColorBLACK, 0x0A),
+-    .pinned_tab_hovered = SkColorSetA(SK_ColorBLACK, 0x14),
+-    .pinned_tab_outline = SkColorSetA(SK_ColorBLACK, 0x1F),
++    .active_tab = SkColorSetRGB(0xF0, 0xF4, 0xF8),
++    .tab_outline = SK_ColorWHITE,
++    .tab_text = SK_ColorBLACK,
++    .tab_text_inactive = SkColorSetRGB(0x3F, 0x44, 0x48),
++    .profile_name = SkColorSetRGB(0x19, 0x45, 0x66),
++    .new_tab_text = SkColorSetRGB(0x65, 0x6B, 0x72),
++    // Dia's tiles are the sidebar darkened by these much black.
++    .pinned_tab = SkColorSetA(SK_ColorBLACK, 0x0D),
++    .pinned_tab_hovered = SkColorSetA(SK_ColorBLACK, 0x18),
++    .pinned_tab_outline = SkColorSetA(SK_ColorBLACK, 0x14),
+     .sidebar_icon = SkColorSetRGB(0x6B, 0x74, 0x7C),
+-    .sidebar_footer_icon = SkColorSetRGB(0x9A, 0xA4, 0xAC),
+-    .profile_dot = SkColorSetRGB(0x3C, 0x43, 0x49),
++    .sidebar_footer_icon = SkColorSetRGB(0xAF, 0xB6, 0xBC),
++    .profile_dot = SkColorSetRGB(0x21, 0x22, 0x24),
+     .search_box = SK_ColorWHITE,
+     .search_box_outline = SkColorSetRGB(0xD5, 0xD9, 0xDD),
+     .search_box_text = SkColorSetRGB(0x1F, 0x23, 0x28),
