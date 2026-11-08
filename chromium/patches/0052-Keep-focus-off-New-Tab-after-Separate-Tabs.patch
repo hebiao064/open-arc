@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:39:51 -0800
+Subject: [PATCH] Keep focus off New Tab after Separate Tabs
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/open_arc/tab_group_menu.cc | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.cc b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+index f899cd8d54..9259bdc120 100644
+--- a/chrome/browser/ui/views/open_arc/tab_group_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+@@ -290,6 +290,12 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+         break;
+       case kSeparate:
+         model->RemoveFromGroup(Indices());
++        // The group's row had focus; give it back to the page rather than
++        // letting it fall to the New Tab row.
++        if (content::WebContents* const contents =
++                model->GetActiveWebContents()) {
++          contents->Focus();
++        }
+         break;
+       case kDuplicate:
+         Duplicate();
