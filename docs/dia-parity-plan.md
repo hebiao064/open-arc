@@ -20,13 +20,14 @@
 | 2 | 品牌字样：把界面里的 "Chromium" 换成 "Open Arc"（默认浏览器提示、新标签页"自定义"等） | 完成 |
 | 3 | 侧边栏顶部：红绿灯旁显示用户名，去掉收起和标签搜索按钮；侧边栏开关挪到工具栏最左边 | 完成 |
 | 4 | 工具栏：高度和按钮间距对齐 Dia；地址栏显示成"站点 / 页面标题"，点击后才变成可编辑的网址 | 完成（点击后的下拉框还是 Chromium 的，归到第 9 项；可安装网站的"安装"按钮已去掉） |
+| 4b | 工具栏随网页变色：工具栏和地址栏取网页顶部的主色（占顶行 30% 以上），图标、网址、分隔线按 Dia 量出的比例向白或黑混合；切换标签立即变 | 完成（浅色 #f8fafd、深色 #020408、中蓝三种测试页和 Dia 的颜色一致；分屏另一边的工具栏还没跟着它自己的网页变色） |
 | 5 | 标签行：行高、字号、图标大小对齐 Dia；关闭按钮只在悬停时出现 | 完成（侧边栏渐变和当前标签四周的亮光已做；亮光在第一个标签上方被截掉；浅色模式的颜色还没对过） |
 | 6 | 固定标签：两列大图标网格 | 完成 |
 | 7 | 标签组：Dia 那样的"组名 ⌄"折叠行 | 完成（组图标默认用叠卡片图标，样子是凭印象画的；Dia 可以给组换图标，换图标归到第 11 项） |
 | 8 | 新标签页：Dia 风格，中间一个输入框，没有 Google 那些推荐 | 完成（输入框 652×61、圆角 24，打开就聚焦；地址栏在新标签页留空；下拉框配成深色。下拉框的细节还没和 Dia 逐像素对过） |
 | 9 | 命令栏：⌘L 把地址栏就地展开成浮动面板（不是窗口正中间），能搜网址、已开标签和历史；⌘T 打开新标签页 | 完成（打开时没有结果也显示面板：放大镜 + 去掉 https:// 的网址，灰色选中；一次 Esc 关闭；最多 6 行；搜索建议加粗补全部分，网址行不加粗；"query — Google"；没有"Ask Google about this page"和实体图片；字号 13.4px、字距 −0.17px，和 Dia 的文字宽度差 1px 以内。面板底部的 "Add tabs or files"、麦克风和"— Chat"行属于 AI，归到第 14 项） |
 | 10 | 分屏：两边各是一张圆角卡片，当前一边有蓝色焦点框；主工具栏跟着当前一边，另一边有自己的工具栏；侧边栏里分屏是一整行；⌃⇧= 打开分屏，⌃⇧] / ⌃⇧[ 切换，⌥ 点"+ New tab"分屏打开 | 完成（⌥ 点击没法用脚本点，没实测；标签右键菜单还是 Chromium 的"添加到新分屏"） |
-| 11 | 快捷键和菜单：照下面的清单逐个对上 | 大部分完成（剩 ⌥⌘K 整理标签属于 AI；给组换图标；Tabs 菜单里的 Move to Group / Profile / Window 子菜单、Add Bookmark to Folder、Rename…、Change Icon…） |
+| 11 | 快捷键和菜单：照下面的清单逐个对上 | 大部分完成（剩 ⌥⌘K 整理标签属于 AI；给组换图标；Tabs 菜单里的 Move to Profile 子菜单、Rename…、Change Icon…） |
 | 12 | 侧边栏收起和悬停展开（专注模式） | 完成（⌘S 收起：侧边栏和红绿灯都藏起来，卡片离窗口四边 6；鼠标移到左边缘时整条侧边栏从窗口顶部浮出来盖在网页上。浮出来时的阴影和动画还没和 Dia 对过） |
 | 13 | 侧边栏底部：Dia 底部的圆点其实是配置（profile），不是空间。每个配置一个圆点，当前的亮；点圆点或按 ⌃1…⌃9 切换配置；右边 ⌄ 是"最近的标签"（⇧⌘A） | 完成（Dia 可能在同一个窗口里切换，Open Arc 是切到那个配置的窗口；左边的"Chats"图标归到第 14 项） |
 | 14 | AI：侧栏对话、⌘E 等 | 待定（先决定用不用 Claude API） |
@@ -76,7 +77,7 @@
 
 菜单结构也照 Dia 调：Dia 有单独的 Tabs 菜单（后退、前进、切换标签、固定、标签组、重命名、换图标），Chromium 的对应项分散在"文件""标签页"和"历史"里。
 
-已做：菜单栏顺序改成 File、Edit、View、Tabs、Bookmarks、History、Window、Help，去掉 Profiles 菜单；Tabs 菜单照 Dia 的项目、顺序和快捷键，不再列出标签页；Back / Forward 从 History 移到 Tabs（网页应用没有 Tabs 菜单，仍留在 History）；⇧⌘] 这类快捷键照 Dia 显示成 ⇧ 加原键；分屏菜单项改叫 Open Split Pane / Focus Next Split Pane / Focus Previous Split Pane。加了 Extensions 菜单（列出扩展，点了等于点工具栏上的扩展；Add / Manage / Pin Extensions…）；Window 菜单只留 Minimize 和 macOS 自己的项（按住 ⌥ 时的备选项和 Dia 略有不同）。应用菜单、File / Edit / View / Bookmarks 菜单照 Dia 调了项目和顺序（应用菜单不照搬 Dia 的账号、订阅、检查更新几项）（View 里有 Appearance 和 Show Bookmarks Bar 两个子菜单，全屏是 ⌃⌘F）；Bookmarks 菜单有 Recent Bookmarks（最近 5 个）和 Bookmarks Bar / Other Bookmarks 两个子菜单（锁屏时打不开菜单，这部分还没实测）。History 菜单照 Dia 只留 Recently Visited（⌘Y 仍打开历史页）；File 里的 Chat 几项属于 AI。
+已做：菜单栏顺序改成 File、Edit、View、Tabs、Bookmarks、History、Window、Help，去掉 Profiles 菜单；Tabs 菜单照 Dia 的项目、顺序和快捷键，不再列出标签页；Back / Forward 从 History 移到 Tabs（网页应用没有 Tabs 菜单，仍留在 History）；⇧⌘] 这类快捷键照 Dia 显示成 ⇧ 加原键；分屏菜单项改叫 Open Split Pane / Focus Next Split Pane / Focus Previous Split Pane。加了 Extensions 菜单（列出扩展，点了等于点工具栏上的扩展；Add / Manage / Pin Extensions…）；Window 菜单只留 Minimize 和 macOS 自己的项（按住 ⌥ 时的备选项和 Dia 略有不同）。应用菜单、File / Edit / View / Bookmarks 菜单照 Dia 调了项目和顺序（应用菜单不照搬 Dia 的账号、订阅、检查更新几项）（View 里有 Appearance 和 Show Bookmarks Bar 两个子菜单，全屏是 ⌃⌘F）；Bookmarks 菜单有 Recent Bookmarks（最近 5 个）和 Bookmarks Bar / Other Bookmarks 两个子菜单。History 菜单照 Dia 只留 Recently Visited（⌘Y 仍打开历史页）；File 里的 Chat 几项属于 AI。
 
 ## 取色方法
 

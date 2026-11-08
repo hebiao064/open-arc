@@ -1,0 +1,457 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 20:18:37 -0800
+Subject: [PATCH] Tint the toolbar with the page's color like Dia
+
+PageColorSampler reads the top row of the active tab's page (converted
+to sRGB) after it paints or loads, takes the color covering at least 30%
+of it, and remembers it per tab. The color provider key carries it, and
+the toolbar, location bar and separator take it on, with icons and text
+mixed toward white or black in the proportions measured in Dia.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../browser/ui/color/open_arc_color_mixer.cc  |  22 +++
+ chrome/browser/ui/views/frame/BUILD.gn        |   8 +-
+ .../browser/ui/views/frame/browser_widget.cc  |  12 ++
+ .../browser/ui/views/frame/browser_widget.h   |   7 +
+ .../ui/views/open_arc/page_color_sampler.cc   | 178 ++++++++++++++++++
+ .../ui/views/open_arc/page_color_sampler.h    |  67 +++++++
+ ui/color/color_provider_key.h                 |  13 +-
+ 7 files changed, 302 insertions(+), 5 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/page_color_sampler.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/page_color_sampler.h
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index e69f29d8e5..bdaff98b73 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -11,6 +11,7 @@
+ #include "ui/color/color_provider.h"
+ #include "ui/color/color_recipe.h"
+ #include "ui/color/color_transform.h"
++#include "ui/gfx/color_utils.h"
+ 
+ namespace {
+ 
+@@ -176,6 +177,27 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOmniboxText] = {p.tab_text};
+   mixer[kColorOmniboxTextDimmed] = {p.text_dimmed};
+ 
++  // Like Dia's, the toolbar takes on the color at the top of the page, with
++  // its icons and text mixed from it toward white or black, as measured.
++  if (key.open_arc_page_color) {
++    const SkColor page = *key.open_arc_page_color;
++    const bool dark = color_utils::IsDark(page);
++    const SkColor ink = dark ? SK_ColorWHITE : SK_ColorBLACK;
++    auto mix = [&](float amount) {
++      return color_utils::AlphaBlend(ink, page, amount);
++    };
++    mixer[kColorToolbar] = {page};
++    mixer[kColorLocationBarBackground] = {page};
++    mixer[kColorLocationBarBackgroundHovered] = {page};
++    mixer[kColorToolbarContentAreaSeparator] = {mix(dark ? 0.1f : 0.05f)};
++    mixer[kColorToolbarButtonIcon] = {mix(0.8f)};
++    mixer[kColorToolbarButtonIconHovered] = {mix(0.8f)};
++    mixer[kColorToolbarButtonIconPressed] = {mix(0.8f)};
++    mixer[kColorToolbarButtonIconInactive] = {mix(0.4f)};
++    mixer[kColorOmniboxText] = {mix(0.8f)};
++    mixer[kColorOmniboxTextDimmed] = {mix(0.3f)};
++  }
++
+   // Split view: Dia's focus ring and card edges.
+   mixer[kColorMultiContentsViewActiveContentOutline] = {p.split_focus_ring};
+   mixer[kColorMultiContentsViewHighlightContentOutline] = {p.split_focus_ring};
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 78f14cff7a..41ca76a7c5 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -3300,7 +3300,11 @@ source_set("browser_widget") {
+ }
+ 
+ source_set("browser_widget_impl") {
+-  sources = [ "browser_widget.cc" ]
++  sources = [
++    "../open_arc/page_color_sampler.cc",
++    "../open_arc/page_color_sampler.h",
++    "browser_widget.cc",
++  ]
+   public_deps = [ ":browser_widget" ]
+   deps = [
+     ":browser_frame_view",
+@@ -3315,6 +3319,8 @@ source_set("browser_widget_impl") {
+     "//build:buildflag_header_h",
+     "//chrome/app:command_ids",
+     "//chrome/browser/app_mode",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//skia",
+     "//chrome/browser/profiles:profile",
+     "//chrome/browser/themes",
+     "//chrome/browser/ui:browser_init_state",
+diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
+index df70a8b38c..5977528117 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -32,6 +32,7 @@
+ #include "chrome/browser/ui/views/frame/glass_frame_service.h"
+ #include "chrome/browser/ui/views/frame/system_menu_model_builder.h"
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
++#include "chrome/browser/ui/views/open_arc/page_color_sampler.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "ui/base/hit_test.h"
+@@ -228,6 +229,14 @@ void BrowserWidget::InitBrowserWidget() {
+     CHECK(non_client_view(), base::NotFatalUntil::M162);
+     non_client_view()->set_context_menu_controller(this);
+   }
++
++  // Open Arc: like Dia, a normal window's toolbar takes on the page's color.
++  if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    open_arc_page_color_sampler_ = std::make_unique<open_arc::PageColorSampler>(
++        *browser->GetTabStripModel(),
++        base::BindRepeating(&BrowserWidget::ThemeChanged,
++                            base::Unretained(this)));
++  }
+ }
+ 
+ BrowserFrameView* BrowserWidget::GetFrameView() const {
+@@ -496,6 +505,9 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
+   }
+ 
+   // Apply BrowserWidget overrides:
++  if (open_arc_page_color_sampler_) {
++    key.open_arc_page_color = open_arc_page_color_sampler_->color();
++  }
+   if (auto* app_controller =
+           web_app::AppBrowserController::From(browser_view_->browser())) {
+     key.app_controller = app_controller;
+diff --git a/chrome/browser/ui/views/frame/browser_widget.h b/chrome/browser/ui/views/frame/browser_widget.h
+index 9305b87522..d189265c13 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.h
++++ b/chrome/browser/ui/views/frame/browser_widget.h
+@@ -25,6 +25,10 @@ class BrowserView;
+ class BrowserNativeWidget;
+ class SystemMenuModelBuilder;
+ 
++namespace open_arc {
++class PageColorSampler;
++}  // namespace open_arc
++
+ namespace input {
+ struct NativeWebKeyboardEvent;
+ }
+@@ -176,6 +180,9 @@ class BrowserWidget : public views::Widget,
+ 
+   std::unique_ptr<SystemMenuModelBuilder> menu_model_builder_;
+ 
++  // Open Arc: reads the active page's color for the toolbar to take on.
++  std::unique_ptr<open_arc::PageColorSampler> open_arc_page_color_sampler_;
++
+   // Used to show the system menu. Only used if
+   // BrowserNativeWidget::UsesNativeSystemMenu() returns false.
+   std::unique_ptr<views::MenuRunner> menu_runner_;
+diff --git a/chrome/browser/ui/views/open_arc/page_color_sampler.cc b/chrome/browser/ui/views/open_arc/page_color_sampler.cc
+new file mode 100644
+index 0000000000..e726b26c59
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/page_color_sampler.cc
+@@ -0,0 +1,178 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/page_color_sampler.h"
++
++#include <algorithm>
++#include <memory>
++#include <utility>
++
++#include "base/containers/flat_map.h"
++#include "base/functional/bind.h"
++#include "base/supports_user_data.h"
++#include "base/time/time.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkColorSpace.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
++
++namespace open_arc {
++
++namespace {
++
++// How long after a change to read the page again, once it's likely painted.
++constexpr base::TimeDelta kResampleDelay = base::Milliseconds(500);
++
++// A page's color must cover this share of its top edge; otherwise the top is
++// an image or a mix of colors and the toolbar keeps its own.
++constexpr int kMinCoveragePercent = 30;
++
++const char kPageColorKey[] = "open_arc_page_color";
++
++struct PageColorData : public base::SupportsUserData::Data {
++  explicit PageColorData(SkColor color) : color(color) {}
++  SkColor color;
++};
++
++std::optional<SkColor> GetRememberedColor(content::WebContents* contents) {
++  if (!contents) {
++    return std::nullopt;
++  }
++  const auto* const data =
++      static_cast<PageColorData*>(contents->GetUserData(kPageColorKey));
++  return data ? std::optional<SkColor>(data->color) : std::nullopt;
++}
++
++// The most common color along the top of the page, in sRGB like the colors
++// the toolbar is painted with. The copy comes in the display's color space.
++std::optional<SkColor> GetDominantColor(const SkBitmap& copy) {
++  if (copy.drawsNothing()) {
++    return std::nullopt;
++  }
++  SkBitmap bitmap;
++  if (!bitmap.tryAllocPixels(
++          copy.info()
++              .makeColorType(kN32_SkColorType)
++              .makeAlphaType(kPremul_SkAlphaType)
++              .makeColorSpace(SkColorSpace::MakeSRGB())) ||
++      !copy.readPixels(bitmap.pixmap())) {
++    return std::nullopt;
++  }
++  base::flat_map<SkColor, int> counts;
++  for (int y = 0; y < bitmap.height(); ++y) {
++    for (int x = 0; x < bitmap.width(); ++x) {
++      ++counts[SkColorSetA(bitmap.getColor(x, y), SK_AlphaOPAQUE)];
++    }
++  }
++  const auto best = std::ranges::max_element(
++      counts, [](const auto& a, const auto& b) { return a.second < b.second; });
++  const int total = bitmap.width() * bitmap.height();
++  if (best == counts.end() || best->second * 100 < total * kMinCoveragePercent) {
++    return std::nullopt;
++  }
++  return best->first;
++}
++
++}  // namespace
++
++PageColorSampler::PageColorSampler(TabStripModel& tab_strip_model,
++                                   base::RepeatingClosure on_color_changed)
++    : tab_strip_model_(tab_strip_model),
++      on_color_changed_(std::move(on_color_changed)) {
++  tab_strip_model.AddObserver(this);
++  ObserveActiveTab();
++}
++
++PageColorSampler::~PageColorSampler() = default;
++
++void PageColorSampler::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  if (selection.active_tab_changed()) {
++    ObserveActiveTab();
++  }
++}
++
++void PageColorSampler::DidFirstVisuallyNonEmptyPaint() {
++  SampleSoon();
++}
++
++void PageColorSampler::DidStopLoading() {
++  SampleSoon();
++}
++
++void PageColorSampler::PrimaryPageChanged(content::Page& page) {
++  SampleSoon();
++}
++
++void PageColorSampler::ObserveActiveTab() {
++  content::WebContents* const contents =
++      tab_strip_model_->GetActiveWebContents();
++  Observe(contents);
++  // A tab not read yet keeps the current color until it is, rather than
++  // flashing the default.
++  if (const std::optional<SkColor> remembered = GetRememberedColor(contents)) {
++    SetColor(remembered);
++  }
++  SampleSoon();
++}
++
++void PageColorSampler::SampleSoon() {
++  Sample();
++  resample_timer_.Start(FROM_HERE, kResampleDelay,
++                        base::BindOnce(&PageColorSampler::Sample,
++                                       weak_ptr_factory_.GetWeakPtr()));
++}
++
++void PageColorSampler::Sample() {
++  if (!web_contents()) {
++    return;
++  }
++  content::RenderWidgetHostView* const view =
++      web_contents()->GetRenderWidgetHostView();
++  if (!view || !view->IsSurfaceAvailableForCopy()) {
++    return;
++  }
++  const int width = view->GetViewBounds().width();
++  if (width <= 0) {
++    return;
++  }
++  view->CopyFromSurface(
++      gfx::Rect(0, 0, width, 1), gfx::Size(), base::TimeDelta(),
++      base::BindOnce(&PageColorSampler::OnSampled,
++                     weak_ptr_factory_.GetWeakPtr(),
++                     web_contents()->GetWeakPtr()));
++}
++
++void PageColorSampler::OnSampled(
++    base::WeakPtr<content::WebContents> contents,
++    const content::CopyFromSurfaceResult& result) {
++  if (!contents || !result.has_value()) {
++    return;
++  }
++  const std::optional<SkColor> color = GetDominantColor(result->bitmap);
++  if (color) {
++    contents->SetUserData(kPageColorKey,
++                          std::make_unique<PageColorData>(*color));
++  } else {
++    contents->RemoveUserData(kPageColorKey);
++  }
++  if (contents.get() == web_contents()) {
++    SetColor(color);
++  }
++}
++
++void PageColorSampler::SetColor(std::optional<SkColor> color) {
++  if (color_ == color) {
++    return;
++  }
++  color_ = color;
++  on_color_changed_.Run();
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/page_color_sampler.h b/chrome/browser/ui/views/open_arc/page_color_sampler.h
+new file mode 100644
+index 0000000000..e7385ac503
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/page_color_sampler.h
+@@ -0,0 +1,67 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PAGE_COLOR_SAMPLER_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PAGE_COLOR_SAMPLER_H_
++
++#include <optional>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ref.h"
++#include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++class TabStripModel;
++
++namespace open_arc {
++
++// Dia's toolbar takes on the color at the top of the page. This reads that
++// color off the active tab's rendered page whenever it may have changed, and
++// remembers it per tab so switching tabs recolors the toolbar right away.
++class PageColorSampler : public TabStripModelObserver,
++                         public content::WebContentsObserver {
++ public:
++  PageColorSampler(TabStripModel& tab_strip_model,
++                   base::RepeatingClosure on_color_changed);
++  PageColorSampler(const PageColorSampler&) = delete;
++  PageColorSampler& operator=(const PageColorSampler&) = delete;
++  ~PageColorSampler() override;
++
++  // The active page's color, if it's been read.
++  std::optional<SkColor> color() const { return color_; }
++
++ private:
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++
++  // content::WebContentsObserver:
++  void DidFirstVisuallyNonEmptyPaint() override;
++  void DidStopLoading() override;
++  void PrimaryPageChanged(content::Page& page) override;
++
++  void ObserveActiveTab();
++  // Reads the page now, and again shortly, once it's likely painted.
++  void SampleSoon();
++  void Sample();
++  void OnSampled(base::WeakPtr<content::WebContents> contents,
++                 const content::CopyFromSurfaceResult& result);
++  void SetColor(std::optional<SkColor> color);
++
++  const raw_ref<TabStripModel> tab_strip_model_;
++  const base::RepeatingClosure on_color_changed_;
++  std::optional<SkColor> color_;
++  base::OneShotTimer resample_timer_;
++  base::WeakPtrFactory<PageColorSampler> weak_ptr_factory_{this};
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PAGE_COLOR_SAMPLER_H_
+diff --git a/ui/color/color_provider_key.h b/ui/color/color_provider_key.h
+index f120aec8e2..12f9ac26ef 100644
+--- a/ui/color/color_provider_key.h
++++ b/ui/color/color_provider_key.h
+@@ -148,6 +148,9 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
+       nullptr;  // unowned
+   std::optional<SkColor> app_background_color = std::nullopt;
+   size_t system_theme_version = 0;
++  // Open Arc: the color at the top of the active page, which Dia's toolbar
++  // takes on.
++  std::optional<SkColor> open_arc_page_color = std::nullopt;
+ 
+   // TODO(crbug.com/537023567): Populate the hash and context from
+   // WindowAndroid.
+@@ -174,13 +177,14 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
+     return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                     frame_type, frame_style, user_color_source, user_color,
+                     scheme_variant, custom_theme, lhs_app_controller,
+-                    app_background_color, system_theme_version) ==
++                    app_background_color, system_theme_version,
++                    open_arc_page_color) ==
+            std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                     other.system_theme, other.frame_type, other.frame_style,
+                     other.user_color_source, other.user_color,
+                     other.scheme_variant, other.custom_theme,
+                     rhs_app_controller, other.app_background_color,
+-                    other.system_theme_version);
++                    other.system_theme_version, other.open_arc_page_color);
+ #endif
+   }
+ 
+@@ -202,13 +206,14 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
+     return std::tie(color_mode, contrast_mode, forced_colors, system_theme,
+                     frame_type, frame_style, user_color_source, user_color,
+                     scheme_variant, custom_theme, lhs_app_controller,
+-                    app_background_color, system_theme_version) <
++                    app_background_color, system_theme_version,
++                    open_arc_page_color) <
+            std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                     other.system_theme, other.frame_type, other.frame_style,
+                     other.user_color_source, other.user_color,
+                     other.scheme_variant, other.custom_theme,
+                     rhs_app_controller, other.app_background_color,
+-                    other.system_theme_version);
++                    other.system_theme_version, other.open_arc_page_color);
+ #endif
+   }
+ };
