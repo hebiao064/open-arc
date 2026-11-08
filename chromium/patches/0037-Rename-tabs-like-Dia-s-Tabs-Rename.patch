@@ -1,0 +1,479 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 20:55:08 -0800
+Subject: [PATCH] Rename tabs like Dia's Tabs > Rename
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Tabs > Rename… edits the active tab's name in place in the sidebar.
+Return or losing focus keeps the name, Escape cancels, and an empty
+name goes back to the page title. Custom names live in TabUIHelper
+and don't survive a restart yet.
+
+Commands now run through actions, so Rename and Pin Extensions get
+action items; without them both menu items stayed disabled. Also stop
+the Pin Extensions case from splitting the Visit Chrome Web Store
+fallthrough.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |   2 +
+ chrome/app/generated_resources.grd            |   3 +
+ chrome/browser/ui/actions/chrome_action_id.h  |   2 +
+ chrome/browser/ui/browser_actions.cc          |  27 +++++
+ .../browser/ui/browser_command_controller.cc  |   8 +-
+ chrome/browser/ui/browser_window.h            |   4 +
+ chrome/browser/ui/cocoa/main_menu_builder.mm  |   2 +
+ chrome/browser/ui/tab_ui_helper.cc            |  11 ++
+ chrome/browser/ui/tab_ui_helper.h             |   7 ++
+ chrome/browser/ui/views/frame/browser_view.cc |  20 ++++
+ chrome/browser/ui/views/frame/browser_view.h  |   1 +
+ .../browser/ui/views/tabs/common/tab_view.cc  | 109 +++++++++++++++++-
+ .../browser/ui/views/tabs/common/tab_view.h   |  14 +++
+ 13 files changed, 208 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 1d7518e217..7a40e41452 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -133,6 +133,8 @@
+ // Control-1 through Control-9.
+ #define IDC_SWITCH_TO_PROFILE_1       34110
+ #define IDC_SWITCH_TO_PROFILE_LAST    34118
++// Open Arc: edit the active tab's name in the sidebar.
++#define IDC_RENAME_TAB                34119
+ 
+ // Page-related commands
+ #define IDC_BOOKMARK_THIS_TAB           35000
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 117783fe11..fac7cead59 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10745,6 +10745,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_NEW_FOLDER_MAC" desc="In Title Case: The Add Bookmark to Folder menu item that bookmarks the active tab in a new folder.">
+         New Folder…
+       </message>
++      <message name="IDS_OPEN_ARC_RENAME_TAB_MAC" desc="In Title Case: The Tabs menu item that edits the active tab's name in the sidebar.">
++        Rename…
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 37c5b75aaf..0bf1362274 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -391,6 +391,8 @@
+   E(kActionFocusPreviousSplit, IDC_FOCUS_PREVIOUS_SPLIT) \
+   E(kActionCopyUrlAsMarkdown, IDC_COPY_URL_AS_MARKDOWN) \
+   E(kActionCloseUnpinnedTabs, IDC_CLOSE_UNPINNED_TABS) \
++  E(kActionRenameTab, IDC_RENAME_TAB) \
++  E(kActionPinExtensions, IDC_PIN_EXTENSIONS) \
+   E(kActionSwitchToProfile1, IDC_SWITCH_TO_PROFILE_1 + 0) \
+   E(kActionSwitchToProfile2, IDC_SWITCH_TO_PROFILE_1 + 1) \
+   E(kActionSwitchToProfile3, IDC_SWITCH_TO_PROFILE_1 + 2) \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 71e7484e42..fa18d51e97 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -121,6 +121,7 @@
+ #include "chrome/browser/ui/commerce/commerce_ui_tab_helper.h"
+ #include "chrome/browser/ui/customize_chrome/side_panel_controller.h"
+ #include "chrome/browser/ui/dialogs/browser_dialogs.h"
++#include "chrome/browser/ui/extensions/extensions_container.h"
+ #include "chrome/browser/ui/global_error/global_error.h"
+ #include "chrome/browser/ui/global_error/global_error_service.h"
+ #include "chrome/browser/ui/global_error/global_error_service_factory.h"
+@@ -2732,6 +2733,32 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+               bwi))
+           .SetActionId(kActionCloseUnpinnedTabs)
+           .Build());
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                if (BrowserWindow* const window =
++                        BrowserWindow::FromBrowser(bwi)) {
++                  window->RenameActiveTab();
++                }
++              },
++              bwi))
++          .SetActionId(kActionRenameTab)
++          .Build());
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                if (ExtensionsContainer* const container =
++                        ExtensionsContainer::From(*bwi)) {
++                  container->ToggleExtensionsMenu();
++                }
++              },
++              bwi))
++          .SetActionId(kActionPinExtensions)
++          .Build());
+ 
+   // Open Arc: Dia's Control-1 through Control-9 switch profiles.
+   constexpr actions::ActionId kSwitchToProfileActions[] = {
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 746691cb3e..0c8a754ee1 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -1345,13 +1345,18 @@ void BrowserCommandController::HandleCommandWithDisposition(
+     case IDC_EXTENSIONS_SUBMENU_MANAGE_EXTENSIONS:
+       ShowExtensions(webui::GetBrowserForOpeningWebUi(browser_));
+       break;
+-    case IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE:
++    case IDC_RENAME_TAB:
++      if (BrowserWindow* const window = BrowserWindow::FromBrowser(browser_)) {
++        window->RenameActiveTab();
++      }
++      break;
+     case IDC_PIN_EXTENSIONS:
+       if (ExtensionsContainer* const container =
+               ExtensionsContainer::From(*browser_)) {
+         container->ToggleExtensionsMenu();
+       }
+       break;
++    case IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE:
+     case IDC_FIND_EXTENSIONS:
+       ShowWebStore(browser_, extension_urls::kAppMenuUtmSource);
+       break;
+@@ -2103,6 +2108,7 @@ void BrowserCommandController::InitCommandState() {
+   command_updater_->UpdateCommandEnabled(IDC_CLOSE_UNPINNED_TABS,
+                                          normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_PIN_EXTENSIONS, normal_window);
++  command_updater_->UpdateCommandEnabled(IDC_RENAME_TAB, normal_window);
+   for (int id = IDC_SWITCH_TO_PROFILE_1; id <= IDC_SWITCH_TO_PROFILE_LAST;
+        ++id) {
+     command_updater_->UpdateCommandEnabled(id, normal_window);
+diff --git a/chrome/browser/ui/browser_window.h b/chrome/browser/ui/browser_window.h
+index 3b0e66f8a9..645bac9dde 100644
+--- a/chrome/browser/ui/browser_window.h
++++ b/chrome/browser/ui/browser_window.h
+@@ -112,6 +112,10 @@ class BrowserWindow : public ui::BaseWindow {
+  public:
+   virtual ~BrowserWindow() = default;
+ 
++  // Open Arc: starts editing the active tab's name in the sidebar, like Dia's
++  // Tabs > Rename.
++  virtual void RenameActiveTab() {}
++
+   //////////////////////////////////////////////////////////////////////////////
+   // ui::BaseWindow interface notes:
+ 
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 4415619074..54b9204429 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -546,6 +546,8 @@
+                   .tag(IDC_OPEN_ARC_BOOKMARK_FOLDER_MENU)
+                   .submenu({}),
+               Item().is_separator(),
++              Item(IDS_OPEN_ARC_RENAME_TAB_MAC)
++                  .command_id(IDC_RENAME_TAB),
+               Item(IDS_MUTE_SITE_MAC)
+                   .command_id(IDC_WINDOW_MUTE_SITE),
+           })
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index 3ba125d7d6..e00de10f85 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -135,7 +135,18 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
+   return tab_ui_change_callbacks_.Add(std::move(callback));
+ }
+ 
++void TabUIHelper::SetCustomTitle(std::u16string title) {
++  if (title == custom_title_) {
++    return;
++  }
++  custom_title_ = std::move(title);
++  tab_ui_change_callbacks_.Notify();
++}
++
+ std::u16string TabUIHelper::GetTitle() const {
++  if (!custom_title_.empty()) {
++    return custom_title_;
++  }
+   if (pending_navigation_state_.has_value()) {
+     return pending_navigation_state_->title;
+   }
+diff --git a/chrome/browser/ui/tab_ui_helper.h b/chrome/browser/ui/tab_ui_helper.h
+index ef797338bb..26cd1bdf8f 100644
+--- a/chrome/browser/ui/tab_ui_helper.h
++++ b/chrome/browser/ui/tab_ui_helper.h
+@@ -60,6 +60,11 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+   // a customized title is used.
+   std::u16string GetTitle() const;
+ 
++  // Open Arc: a name the user gave the tab, as Dia's Rename does, shown
++  // instead of the page's title. Empty for none.
++  void SetCustomTitle(std::u16string title);
++  const std::u16string& custom_title() const { return custom_title_; }
++
+   bool ShouldRenderLoadingTitle();
+ 
+   bool ShouldThemifyFavicon();
+@@ -162,6 +167,8 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+ 
+   base::RepeatingClosureList tab_ui_change_callbacks_;
+ 
++  std::u16string custom_title_;
++
+   ui::ScopedUnownedUserData<TabUIHelper> scoped_unowned_user_data_;
+ };
+ 
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index e1a98ac4f1..34f1f945a6 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -217,6 +217,7 @@
+ #include "chrome/browser/ui/views/tab_contents/chrome_web_contents_view_focus_helper.h"
+ #include "chrome/browser/ui/views/tab_search_bubble_host.h"
+ #include "chrome/browser/ui/views/tabs/browser_tab_strip_controller.h"
++#include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/new_tab_button.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_tray_view.h"
+@@ -6218,6 +6219,25 @@ void BrowserView::ApplyScreenshotSettings(bool allow) {
+ }
+ #endif  // BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+ 
++void BrowserView::RenameActiveTab() {
++  // The active tab's row in the sidebar; pinned tiles have no name to edit.
++  std::vector<views::View*> pending = {this};
++  while (!pending.empty()) {
++    views::View* const view = pending.back();
++    pending.pop_back();
++    if (auto* const tab = views::AsViewClass<TabView>(view)) {
++      if (tab->IsActive() && tab->GetVisible() && !tab->pinned()) {
++        tab->StartRename();
++        return;
++      }
++      continue;
++    }
++    for (views::View* const child : view->children()) {
++      pending.push_back(child);
++    }
++  }
++}
++
+ BEGIN_METADATA(BrowserView)
+ ADD_READONLY_PROPERTY_METADATA(gfx::Rect, FindBarBoundingBox)
+ ADD_READONLY_PROPERTY_METADATA(bool, TabStripVisible)
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 2fae8b3ece..2bc91fafef 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -509,6 +509,7 @@ class BrowserView : public BrowserWindow,
+   ui::ElementContext GetElementContext();
+ 
+   // BrowserWindow:
++  void RenameActiveTab() override;
+   void Show() override;
+   void ShowInactive() override;
+   void Hide() override;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index e86db18e67..033fd5855b 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -11,6 +11,8 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
++#include "base/strings/string_util.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/time/time.h"
+ #include "chrome/browser/dictation/dictation_keyed_service.h"
+ #include "chrome/browser/glic/browser_ui/tab_underline_controller.h"
+@@ -21,6 +23,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
+ #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
+ #include "chrome/browser/ui/tabs/tab_change_type.h"
+ #include "chrome/browser/ui/tabs/tab_data.h"
+@@ -36,7 +39,6 @@
+ #include "chrome/browser/ui/views/frame/themed_background.h"
+ #include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+-#include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+@@ -45,6 +47,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view_horizontal_layout.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.h"
++#include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
+ #include "chrome/browser/ui/views/tabs/common/vertical_tab_style_views.h"
+ #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+@@ -92,6 +95,8 @@
+ #include "ui/views/controls/focus_ring.h"
+ #include "ui/views/controls/highlight_path_generator.h"
+ #include "ui/views/controls/label.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
+ #include "ui/views/layout/delegating_layout_manager.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/proposed_layout.h"
+@@ -550,6 +555,11 @@ SkPath TabView::GetPath() const {
+ 
+ void TabView::Layout(PassKey) {
+   LayoutSuperclass<views::View>(this);
++  if (rename_field_) {
++    rename_field_->SetBounds(title_->x(), 0,
++                             std::max(0, width() - title_->x() - title_->y()),
++                             height());
++  }
+   alert_indicator_->UpdateAlertIndicatorAnimation();
+   if (orientation_ == TabStripOrientation::kHorizontal) {
+     icon_->ResizeDiscardIndicatorRadiusForWidth(
+@@ -1250,6 +1260,103 @@ void TabView::SetDataForTesting(const tabs::TabData& data) {
+   OnTabDataChanged(TabChangeType::kAll, data);
+ }
+ 
++namespace {
++
++// The field for renaming a tab, which reports when it loses focus.
++class TabRenameField : public views::Textfield,
++                       public views::TextfieldController {
++  METADATA_HEADER(TabRenameField, views::Textfield)
++
++ public:
++  explicit TabRenameField(base::RepeatingCallback<void(bool)> on_done)
++      : on_done_(std::move(on_done)) {
++    set_controller(this);
++    SetBorder(nullptr);
++    SetBackgroundEnabled(false);
++  }
++
++  // views::TextfieldController:
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& event) override {
++    if (event.type() != ui::EventType::kKeyPressed) {
++      return false;
++    }
++    if (event.key_code() == ui::VKEY_RETURN) {
++      Done(true);
++      return true;
++    }
++    if (event.key_code() == ui::VKEY_ESCAPE) {
++      Done(false);
++      return true;
++    }
++    return false;
++  }
++
++  // views::Textfield:
++  void OnBlur() override {
++    views::Textfield::OnBlur();
++    Done(true);
++  }
++
++ private:
++  void Done(bool keep) {
++    if (done_) {
++      return;
++    }
++    done_ = true;
++    on_done_.Run(keep);
++  }
++
++  base::RepeatingCallback<void(bool)> on_done_;
++  bool done_ = false;
++};
++
++BEGIN_METADATA(TabRenameField)
++END_METADATA
++
++}  // namespace
++
++void TabView::StartRename() {
++  if (rename_field_ || !title_->GetVisible()) {
++    return;
++  }
++  auto field = std::make_unique<TabRenameField>(base::BindRepeating(
++      &TabView::FinishRename, weak_ptr_factory_.GetWeakPtr()));
++  field->SetProperty(views::kViewIgnoredByLayoutKey, true);
++  field->SetFontList(title_->font_list());
++  field->SetText(title_->GetText());
++  field->GetViewAccessibility().SetName(
++      l10n_util::GetStringUTF16(IDS_OPEN_ARC_RENAME_TAB_MAC));
++  rename_field_ = AddChildView(std::move(field));
++  title_->SetVisible(false);
++  InvalidateLayout();
++  rename_field_->RequestFocus();
++  rename_field_->SelectAll(false);
++}
++
++void TabView::FinishRename(bool keep) {
++  if (!rename_field_) {
++    return;
++  }
++  const std::u16string text(base::TrimWhitespace(
++      std::u16string(rename_field_->GetText()), base::TRIM_ALL));
++  if (keep) {
++    if (TabUIHelper* const helper = TabUIHelper::From(
++            const_cast<tabs::TabInterface*>(GetTabInterface()))) {
++      helper->SetCustomTitle(text);
++    }
++  }
++  // The field is still handling the event that ended renaming, so it goes
++  // away afterwards.
++  views::Textfield* const field = rename_field_;
++  rename_field_ = nullptr;
++  field->SetVisible(false);
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, RemoveChildViewT(field));
++  title_->SetVisible(true);
++  InvalidateLayout();
++}
++
+ void TabView::UpdateTitle(std::u16string title,
+                           bool should_render_loading_title) {
+   if (should_render_loading_title) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
+index 94398daa53..d80eb4df90 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -36,6 +36,10 @@ class TabCloseButton;
+ class TabCollectionNode;
+ class TabIcon;
+ class TabTitle;
++
++namespace views {
++class Textfield;
++}
+ class TabStyleViews;
+ 
+ namespace base {
+@@ -110,6 +114,11 @@ class TabView : public views::View,
+   bool pinned() const { return pinned_; }
+   const tabs::TabInterface* GetTabInterface() const;
+ 
++  // Open Arc: edits the tab's name in place, as Dia's Rename does. Return or
++  // leaving the field keeps it, Escape doesn't, and an empty name goes back to
++  // the page's title.
++  void StartRename();
++
+   GlowHoverController* GetHoverControllerForTesting() {
+     return hover_controller_.get();
+   }
+@@ -265,6 +274,11 @@ class TabView : public views::View,
+   base::ScopedObservation<views::View, views::ViewObserver>
+       close_button_observation_{this};
+ 
++  void FinishRename(bool keep);
++
++  // Open Arc: the field for StartRename(), while it's open.
++  raw_ptr<views::Textfield> rename_field_ = nullptr;
++
+   base::WeakPtrFactory<TabView> weak_ptr_factory_{this};
+ };
+ 
