@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:31:21 -0800
+Subject: [PATCH] Keep group icons across restarts
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Add Icon… writes the group's icon into the session through each of its
+tabs, and the group header reads it back from its first tab.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../sessions/open_arc_tab_extra_data.cc       |  4 +--
+ .../sessions/open_arc_tab_extra_data.h        |  4 +++
+ .../ui/views/open_arc/tab_group_menu.cc       | 27 +++++++++++++++++--
+ .../tabs/common/tab_group_header_view.cc      | 11 +++++++-
+ 4 files changed, 41 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/sessions/open_arc_tab_extra_data.cc b/chrome/browser/sessions/open_arc_tab_extra_data.cc
+index 4fb701803b..4d1e6b6431 100644
+--- a/chrome/browser/sessions/open_arc_tab_extra_data.cc
++++ b/chrome/browser/sessions/open_arc_tab_extra_data.cc
+@@ -18,8 +18,8 @@ namespace open_arc {
+ 
+ namespace {
+ 
+-constexpr auto kKeys =
+-    std::to_array<const char*>({kTabCustomTitleKey, kTabCustomIconKey});
++constexpr auto kKeys = std::to_array<const char*>(
++    {kTabCustomTitleKey, kTabCustomIconKey, kTabGroupIconKey});
+ 
+ const char kUserDataKey[] = "open_arc_tab_extra_data";
+ 
+diff --git a/chrome/browser/sessions/open_arc_tab_extra_data.h b/chrome/browser/sessions/open_arc_tab_extra_data.h
+index 6b54334ee6..4a1464da16 100644
+--- a/chrome/browser/sessions/open_arc_tab_extra_data.h
++++ b/chrome/browser/sessions/open_arc_tab_extra_data.h
+@@ -22,6 +22,10 @@ inline constexpr char kTabCustomTitleKey[] = "open_arc.custom_title";
+ // "symbol:<SF Symbol name>".
+ inline constexpr char kTabCustomIconKey[] = "open_arc.custom_icon";
+ 
++// The icon Add Icon… gave the tab's group, in the same form. Every tab in the
++// group carries it so the group gets it back after a restart.
++inline constexpr char kTabGroupIconKey[] = "open_arc.group_icon";
++
+ // Keeps `value` on `contents` and writes it to the session so it comes back
+ // after a restart. An empty `value` clears it.
+ void SetTabExtraData(content::WebContents* contents,
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.cc b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+index f7747c09a4..7558e4f3a0 100644
+--- a/chrome/browser/ui/views/open_arc/tab_group_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+@@ -17,6 +17,7 @@
+ #include "base/task/sequenced_task_runner.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+@@ -191,14 +192,16 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+           ShowIconPicker(
+               header_.get(), nullptr,
+               base::BindOnce(
+-                  [](base::WeakPtr<TabGroupHeaderView> header,
++                  [](base::WeakPtr<BrowserWindowInterface> browser,
++                     base::WeakPtr<TabGroupHeaderView> header,
+                      tab_groups::TabGroupId group, const std::string& spec) {
+                     TabGroupHeaderView::SetOpenArcIcon(group, spec);
++                    SaveGroupIcon(browser, group, spec);
+                     if (header) {
+                       header->UpdateOpenArcIcon();
+                     }
+                   },
+-                  header_, group_));
++                  browser_, header_, group_));
+         }
+         break;
+       case kNewTab:
+@@ -239,6 +242,25 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+   }
+ 
+  private:
++  // Writes `spec` into the session through every tab in `group`.
++  static void SaveGroupIcon(base::WeakPtr<BrowserWindowInterface> browser,
++                            tab_groups::TabGroupId group,
++                            const std::string& spec) {
++    if (!browser) {
++      return;
++    }
++    TabStripModel* const model = browser->GetTabStripModel();
++    const TabGroup* const tab_group = model->group_model()->GetTabGroup(group);
++    if (!tab_group) {
++      return;
++    }
++    const gfx::Range range = tab_group->ListTabs();
++    for (size_t i = range.start(); i < range.end(); ++i) {
++      open_arc::SetTabExtraData(model->GetWebContentsAt(i),
++                                open_arc::kTabGroupIconKey, spec);
++    }
++  }
++
+   void SetColor(tab_groups::TabGroupColorId color) {
+     const TabGroup* const group = Group();
+     if (!group) {
+@@ -333,6 +355,7 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     const std::string icon = TabGroupHeaderView::GetOpenArcIcon(group_);
+     if (!icon.empty()) {
+       TabGroupHeaderView::SetOpenArcIcon(copy, icon);
++      SaveGroupIcon(browser_, copy, icon);
+     }
+   }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+index aba560b114..481e2f64c9 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -13,6 +13,7 @@
+ #include "build/build_config.h"
+ #include "build/buildflag.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
+@@ -905,7 +906,15 @@ void TabGroupHeaderView::UpdateOpenArcIcon() {
+               : base::CallbackListSubscription();
+   }
+   ui::ImageModel icon;
+-  const auto picked = OpenArcGroupIcons().find(group());
++  auto picked = OpenArcGroupIcons().find(group());
++  if (picked == OpenArcGroupIcons().end() && first) {
++    // A group restored from the last session.
++    const std::string restored = open_arc::GetTabExtraData(
++        first->GetContents(), open_arc::kTabGroupIconKey);
++    if (!restored.empty()) {
++      picked = OpenArcGroupIcons().emplace(group(), restored).first;
++    }
++  }
+   if (picked != OpenArcGroupIcons().end()) {
+     icon = TabUIHelper::MakeCustomIcon(picked->second);
+   }
