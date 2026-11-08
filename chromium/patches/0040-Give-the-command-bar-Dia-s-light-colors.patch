@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:08:17 -0800
+Subject: [PATCH] Give the command bar Dia's light colors
+
+In light mode Dia's command bar has a pale hairline edge, a lighter text
+selection and a navy Go button with white text; the dark one keeps its
+pale blue button. The edge and the Go button were hard-coded to the dark
+colors, so they now follow the color mixer.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../omnibox_popup/omnibox_popup_searchbox.css      | 14 +++++++++-----
+ chrome/browser/ui/color/open_arc_color_mixer.cc    | 13 +++++++++++--
+ 2 files changed, 20 insertions(+), 7 deletions(-)
+
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
+index de7925a110..4a8df80a4b 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
+@@ -481,7 +481,7 @@ omnibox-popup-contextual-entrypoint {
+  * FullWebUIOmniboxFrame::kOpenArcTopExtension). */
+ :host([dropdown-is-visible]) #inputWrapper {
+   /* ...and has a hairline edge. */
+-  outline: 0.5px solid #454749;
++  outline: 0.5px solid var(--color-omnibox-bubble-outline);
+   outline-offset: -0.5px;
+   padding-top: 5px;
+ }
+@@ -505,10 +505,10 @@ cr-searchbox-dropdown[hidden] ~ #openArcFooter {
+ 
+ #openArcGoButton {
+   align-items: center;
+-  background-color: #D1E2F4;
++  background-color: var(--color-omnibox-composebox-submit-button-background);
+   border: none;
+   border-radius: 16px;
+-  color: #000;
++  color: var(--color-omnibox-composebox-submit-button-icon);
+   cursor: pointer;
+   display: flex;
+   font-family: inherit;
+@@ -522,13 +522,17 @@ cr-searchbox-dropdown[hidden] ~ #openArcFooter {
+ }
+ 
+ #openArcGoButton:hover {
+-  background-color: #E0ECF8;
++  background-color: color-mix(in srgb,
++      var(--color-omnibox-composebox-submit-button-background) 70%, white);
+ }
+ 
+ #openArcGoButton svg {
+   fill: none;
+   height: 14px;
+-  stroke: #6F7982;
++  /* Dia's return arrow sits halfway between the label and the button. */
++  stroke: color-mix(in srgb,
++      var(--color-omnibox-composebox-submit-button-icon),
++      var(--color-omnibox-composebox-submit-button-background));
+   stroke-linecap: round;
+   stroke-linejoin: round;
+   stroke-width: 1.2;
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index f290e51dd2..3353eb9924 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -48,6 +48,9 @@ struct Palette {
+   SkColor results_url_selected;
+   SkColor results_icon;
+   SkColor text_selection;
++  // The command bar's Go button.
++  SkColor go_button;
++  SkColor go_button_text;
+   SkColor split_focus_ring;
+   SkColor split_card_edge;
+   SkColor toolbar_separator;
+@@ -96,6 +99,8 @@ constexpr Palette kDark = {
+     .results_url_selected = SkColorSetRGB(0xB4, 0xB8, 0xC0),
+     .results_icon = SkColorSetRGB(0x96, 0x96, 0x96),
+     .text_selection = SkColorSetRGB(0x51, 0x55, 0x59),
++    .go_button = SkColorSetRGB(0xD1, 0xE2, 0xF4),
++    .go_button_text = SK_ColorBLACK,
+     .split_focus_ring = SkColorSetRGB(0x10, 0x68, 0x94),
+     .split_card_edge = SkColorSetA(SK_ColorBLACK, 0x40),
+     .toolbar_separator = SkColorSetRGB(0x36, 0x3D, 0x41),
+@@ -136,14 +141,16 @@ constexpr Palette kLight = {
+     .sidebar_footer_icon = SkColorSetRGB(0xAF, 0xB6, 0xBC),
+     .profile_dot = SkColorSetRGB(0x21, 0x22, 0x24),
+     .search_box = SK_ColorWHITE,
+-    .search_box_outline = SkColorSetRGB(0xD5, 0xD9, 0xDD),
++    .search_box_outline = SkColorSetRGB(0xEB, 0xEC, 0xEE),
+     .search_box_text = SkColorSetRGB(0x1F, 0x23, 0x28),
+     .search_box_placeholder = SkColorSetRGB(0x80, 0x86, 0x8B),
+     .results_selected = SkColorSetRGB(0xE3, 0xE6, 0xE9),
+     .results_url = SkColorSetRGB(0x6B, 0x71, 0x78),
+     .results_url_selected = SkColorSetRGB(0x5F, 0x65, 0x6B),
+     .results_icon = SkColorSetRGB(0x80, 0x86, 0x8B),
+-    .text_selection = SkColorSetRGB(0xC9, 0xCE, 0xD3),
++    .text_selection = SkColorSetRGB(0xD2, 0xD3, 0xDA),
++    .go_button = SkColorSetRGB(0x0B, 0x08, 0x33),
++    .go_button_text = SK_ColorWHITE,
+     .split_focus_ring = SkColorSetRGB(0x3B, 0x8F, 0xD0),
+     .split_card_edge = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .toolbar_separator = SkColorSetRGB(0xDE, 0xE1, 0xE3),
+@@ -257,6 +264,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   // Dia's selected row and its input have bright icons.
+   mixer[kColorOmniboxResultsIconSelected] = {p.tab_text};
+   mixer[kColorOmniboxBubbleOutline] = {p.search_box_outline};
++  mixer[kColorOmniboxComposeboxSubmitButtonBackground] = {p.go_button};
++  mixer[kColorOmniboxComposeboxSubmitButtonIcon] = {p.go_button_text};
+ 
+   // Tabs: only the active one gets a background.
+   mixer[kColorTabBackgroundActiveFrameActive] = {p.active_tab};

@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:15:35 -0800
+Subject: [PATCH] Keep the command bar's text out of the page tint
+
+The toolbar's text takes the page's colors, and the command bar's input
+and rows used the same color, so in dark mode on a light page they were
+dark gray on the dark panel. They now use their own colors, measured
+from Dia's command bar: the input #FBFBFB / #252525 and every row
+white / #11182B. The light rows' selection, URLs and icons also come
+from Dia now.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../omnibox_popup/omnibox_popup_searchbox.css   |  6 +++++-
+ .../omnibox_popup_shared_style.css              |  6 ++++--
+ chrome/browser/ui/color/open_arc_color_mixer.cc | 17 ++++++++++-------
+ 3 files changed, 19 insertions(+), 10 deletions(-)
+
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
+index 4a8df80a4b..27bdbad79a 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_searchbox.css
+@@ -132,7 +132,11 @@
+ }
+ 
+ :host([dropdown-is-visible]) #input {
+-  /* Open Arc: Dia's input icon is as bright as its selected row's. */
++  /* Open Arc: the toolbar's text takes the page's colors; Dia's command bar
++   * keeps its own. */
++  --color-omnibox-text: var(--color-searchbox-foreground);
++  --color-omnibox-text-dimmed: var(--color-omnibox-results-text-dimmed);
++  /* Dia's input icon is as bright as its selected row's. */
+   --color-searchbox-results-icon: var(--color-searchbox-results-icon-selected);
+   --color-searchbox-search-icon-background:
+       var(--color-searchbox-results-icon-selected);
+diff --git a/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css b/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css
+index a11e550213..acc26908c8 100644
+--- a/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css
++++ b/chrome/browser/resources/omnibox_popup/omnibox_popup_shared_style.css
+@@ -29,12 +29,14 @@
+ 
+   --cr-searchbox-match-icon-container-background-fallback: var(--color-omnibox-results-background-hovered);
+   --color-searchbox-background: var(--color-omnibox-results-background);
+-  --color-searchbox-foreground: var(--color-omnibox-text);
++  /* Open Arc: the toolbar's text takes the page's colors, but Dia's command
++   * bar keeps its own: kColorSearchboxForeground for the input and the
++   * selected row's color for every row. */
+   --color-searchbox-results-background-hovered: var(--color-omnibox-results-background-hover-overlay);
+   --color-searchbox-results-background-selected: var(--color-omnibox-results-background-selected);
+   --color-searchbox-results-button-hover: var(--color-omnibox-results-button-ink-drop-row-hovered);
+   --color-searchbox-results-focus-indicator: var(--color-omnibox-results-focus-indicator);
+-  --color-searchbox-results-foreground: var(--color-omnibox-text);
++  --color-searchbox-results-foreground: var(--color-omnibox-results-text-selected);
+   --color-searchbox-results-foreground-selected: var(--color-omnibox-results-text-selected);
+   --color-searchbox-results-icon-focused-outline: var(--color-omnibox-results-focus-indicator);
+   --color-searchbox-results-icon-selected: var(--color-omnibox-results-icon-selected);
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 3353eb9924..299bf2e85f 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -44,6 +44,7 @@ struct Palette {
+   SkColor search_box_text;
+   SkColor search_box_placeholder;
+   SkColor results_selected;
++  SkColor results_text;
+   SkColor results_url;
+   SkColor results_url_selected;
+   SkColor results_icon;
+@@ -92,9 +93,10 @@ constexpr Palette kDark = {
+     .profile_dot = SkColorSetRGB(0xE1, 0xE3, 0xE4),
+     .search_box = SkColorSetRGB(0x2D, 0x2D, 0x2D),
+     .search_box_outline = SkColorSetRGB(0x45, 0x47, 0x49),
+-    .search_box_text = SkColorSetRGB(0xE3, 0xE3, 0xE3),
++    .search_box_text = SkColorSetRGB(0xFB, 0xFB, 0xFB),
+     .search_box_placeholder = SkColorSetRGB(0x9C, 0x9C, 0x9C),
+     .results_selected = SkColorSetRGB(0x59, 0x5E, 0x63),
++    .results_text = SK_ColorWHITE,
+     .results_url = SkColorSetRGB(0xA2, 0xA4, 0xAA),
+     .results_url_selected = SkColorSetRGB(0xB4, 0xB8, 0xC0),
+     .results_icon = SkColorSetRGB(0x96, 0x96, 0x96),
+@@ -142,12 +144,13 @@ constexpr Palette kLight = {
+     .profile_dot = SkColorSetRGB(0x21, 0x22, 0x24),
+     .search_box = SK_ColorWHITE,
+     .search_box_outline = SkColorSetRGB(0xEB, 0xEC, 0xEE),
+-    .search_box_text = SkColorSetRGB(0x1F, 0x23, 0x28),
++    .search_box_text = SkColorSetRGB(0x25, 0x25, 0x25),
+     .search_box_placeholder = SkColorSetRGB(0x80, 0x86, 0x8B),
+-    .results_selected = SkColorSetRGB(0xE3, 0xE6, 0xE9),
+-    .results_url = SkColorSetRGB(0x6B, 0x71, 0x78),
+-    .results_url_selected = SkColorSetRGB(0x5F, 0x65, 0x6B),
+-    .results_icon = SkColorSetRGB(0x80, 0x86, 0x8B),
++    .results_selected = SkColorSetRGB(0xC6, 0xC6, 0xD0),
++    .results_text = SkColorSetRGB(0x11, 0x18, 0x2B),
++    .results_url = SkColorSetRGB(0x70, 0x74, 0x80),
++    .results_url_selected = SkColorSetRGB(0x59, 0x5D, 0x6D),
++    .results_icon = SkColorSetRGB(0x7E, 0x7F, 0x7F),
+     .text_selection = SkColorSetRGB(0xD2, 0xD3, 0xDA),
+     .go_button = SkColorSetRGB(0x0B, 0x08, 0x33),
+     .go_button_text = SK_ColorWHITE,
+@@ -250,7 +253,7 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+       ui::SetAlpha(p.tab_text, 0x14);
+   mixer[kColorOmniboxResultsBackgroundSelected] = {p.results_selected};
+   mixer[kColorOmniboxResultsFocusIndicator] = {SK_ColorTRANSPARENT};
+-  mixer[kColorOmniboxResultsTextSelected] = {p.tab_text};
++  mixer[kColorOmniboxResultsTextSelected] = {p.results_text};
+   mixer[kColorOmniboxResultsTextDimmed] = {p.results_url};
+   mixer[kColorOmniboxResultsTextDimmedSelected] = {p.results_url_selected};
+   mixer[kColorOmniboxResultsTextSecondary] = {p.results_url};
