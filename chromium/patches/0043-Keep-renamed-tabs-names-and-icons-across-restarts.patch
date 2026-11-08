@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:30:28 -0800
+Subject: [PATCH] Keep renamed tabs' names and icons across restarts
+
+Store Rename and Change Icon choices as tab extra data in the session,
+write them again on session rebuilds, and put them back on restore.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/sessions/BUILD.gn              |  2 +
+ .../sessions/open_arc_tab_extra_data.cc       | 99 +++++++++++++++++++
+ .../sessions/open_arc_tab_extra_data.h        | 45 +++++++++
+ .../browser/sessions/session_service_base.cc  |  7 ++
+ chrome/browser/ui/browser_tabrestore.cc       |  4 +
+ chrome/browser/ui/tab_ui_helper.cc            | 37 ++++++-
+ chrome/browser/ui/tab_ui_helper.h             | 16 ++-
+ chrome/browser/ui/views/frame/browser_view.cc | 10 +-
+ .../ui/views/open_arc/tab_icon_picker.cc      | 35 +++++--
+ .../ui/views/open_arc/tab_icon_picker.h       |  4 +
+ 10 files changed, 245 insertions(+), 14 deletions(-)
+ create mode 100644 chrome/browser/sessions/open_arc_tab_extra_data.cc
+ create mode 100644 chrome/browser/sessions/open_arc_tab_extra_data.h
+
+diff --git a/chrome/browser/sessions/BUILD.gn b/chrome/browser/sessions/BUILD.gn
+index 8533d2e9ce..71c7991873 100644
+--- a/chrome/browser/sessions/BUILD.gn
++++ b/chrome/browser/sessions/BUILD.gn
+@@ -44,6 +44,7 @@ source_set("sessions") {
+       "session_restore_delegate.h",
+       "session_restore_metrics.h",
+       "session_restore_stats_collector.h",
++      "open_arc_tab_extra_data.h",
+       "session_service.h",
+       "session_service_base.h",
+       "session_service_factory.h",
+@@ -130,6 +131,7 @@ source_set("impl") {
+       "session_restore_metrics.cc",
+       "session_restore_stats_collector.cc",
+       "session_service.cc",
++      "open_arc_tab_extra_data.cc",
+       "session_service_base.cc",
+       "session_service_factory.cc",
+       "session_service_log.cc",
+diff --git a/chrome/browser/sessions/open_arc_tab_extra_data.cc b/chrome/browser/sessions/open_arc_tab_extra_data.cc
+new file mode 100644
+index 0000000000..4fb701803b
+--- /dev/null
++++ b/chrome/browser/sessions/open_arc_tab_extra_data.cc
+@@ -0,0 +1,99 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
++
++#include <array>
++#include <memory>
++
++#include "base/supports_user_data.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sessions/session_service.h"
++#include "chrome/browser/sessions/session_service_factory.h"
++#include "components/sessions/content/session_tab_helper.h"
++#include "content/public/browser/web_contents.h"
++
++namespace open_arc {
++
++namespace {
++
++constexpr auto kKeys =
++    std::to_array<const char*>({kTabCustomTitleKey, kTabCustomIconKey});
++
++const char kUserDataKey[] = "open_arc_tab_extra_data";
++
++struct Values : public base::SupportsUserData::Data {
++  std::map<std::string, std::string> values;
++};
++
++Values* GetValues(content::WebContents* contents, bool create) {
++  auto* values = static_cast<Values*>(contents->GetUserData(kUserDataKey));
++  if (!values && create) {
++    auto owned = std::make_unique<Values>();
++    values = owned.get();
++    contents->SetUserData(kUserDataKey, std::move(owned));
++  }
++  return values;
++}
++
++}  // namespace
++
++void SetTabExtraData(content::WebContents* contents,
++                     const char* key,
++                     const std::string& value) {
++  Values* values = GetValues(contents, /*create=*/true);
++  if (value.empty()) {
++    values->values.erase(key);
++  } else {
++    values->values[key] = value;
++  }
++
++  SessionService* session_service = SessionServiceFactory::GetForProfile(
++      Profile::FromBrowserContext(contents->GetBrowserContext()));
++  if (!session_service) {
++    return;
++  }
++  const SessionID window_id =
++      sessions::SessionTabHelper::IdForWindowContainingTab(contents);
++  const SessionID tab_id = sessions::SessionTabHelper::IdForTab(contents);
++  if (window_id.is_valid() && tab_id.is_valid()) {
++    session_service->AddTabExtraData(window_id, tab_id, key, value);
++  }
++}
++
++std::string GetTabExtraData(content::WebContents* contents, const char* key) {
++  Values* values = GetValues(contents, /*create=*/false);
++  if (!values) {
++    return std::string();
++  }
++  auto it = values->values.find(key);
++  return it == values->values.end() ? std::string() : it->second;
++}
++
++void RestoreTabExtraData(content::WebContents* contents,
++                         const std::map<std::string, std::string>& extra_data) {
++  for (const char* key : kKeys) {
++    auto it = extra_data.find(key);
++    if (it != extra_data.end() && !it->second.empty()) {
++      GetValues(contents, /*create=*/true)->values[key] = it->second;
++    }
++  }
++}
++
++void ForEachTabExtraData(
++    content::WebContents* contents,
++    base::FunctionRef<void(const char* key, const std::string& value)> write) {
++  Values* values = GetValues(contents, /*create=*/false);
++  if (!values) {
++    return;
++  }
++  for (const char* key : kKeys) {
++    auto it = values->values.find(key);
++    if (it != values->values.end()) {
++      write(key, it->second);
++    }
++  }
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/sessions/open_arc_tab_extra_data.h b/chrome/browser/sessions/open_arc_tab_extra_data.h
+new file mode 100644
+index 0000000000..6b54334ee6
+--- /dev/null
++++ b/chrome/browser/sessions/open_arc_tab_extra_data.h
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_SESSIONS_OPEN_ARC_TAB_EXTRA_DATA_H_
++#define CHROME_BROWSER_SESSIONS_OPEN_ARC_TAB_EXTRA_DATA_H_
++
++#include <map>
++#include <string>
++
++#include "base/functional/function_ref.h"
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace open_arc {
++
++// The name Dia's Tabs > Rename gave the tab, as UTF-8.
++inline constexpr char kTabCustomTitleKey[] = "open_arc.custom_title";
++// The icon Dia's Tabs > Change Icon… gave the tab: "emoji:<text>" or
++// "symbol:<SF Symbol name>".
++inline constexpr char kTabCustomIconKey[] = "open_arc.custom_icon";
++
++// Keeps `value` on `contents` and writes it to the session so it comes back
++// after a restart. An empty `value` clears it.
++void SetTabExtraData(content::WebContents* contents,
++                     const char* key,
++                     const std::string& value);
++
++// The value kept for `key`, or empty.
++std::string GetTabExtraData(content::WebContents* contents, const char* key);
++
++// Puts back the Open Arc values a restored tab's session entry carried.
++void RestoreTabExtraData(content::WebContents* contents,
++                         const std::map<std::string, std::string>& extra_data);
++
++// Calls `write` for each value kept on `contents`, for session rebuilds.
++void ForEachTabExtraData(
++    content::WebContents* contents,
++    base::FunctionRef<void(const char* key, const std::string& value)> write);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_SESSIONS_OPEN_ARC_TAB_EXTRA_DATA_H_
+diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/sessions/session_service_base.cc
+index 691de86f34..cdbcf5deab 100644
+--- a/chrome/browser/sessions/session_service_base.cc
++++ b/chrome/browser/sessions/session_service_base.cc
+@@ -22,6 +22,7 @@
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
+ #include "chrome/browser/sessions/session_service_base_observer.h"
+ #include "chrome/browser/sessions/session_service_log.h"
+ #include "chrome/browser/sessions/session_service_utils.h"
+@@ -676,6 +677,12 @@ void SessionServiceBase::BuildCommandsForTab(
+         sessions::CreatePinnedStateCommand(session_id, true));
+   }
+ 
++  open_arc::ForEachTabExtraData(
++      tab, [&](const char* key, const std::string& value) {
++        command_storage_manager()->AppendRebuildCommand(
++            sessions::CreateAddTabExtraDataCommand(session_id, key, value));
++      });
++
+   // Record the association between the sessionStorage namespace and the tab.
+   content::SessionStorageNamespaceHandle* session_storage_namespace =
+       tab->GetController().GetDefaultSessionStorageNamespace();
+diff --git a/chrome/browser/ui/browser_tabrestore.cc b/chrome/browser/ui/browser_tabrestore.cc
+index f2a9542aea..9b023a9e9d 100644
+--- a/chrome/browser/ui/browser_tabrestore.cc
++++ b/chrome/browser/ui/browser_tabrestore.cc
+@@ -14,6 +14,7 @@
+ #include "chrome/browser/contextual_tasks/contextual_tasks_tab_restore_data.h"
+ #include "chrome/browser/glic/glic_tab_restore_helper.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/sessions/session_service_base.h"
+ #include "chrome/browser/sessions/session_service_lookup.h"
+@@ -88,6 +89,7 @@ std::unique_ptr<WebContents> CreateRestoredTab(
+       web_contents.get(), extra_data);
+   send_tab_to_self::SendTabToSelfActivationTracker::RestoreFromExtraData(
+       web_contents.get(), extra_data);
++  open_arc::RestoreTabExtraData(web_contents.get(), extra_data);
+ 
+   std::vector<std::unique_ptr<NavigationEntry>> entries =
+       ContentSerializedNavigationBuilder::ToNavigationEntries(
+@@ -200,6 +202,7 @@ WebContents* AddRestoredTabImpl(std::unique_ptr<WebContents> web_contents,
+     tabs::TabInterface* const tab_interface =
+         tabs::TabInterface::GetFromContents(raw_web_contents);
+     TabUIHelper::From(tab_interface)->SetCreatedBySessionRestore(true);
++    TabUIHelper::From(tab_interface)->RestoreCustomization();
+   }
+ 
+   // We set the size of the view here, before Blink does its initial layout.
+@@ -325,6 +328,7 @@ WebContents* ReplaceRestoredTab(
+     tabs::TabInterface* const tab_interface =
+         tabs::TabInterface::GetFromContents(raw_web_contents);
+     TabUIHelper::From(tab_interface)->SetCreatedBySessionRestore(true);
++    TabUIHelper::From(tab_interface)->RestoreCustomization();
+   }
+ 
+   tab_strip->CloseWebContentsAt(insertion_index, TabCloseTypes::CLOSE_NONE);
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index 92fac0ef76..2b0cd75d6c 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -13,13 +13,16 @@
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_forward.h"
++#include "base/no_destructor.h"
+ #include "base/process/kill.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "base/task/cancelable_task_tracker.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/favicon/favicon_service_factory.h"
+ #include "chrome/browser/favicon/favicon_utils.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
+ #include "chrome/browser/sessions/session_restore.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -135,16 +138,46 @@ base::CallbackListSubscription TabUIHelper::AddTabUIChangeCallback(
+   return tab_ui_change_callbacks_.Add(std::move(callback));
+ }
+ 
++namespace {
++
++TabUIHelper::CustomIconFactory& GetCustomIconFactory() {
++  static base::NoDestructor<TabUIHelper::CustomIconFactory> factory;
++  return *factory;
++}
++
++}  // namespace
++
++// static
++void TabUIHelper::SetCustomIconFactory(CustomIconFactory factory) {
++  GetCustomIconFactory() = std::move(factory);
++}
++
+ void TabUIHelper::SetCustomTitle(std::u16string title) {
+   if (title == custom_title_) {
+     return;
+   }
+   custom_title_ = std::move(title);
++  open_arc::SetTabExtraData(web_contents(), open_arc::kTabCustomTitleKey,
++                            base::UTF16ToUTF8(custom_title_));
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
+-void TabUIHelper::SetCustomIcon(ui::ImageModel icon) {
+-  custom_icon_ = std::move(icon);
++void TabUIHelper::SetCustomIcon(const std::string& spec) {
++  open_arc::SetTabExtraData(web_contents(), open_arc::kTabCustomIconKey, spec);
++  ApplyCustomIcon(spec);
++}
++
++void TabUIHelper::RestoreCustomization() {
++  custom_title_ = base::UTF8ToUTF16(
++      open_arc::GetTabExtraData(web_contents(), open_arc::kTabCustomTitleKey));
++  ApplyCustomIcon(
++      open_arc::GetTabExtraData(web_contents(), open_arc::kTabCustomIconKey));
++}
++
++void TabUIHelper::ApplyCustomIcon(const std::string& spec) {
++  custom_icon_ = spec.empty() || GetCustomIconFactory().is_null()
++                     ? ui::ImageModel()
++                     : GetCustomIconFactory().Run(spec);
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
+diff --git a/chrome/browser/ui/tab_ui_helper.h b/chrome/browser/ui/tab_ui_helper.h
+index 1cc5622437..8d32c9e5d9 100644
+--- a/chrome/browser/ui/tab_ui_helper.h
++++ b/chrome/browser/ui/tab_ui_helper.h
+@@ -12,6 +12,7 @@
+ 
+ #include "base/byte_size.h"
+ #include "base/callback_list.h"
++#include "base/functional/callback.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/types/pass_key.h"
+ #include "chrome/browser/ui/tabs/contents_observing_tab_feature.h"
+@@ -66,8 +67,17 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+   const std::u16string& custom_title() const { return custom_title_; }
+ 
+   // Open Arc: an emoji or icon the user picked for the tab, as Dia's Change
+-  // Icon does, shown instead of the page's favicon. Empty for none.
+-  void SetCustomIcon(ui::ImageModel icon);
++  // Icon does, shown instead of the page's favicon. `spec` is "emoji:<text>"
++  // or "symbol:<name>", drawn by the factory below; empty for none.
++  void SetCustomIcon(const std::string& spec);
++
++  // Draws a custom icon `spec`. Set by the views code that knows how.
++  using CustomIconFactory =
++      base::RepeatingCallback<ui::ImageModel(const std::string& spec)>;
++  static void SetCustomIconFactory(CustomIconFactory factory);
++
++  // Open Arc: puts back the name and icon a restored tab had.
++  void RestoreCustomization();
+ 
+   bool ShouldRenderLoadingTitle();
+ 
+@@ -171,6 +181,8 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+ 
+   base::RepeatingClosureList tab_ui_change_callbacks_;
+ 
++  void ApplyCustomIcon(const std::string& spec);
++
+   std::u16string custom_title_;
+   ui::ImageModel custom_icon_;
+ 
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index c0023d93c1..77ebeb2900 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -400,8 +400,8 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+-#include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
+ #include "chrome/browser/ui/views/frame/immersive_mode_overlay_views_mac.h"
++#include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
+ #include "components/remote_cocoa/app_shim/application_bridge.h"
+ #include "components/remote_cocoa/browser/application_host.h"
+ #endif
+@@ -909,6 +909,11 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+     manager->OnBrowserWindowCreated();
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Before session restore adds tabs that may carry a picked icon.
++  open_arc::RegisterTabIconFactory();
++#endif
++
+   SetShowIcon(::ShouldShowWindowIcon(
+       browser_.get(), AppUsesWindowControlsOverlay(), AppUsesTabbed()));
+ 
+@@ -971,7 +976,8 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+   // Open Arc: paint the top container over the contents, so that in a split
+   // its toolbar can sit atop the active card (see BrowserViewTabbedLayoutImpl),
+   // but keep it first in the focus order.
+-  ReorderChildView(top_container_, GetIndexOf(multi_contents_view_).value() + 1);
++  ReorderChildView(top_container_,
++                   GetIndexOf(multi_contents_view_).value() + 1);
+   top_container_insertion_index_ = GetIndexOf(top_container_.get());
+   top_container_->SetPaintToLayer();
+   top_container_->layer()->SetFillsBoundsOpaquely(false);
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+index 07c9f9ce52..018afadd95 100644
+--- a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+@@ -365,6 +365,25 @@ class SegmentedControl : public views::View {
+ BEGIN_METADATA(SegmentedControl)
+ END_METADATA
+ 
++// How TabUIHelper stores the picked icon, which survives restarts.
++constexpr char kEmojiPrefix[] = "emoji:";
++constexpr char kSymbolPrefix[] = "symbol:";
++
++ui::ImageModel MakeTabIcon(const std::string& spec) {
++  if (spec.starts_with(kEmojiPrefix)) {
++    return ui::ImageModel::FromImageSkia(
++        gfx::CanvasImageSource::MakeImageSkia<EmojiImageSource>(
++            base::UTF8ToUTF16(spec.substr(sizeof(kEmojiPrefix) - 1))));
++  }
++  if (spec.starts_with(kSymbolPrefix)) {
++    return ui::ImageModel::FromImageGenerator(
++        base::BindRepeating(&SymbolTabIcon,
++                            spec.substr(sizeof(kSymbolPrefix) - 1)),
++        gfx::Size(kTabIconSize, kTabIconSize));
++  }
++  return ui::ImageModel();
++}
++
+ }  // namespace
+ 
+ class TabIconPicker : public views::BubbleDialogDelegateView,
+@@ -573,20 +592,16 @@ class TabIconPicker : public views::BubbleDialogDelegateView,
+   }
+ 
+   void PickEmoji(size_t index) {
+-    SetIcon(ui::ImageModel::FromImageSkia(
+-        gfx::CanvasImageSource::MakeImageSkia<EmojiImageSource>(
+-            base::UTF8ToUTF16(kEmoji[shown_emoji_[index]].text))));
++    SetIcon(std::string(kEmojiPrefix) + kEmoji[shown_emoji_[index]].text);
+   }
+ 
+   void PickSymbol(size_t index) {
+-    SetIcon(ui::ImageModel::FromImageGenerator(
+-        base::BindRepeating(&SymbolTabIcon, std::string(kSymbols[index])),
+-        gfx::Size(kTabIconSize, kTabIconSize)));
++    SetIcon(std::string(kSymbolPrefix) + kSymbols[index]);
+   }
+ 
+-  void SetIcon(ui::ImageModel icon) {
++  void SetIcon(const std::string& spec) {
+     if (tab_) {
+-      TabUIHelper::From(tab_)->SetCustomIcon(std::move(icon));
++      TabUIHelper::From(tab_)->SetCustomIcon(spec);
+     }
+     GetWidget()->Close();
+   }
+@@ -615,6 +630,10 @@ class TabIconPicker : public views::BubbleDialogDelegateView,
+ BEGIN_METADATA(TabIconPicker)
+ END_METADATA
+ 
++void RegisterTabIconFactory() {
++  TabUIHelper::SetCustomIconFactory(base::BindRepeating(&MakeTabIcon));
++}
++
+ void ShowTabIconPicker(views::View* anchor, tabs::TabInterface* tab) {
+   auto picker = std::make_unique<TabIconPicker>(anchor, tab);
+   TabIconPicker* const view = picker.get();
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.h b/chrome/browser/ui/views/open_arc/tab_icon_picker.h
+index 3bf76b4af9..92ba99c8fa 100644
+--- a/chrome/browser/ui/views/open_arc/tab_icon_picker.h
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.h
+@@ -19,6 +19,10 @@ namespace open_arc {
+ // the sidebar. Picking an emoji or icon makes it `tab`'s icon.
+ void ShowTabIconPicker(views::View* anchor, tabs::TabInterface* tab);
+ 
++// Lets TabUIHelper draw the icons the picker stores, including ones restored
++// from the last session.
++void RegisterTabIconFactory();
++
+ }  // namespace open_arc
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_ICON_PICKER_H_
