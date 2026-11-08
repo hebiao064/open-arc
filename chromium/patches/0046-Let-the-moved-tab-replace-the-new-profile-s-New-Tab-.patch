@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:38:13 -0800
+Subject: [PATCH] Let the moved tab replace the new profile's New Tab page
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/cocoa/tabs_menu_bridge.mm | 35 ++++++++++++++++++---
+ 1 file changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+index 5fbb6dfff4..8df077e539 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+@@ -12,6 +12,7 @@
+ #include "base/no_destructor.h"
+ #include "base/scoped_observation.h"
+ #include "base/strings/sys_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/browser_process.h"
+@@ -33,6 +34,7 @@
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
++#include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "components/bookmarks/browser/bookmark_node.h"
+@@ -102,16 +104,41 @@ void OnBrowserCreated(BrowserWindowInterface* browser) override {
+             new_profile_) {
+       return;
+     }
+-    NavigateParams params(browser, url_, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++    // The picker fills the window with a New Tab page after this; the moved
++    // tab replaces it once that's done.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&MoveInto, browser->GetWeakPtr(), url_, tab_));
++    Get().reset();
++  }
++
++ private:
++  static void MoveInto(base::WeakPtr<BrowserWindowInterface> browser,
++                       GURL url,
++                       tabs::TabHandle tab) {
++    if (!browser) {
++      return;
++    }
++    TabStripModel* const model = browser->GetTabStripModel();
++    std::vector<tabs::TabInterface*> new_tab_pages;
++    for (tabs::TabInterface* const page : *model) {
++      if (page->GetContents()->GetVisibleURL() ==
++          GURL(chrome::kChromeUINewTabURL)) {
++        new_tab_pages.push_back(page);
++      }
++    }
++    NavigateParams params(browser.get(), url,
++                          ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+     params.disposition = WindowOpenDisposition::kNewForegroundTab;
+     Navigate(&params);
+-    if (tabs::TabInterface* const old = tab_.Get()) {
++    for (tabs::TabInterface* const page : new_tab_pages) {
++      page->Close();
++    }
++    if (tabs::TabInterface* const old = tab.Get()) {
+       old->Close();
+     }
+-    Get().reset();
+   }
+ 
+- private:
+   explicit NewProfileTabMover(tabs::TabInterface* tab)
+       : url_(tab->GetContents()->GetLastCommittedURL()),
+         tab_(tab->GetHandle()) {
