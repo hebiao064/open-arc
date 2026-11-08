@@ -1,0 +1,427 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 18:07:22 -0800
+Subject: [PATCH] Match Dia's View menu
+
+Appearance (Automatic, Light, Dark), Refresh, the tab sidebar items,
+split panes, Show Bookmarks Bar (Always, On New Tab Only, Never, Toggle),
+Show Full URL, zoom, Enter Full Screen on Ctrl-Cmd-F and a Developer
+submenu with Dia's three items. Cmd-. still stops loading.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |   3 +
+ chrome/app/generated_resources.grd            |  45 +++++++
+ chrome/browser/chrome_browser_main_mac.mm     |   5 +
+ .../browser/global_keyboard_shortcuts_mac.mm  |   2 +
+ chrome/browser/ui/cocoa/BUILD.gn              |   2 +
+ chrome/browser/ui/cocoa/accelerators_cocoa.mm |   4 +-
+ chrome/browser/ui/cocoa/main_menu_builder.mm  | 116 +++++++++++-------
+ chrome/browser/ui/cocoa/view_menu_bridge.h    |  22 ++++
+ chrome/browser/ui/cocoa/view_menu_bridge.mm   |  70 +++++++++++
+ 9 files changed, 223 insertions(+), 46 deletions(-)
+ create mode 100644 chrome/browser/ui/cocoa/view_menu_bridge.h
+ create mode 100644 chrome/browser/ui/cocoa/view_menu_bridge.mm
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index fe332e34b3..5a52dc425d 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -628,6 +628,9 @@
+ #define IDC_PROFILE_MAIN_MENU 57322
+ #define IDC_WINDOW_MENU 57321
+ #define IDC_ALL_WINDOWS_FRONT 57320
++// Open Arc: View > Appearance and View > Show Bookmarks Bar.
++#define IDC_OPEN_ARC_APPEARANCE_MENU 57306
++#define IDC_OPEN_ARC_BOOKMARKS_BAR_MENU 57305
+ 
+ // Linux System menu containers
+ #define IDC_INPUT_METHODS_MENU 57319
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 4f8eb4f7c4..d00df9134a 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10685,6 +10685,51 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_SHARE_MAC" desc="In Title Case: The File menu item with a submenu of ways to share the page.">
+         Share…
+       </message>
++      <message name="IDS_OPEN_ARC_APPEARANCE_MAC" desc="In Title Case: The View submenu that picks light or dark appearance.">
++        Appearance
++      </message>
++      <message name="IDS_OPEN_ARC_APPEARANCE_AUTOMATIC_MAC" desc="In Title Case: The Appearance menu item that follows the system's appearance.">
++        Automatic
++      </message>
++      <message name="IDS_OPEN_ARC_APPEARANCE_LIGHT_MAC" desc="In Title Case: The Appearance menu item that picks light appearance.">
++        Light
++      </message>
++      <message name="IDS_OPEN_ARC_APPEARANCE_DARK_MAC" desc="In Title Case: The Appearance menu item that picks dark appearance.">
++        Dark
++      </message>
++      <message name="IDS_OPEN_ARC_REFRESH_MAC" desc="In Title Case: The View menu item that reloads the page.">
++        Refresh
++      </message>
++      <message name="IDS_OPEN_ARC_FORCE_REFRESH_MAC" desc="In Title Case: The View menu item that reloads the page without the cache.">
++        Force Refresh the Page
++      </message>
++      <message name="IDS_OPEN_ARC_SHOW_TABS_IN_SIDEBAR_MAC" desc="In Title Case: The View menu item that shows the tabs in a sidebar.">
++        Show Tabs in Sidebar
++      </message>
++      <message name="IDS_OPEN_ARC_AUTO_HIDE_TABS_MAC" desc="In Title Case: The View menu item that hides the tab sidebar until the pointer reaches the window's edge.">
++        Auto-Hide Tabs
++      </message>
++      <message name="IDS_OPEN_ARC_SHOW_BOOKMARKS_BAR_MAC" desc="In Title Case: The View submenu that picks when the bookmarks bar shows.">
++        Show Bookmarks Bar
++      </message>
++      <message name="IDS_OPEN_ARC_BOOKMARKS_BAR_ALWAYS_MAC" desc="In Title Case: The Show Bookmarks Bar menu item that shows it on every page.">
++        Always
++      </message>
++      <message name="IDS_OPEN_ARC_BOOKMARKS_BAR_NEW_TAB_MAC" desc="In Title Case: The Show Bookmarks Bar menu item that shows it only on the new tab page.">
++        On New Tab Only
++      </message>
++      <message name="IDS_OPEN_ARC_BOOKMARKS_BAR_NEVER_MAC" desc="In Title Case: The Show Bookmarks Bar menu item that never shows it.">
++        Never
++      </message>
++      <message name="IDS_OPEN_ARC_TOGGLE_BOOKMARKS_BAR_MAC" desc="In Title Case: The Show Bookmarks Bar menu item that shows or hides it.">
++        Toggle Bookmarks Bar
++      </message>
++      <message name="IDS_OPEN_ARC_SHOW_FULL_URL_MAC" desc="In Title Case: The View menu item that shows the page's full URL.">
++        Show Full URL
++      </message>
++      <message name="IDS_OPEN_ARC_ZOOM_ACTUAL_SIZE_MAC" desc="In Title Case: The View menu item that resets the zoom.">
++        Zoom to Actual Size
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/chrome_browser_main_mac.mm b/chrome/browser/chrome_browser_main_mac.mm
+index 091cd3a0f3..24b62d381b 100644
+--- a/chrome/browser/chrome_browser_main_mac.mm
++++ b/chrome/browser/chrome_browser_main_mac.mm
+@@ -159,6 +159,11 @@
+   AppController* app_controller = AppController.sharedController;
+   CHECK_NE(nil, NSApp.delegate);
+ 
++  // Open Arc: the View menu has Dia's Enter Full Screen item, so macOS
++  // shouldn't add its own.
++  [NSUserDefaults.standardUserDefaults registerDefaults:@{
++    @"NSFullScreenMenuItemEverywhere" : @NO
++  }];
+   chrome::BuildMainMenu(NSApp, app_controller,
+                         l10n_util::GetStringUTF16(IDS_PRODUCT_NAME),
+                         /*is_pwa=*/false,
+diff --git a/chrome/browser/global_keyboard_shortcuts_mac.mm b/chrome/browser/global_keyboard_shortcuts_mac.mm
+index 72716b9ef5..e4fcd6bbec 100644
+--- a/chrome/browser/global_keyboard_shortcuts_mac.mm
++++ b/chrome/browser/global_keyboard_shortcuts_mac.mm
+@@ -123,6 +123,8 @@ CommandForKeyEventResult ShortcutCommand(int cmd) {
+       {true,  true,  false, false, kVK_ANSI_J,            IDC_SHOW_DOWNLOADS},
+       // Open Arc: Show Full History isn't in Dia's History menu.
+       {true,  false, false, false, kVK_ANSI_Y,            IDC_SHOW_HISTORY},
++      // Open Arc: nor is Stop in Dia's View menu.
++      {true,  false, false, false, kVK_ANSI_Period,       IDC_STOP},
+       {false, false, true,  false, kVK_PageDown,          IDC_SELECT_NEXT_TAB},
+       {false, false, true,  false, kVK_PageUp,            IDC_SELECT_PREVIOUS_TAB},
+       {true,  false, false, true,  kVK_RightArrow,        IDC_SELECT_NEXT_TAB},
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index 14775718c2..c582b4475e 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -18,6 +18,7 @@ source_set("cocoa") {
+     "applescript/tab_applescript.h",
+     "applescript/window_applescript.h",
+     "extensions_menu_bridge.h",
++    "view_menu_bridge.h",
+     "apps/quit_with_apps_controller_mac.h",
+     "apps/titlebar_background_view.h",
+     "bookmarks/bookmark_menu_bridge.h",
+@@ -116,6 +117,7 @@ source_set("cocoa") {
+     "touchbar/browser_window_touch_bar_controller.mm",
+     "touchbar/credit_card_autofill_touch_bar_controller.mm",
+     "touchbar/web_textfield_touch_bar_controller.mm",
++    "view_menu_bridge.mm",
+     "window_size_autosaver.mm",
+   ]
+ 
+diff --git a/chrome/browser/ui/cocoa/accelerators_cocoa.mm b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+index ba25aa8fe7..a789d22e70 100644
+--- a/chrome/browser/ui/cocoa/accelerators_cocoa.mm
++++ b/chrome/browser/ui/cocoa/accelerators_cocoa.mm
+@@ -150,8 +150,8 @@
+ }
+ 
+ ui::Accelerator AcceleratorForEnterFullscreen() {
+-  return ui::Accelerator(ui::VKEY_F, ui::EF_COMMAND_DOWN | ui::EF_CONTROL_DOWN |
+-                                         ui::EF_FUNCTION_DOWN);
++  // Open Arc: Dia's Control-Command-F.
++  return ui::Accelerator(ui::VKEY_F, ui::EF_COMMAND_DOWN | ui::EF_CONTROL_DOWN);
+ }
+ 
+ }  // namespace
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index a0a71c36a4..90e9e153c2 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -16,6 +16,9 @@
+ #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
+ #include "chrome/browser/ui/cocoa/accelerators_cocoa.h"
+ #import "chrome/browser/ui/cocoa/extensions_menu_bridge.h"
++#import "chrome/browser/ui/cocoa/view_menu_bridge.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "components/bookmarks/common/bookmark_bar_visibility_state.h"
+ #include "chrome/browser/ui/cocoa/history_menu_bridge.h"
+ #include "chrome/browser/ui/toolbar/app_menu_model.h"
+ #include "chrome/browser/ui/ui_features.h"
+@@ -287,25 +290,38 @@
+       Item(IDS_VIEW_MENU_MAC)
+           .tag(IDC_VIEW_MENU)
+           .submenu({
+-              Item(IDS_BOOKMARK_BAR_ALWAYS_SHOW_MAC)
+-                  .command_id(IDC_SHOW_BOOKMARK_BAR)
++              // Open Arc: Dia's View menu.
++              Item(IDS_OPEN_ARC_APPEARANCE_MAC)
++                  .tag(IDC_OPEN_ARC_APPEARANCE_MENU)
++                  .submenu({
++                      Item(IDS_OPEN_ARC_APPEARANCE_AUTOMATIC_MAC)
++                          .tag(static_cast<int>(
++                              ThemeService::BrowserColorScheme::kSystem))
++                          .target([ViewMenuBridge sharedBridge])
++                          .action(@selector(setAppearance:)),
++                      Item(IDS_OPEN_ARC_APPEARANCE_LIGHT_MAC)
++                          .tag(static_cast<int>(
++                              ThemeService::BrowserColorScheme::kLight))
++                          .target([ViewMenuBridge sharedBridge])
++                          .action(@selector(setAppearance:)),
++                      Item(IDS_OPEN_ARC_APPEARANCE_DARK_MAC)
++                          .tag(static_cast<int>(
++                              ThemeService::BrowserColorScheme::kDark))
++                          .target([ViewMenuBridge sharedBridge])
++                          .action(@selector(setAppearance:)),
++                  })
++                  .remove_if(is_pwa),
++              Item(IDS_OPEN_ARC_REFRESH_MAC)
++                  .command_id(IDC_RELOAD),
++              Item(IDS_OPEN_ARC_FORCE_REFRESH_MAC)
++                  .command_id(IDC_RELOAD_BYPASSING_CACHE),
++              Item().is_separator().remove_if(is_pwa),
++              Item(IDS_OPEN_ARC_SHOW_TABS_IN_SIDEBAR_MAC)
++                  .command_id(IDC_TOGGLE_VERTICAL_TABS)
++                  .remove_if(is_pwa),
++              Item(IDS_OPEN_ARC_AUTO_HIDE_TABS_MAC)
++                  .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
+                   .remove_if(is_pwa),
+-              Item(IDS_TOGGLE_FULLSCREEN_TOOLBAR_MAC)
+-                  .command_id(IDC_TOGGLE_FULLSCREEN_TOOLBAR),
+-              Item(IDS_CONTEXT_MENU_SHOW_FULL_URLS)
+-                  .command_id(IDC_SHOW_FULL_URLS),
+-              Item(IDS_CONTEXT_MENU_SHOW_GOOGLE_LENS_SHORTCUT)
+-                  .command_id(IDC_SHOW_GOOGLE_LENS_SHORTCUT),
+-               Item(IDS_AI_MODE_ENTRYPOINT_CONTEXT_MENU_SHOW)
+-                   .string_format_1(
+-                       l10n_util::GetStringUTF16(IDS_AI_MODE_ENTRYPOINT_LABEL))
+-                   .command_id(IDC_SHOW_AI_MODE_OMNIBOX_BUTTON),
+-              Item(IDS_CONTEXT_MENU_SHOW_SEARCH_TOOLS)
+-                  .command_id(IDC_SHOW_SEARCH_TOOLS),
+-               Item(IDS_SWITCH_TO_VERTICAL_TAB_MAC)
+-                   .command_id(IDC_TOGGLE_VERTICAL_TABS),
+-              Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
+-                  .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE),
+               Item().is_separator().remove_if(is_pwa),
+               Item(IDS_OPEN_SPLIT_VIEW_MAC)
+                   .command_id(IDC_NEW_SPLIT_TAB)
+@@ -317,54 +333,66 @@
+                   .command_id(IDC_FOCUS_PREVIOUS_SPLIT)
+                   .remove_if(is_pwa),
+               Item().is_separator().remove_if(is_pwa),
+-              Item(IDS_CUSTOMIZE_TOUCH_BAR)
+-                  .tag(IDC_CUSTOMIZE_TOUCH_BAR)
+-                  .action(@selector(toggleTouchBarCustomizationPalette:))
++              Item(IDS_OPEN_ARC_SHOW_BOOKMARKS_BAR_MAC)
++                  .tag(IDC_OPEN_ARC_BOOKMARKS_BAR_MENU)
++                  .submenu({
++                      Item(IDS_OPEN_ARC_BOOKMARKS_BAR_ALWAYS_MAC)
++                          .tag(static_cast<int>(
++                              bookmarks::BookmarkBarVisibilityState::
++                                  kAlwaysShow))
++                          .target([ViewMenuBridge sharedBridge])
++                          .action(@selector(setBookmarksBarVisibility:)),
++                      Item(IDS_OPEN_ARC_BOOKMARKS_BAR_NEW_TAB_MAC)
++                          .tag(static_cast<int>(
++                              bookmarks::BookmarkBarVisibilityState::
++                                  kOnlyShowOnNtp))
++                          .target([ViewMenuBridge sharedBridge])
++                          .action(@selector(setBookmarksBarVisibility:)),
++                      Item(IDS_OPEN_ARC_BOOKMARKS_BAR_NEVER_MAC)
++                          .tag(static_cast<int>(
++                              bookmarks::BookmarkBarVisibilityState::
++                                  kAlwaysHide))
++                          .target([ViewMenuBridge sharedBridge])
++                          .action(@selector(setBookmarksBarVisibility:)),
++                      Item().is_separator(),
++                      Item(IDS_OPEN_ARC_TOGGLE_BOOKMARKS_BAR_MAC)
++                          .command_id(IDC_SHOW_BOOKMARK_BAR),
++                  })
+                   .remove_if(is_pwa),
++              Item().is_separator().remove_if(is_pwa),
++              Item(IDS_OPEN_ARC_SHOW_FULL_URL_MAC)
++                  .command_id(IDC_SHOW_FULL_URLS),
+               Item().is_separator(),
+-              Item(IDS_STOP_MENU_MAC)
+-                  .command_id(IDC_STOP),
+-              Item(IDS_RELOAD_MENU_MAC)
+-                  .command_id(IDC_RELOAD),
+-              Item(IDS_RELOAD_BYPASSING_CACHE_MENU_MAC)
+-                  .command_id(IDC_RELOAD_BYPASSING_CACHE)
+-                  .is_alternate(),
+-              Item().is_separator(),
+-              Item(IDS_ENTER_FULLSCREEN_MAC)
+-                  .tag(IDC_FULLSCREEN)
+-                  .action(@selector(toggleFullScreen:)),
+-              Item(IDS_ENTER_FULLSCREEN_MAC)
+-                  .action(@selector(toggleFullScreen:))
+-                  .is_alternate()
+-                  .key_equivalent(@"f", NSEventModifierFlagCommand |
+-                                            NSEventModifierFlagControl),
+-              Item(IDS_TEXT_DEFAULT_MAC)
++              Item(IDS_OPEN_ARC_ZOOM_ACTUAL_SIZE_MAC)
+                   .command_id(IDC_ZOOM_NORMAL),
+               Item(IDS_TEXT_BIGGER_MAC)
+                   .command_id(IDC_ZOOM_PLUS),
+               Item(IDS_TEXT_SMALLER_MAC)
+                   .command_id(IDC_ZOOM_MINUS),
+               Item().is_separator(),
+-              Item(IDS_MEDIA_ROUTER_MENU_ITEM_TITLE)
+-                  .command_id(IDC_ROUTE_MEDIA),
++              // Open Arc: through the command, as macOS gives items with
++              // toggleFullScreen: its own shortcut instead of Dia's.
++              Item(IDS_ENTER_FULLSCREEN_MAC)
++                  .command_id(IDC_FULLSCREEN),
+               Item().is_separator(),
+               Item(IDS_DEVELOPER_MENU_MAC)
+                   .tag(IDC_DEVELOPER_MENU)
+                   .submenu({
+-                      Item(IDS_VIEW_SOURCE_MAC)
+-                          .command_id(IDC_VIEW_SOURCE),
+                       Item(IDS_DEV_TOOLS_MAC)
+                           .command_id(IDC_DEV_TOOLS),
+                       Item(IDS_DEV_TOOLS_ELEMENTS_MAC)
+                           .command_id(IDC_DEV_TOOLS_INSPECT),
+                       Item(IDS_DEV_TOOLS_CONSOLE_MAC)
+                           .command_id(IDC_DEV_TOOLS_CONSOLE),
+-                      Item(IDS_ALLOW_JAVASCRIPT_APPLE_EVENTS_MAC)
+-                          .command_id(IDC_TOGGLE_JAVASCRIPT_APPLE_EVENTS),
+                   }),
+         })
+         .Build();
+   // clang-format on
++  for (NSInteger tag :
++       {IDC_OPEN_ARC_APPEARANCE_MENU, IDC_OPEN_ARC_BOOKMARKS_BAR_MENU}) {
++    [item.submenu itemWithTag:tag].submenu.delegate =
++        [ViewMenuBridge sharedBridge];
++  }
+   return item;
+ }
+ 
+diff --git a/chrome/browser/ui/cocoa/view_menu_bridge.h b/chrome/browser/ui/cocoa/view_menu_bridge.h
+new file mode 100644
+index 0000000000..acec317382
+--- /dev/null
++++ b/chrome/browser/ui/cocoa/view_menu_bridge.h
+@@ -0,0 +1,22 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COCOA_VIEW_MENU_BRIDGE_H_
++#define CHROME_BROWSER_UI_COCOA_VIEW_MENU_BRIDGE_H_
++
++#import <Cocoa/Cocoa.h>
++
++// Runs the choices in Dia's View > Appearance and View > Show Bookmarks Bar
++// submenus for the last active window's profile, and checks the current one.
++// Each item's tag is the value it picks.
++@interface ViewMenuBridge : NSObject <NSMenuDelegate>
++
++// The target and actions for the submenus' items.
+++ (ViewMenuBridge*)sharedBridge;
++- (void)setAppearance:(id)sender;
++- (void)setBookmarksBarVisibility:(id)sender;
++
++@end
++
++#endif  // CHROME_BROWSER_UI_COCOA_VIEW_MENU_BRIDGE_H_
+diff --git a/chrome/browser/ui/cocoa/view_menu_bridge.mm b/chrome/browser/ui/cocoa/view_menu_bridge.mm
+new file mode 100644
+index 0000000000..51c11ea45e
+--- /dev/null
++++ b/chrome/browser/ui/cocoa/view_menu_bridge.mm
+@@ -0,0 +1,70 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "chrome/browser/ui/cocoa/view_menu_bridge.h"
++
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "chrome/browser/themes/theme_service_factory.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "components/bookmarks/common/bookmark_pref_names.h"
++#include "components/prefs/pref_service.h"
++
++namespace {
++
++Profile* GetProfile() {
++  BrowserWindowInterface* const browser =
++      GetLastActiveBrowserWindowInterfaceWithAnyProfile();
++  return browser ? browser->GetProfile() : nullptr;
++}
++
++}  // namespace
++
++@implementation ViewMenuBridge
++
+++ (ViewMenuBridge*)sharedBridge {
++  static ViewMenuBridge* const bridge = [[ViewMenuBridge alloc] init];
++  return bridge;
++}
++
++- (void)menuNeedsUpdate:(NSMenu*)menu {
++  Profile* const profile = GetProfile();
++  for (NSMenuItem* item in menu.itemArray) {
++    NSInteger current = -1;
++    if (profile && item.action == @selector(setAppearance:)) {
++      current = static_cast<NSInteger>(
++          ThemeServiceFactory::GetForProfile(profile)
++              ->GetBrowserColorScheme());
++    } else if (profile && item.action == @selector(setBookmarksBarVisibility:)) {
++      current = profile->GetPrefs()->GetInteger(
++          bookmarks::prefs::kBookmarkBarVisibilityState);
++    } else {
++      continue;
++    }
++    item.state =
++        item.tag == current ? NSControlStateValueOn : NSControlStateValueOff;
++  }
++}
++
++- (BOOL)validateMenuItem:(NSMenuItem*)item {
++  return GetProfile() != nullptr;
++}
++
++- (void)setAppearance:(id)sender {
++  if (Profile* const profile = GetProfile()) {
++    ThemeServiceFactory::GetForProfile(profile)->SetBrowserColorScheme(
++        static_cast<ThemeService::BrowserColorScheme>([sender tag]));
++  }
++}
++
++- (void)setBookmarksBarVisibility:(id)sender {
++  if (Profile* const profile = GetProfile()) {
++    profile->GetPrefs()->SetInteger(
++        bookmarks::prefs::kBookmarkBarVisibilityState,
++        static_cast<int>([sender tag]));
++  }
++}
++
++@end
