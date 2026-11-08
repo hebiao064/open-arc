@@ -1,0 +1,3115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 21:48:05 -0800
+Subject: [PATCH] Pick tab icons like Dia's Tabs > Change Icon
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Tabs > Change Icon… opens Dia's popover beside the active tab: an
+Emoji page with search and a category bar, and an Icon page of the
+same 46 system symbols. Picking one replaces the tab's favicon until
+the tab closes; it doesn't survive a restart yet.
+
+Sizes and colors come from Dia's popover in both light and dark mode.
+The emoji table is generated from Unicode's emoji-test.txt by
+open-arc/chromium/scripts/gen_emoji_table.py.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/chrome_command_ids.h               |    2 +
+ chrome/app/generated_resources.grd            |   12 +
+ chrome/browser/ui/actions/chrome_action_id.h  |    1 +
+ chrome/browser/ui/browser_actions.cc          |   13 +
+ .../browser/ui/browser_command_controller.cc  |    6 +
+ chrome/browser/ui/browser_window.h            |    4 +
+ chrome/browser/ui/cocoa/main_menu_builder.mm  |    2 +
+ chrome/browser/ui/color/chrome_color_id.h     |    9 +
+ .../browser/ui/color/open_arc_color_mixer.cc  |   46 +
+ chrome/browser/ui/tab_ui_helper.cc            |   12 +
+ chrome/browser/ui/tab_ui_helper.h             |    5 +
+ chrome/browser/ui/views/frame/BUILD.gn        |   10 +
+ chrome/browser/ui/views/frame/browser_view.cc |   36 +-
+ chrome/browser/ui/views/frame/browser_view.h  |    1 +
+ .../browser/ui/views/open_arc/emoji_data.inc  | 1908 +++++++++++++++++
+ .../ui/views/open_arc/symbol_image_mac.h      |   23 +
+ .../ui/views/open_arc/symbol_image_mac.mm     |   47 +
+ .../ui/views/open_arc/tab_icon_picker.cc      |  627 ++++++
+ .../ui/views/open_arc/tab_icon_picker.h       |   24 +
+ ui/views/bubble/bubble_dialog_delegate_view.h |    5 +
+ 20 files changed, 2787 insertions(+), 6 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/emoji_data.inc
+ create mode 100644 chrome/browser/ui/views/open_arc/symbol_image_mac.h
+ create mode 100644 chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_icon_picker.h
+
+diff --git a/chrome/app/chrome_command_ids.h b/chrome/app/chrome_command_ids.h
+index 7a40e41452..b8f21f74bd 100644
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -135,6 +135,8 @@
+ #define IDC_SWITCH_TO_PROFILE_LAST    34118
+ // Open Arc: edit the active tab's name in the sidebar.
+ #define IDC_RENAME_TAB                34119
++// Open Arc: pick an emoji or icon for the active tab.
++#define IDC_CHANGE_TAB_ICON           34120
+ 
+ // Page-related commands
+ #define IDC_BOOKMARK_THIS_TAB           35000
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index fac7cead59..58fccddcb8 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10748,6 +10748,18 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_RENAME_TAB_MAC" desc="In Title Case: The Tabs menu item that edits the active tab's name in the sidebar.">
+         Rename…
+       </message>
++      <message name="IDS_OPEN_ARC_CHANGE_TAB_ICON_MAC" desc="In Title Case: The Tabs menu item that picks an emoji or icon for the active tab.">
++        Change Icon…
++      </message>
++      <message name="IDS_OPEN_ARC_TAB_ICON_EMOJI" desc="The tab in the tab icon picker that lists emoji.">
++        Emoji
++      </message>
++      <message name="IDS_OPEN_ARC_TAB_ICON_SYMBOLS" desc="The tab in the tab icon picker that lists monochrome icons.">
++        Icon
++      </message>
++      <message name="IDS_OPEN_ARC_TAB_ICON_SEARCH" desc="Placeholder for the field that searches emoji in the tab icon picker.">
++        Search
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/ui/actions/chrome_action_id.h b/chrome/browser/ui/actions/chrome_action_id.h
+index 0bf1362274..6c88abd3c4 100644
+--- a/chrome/browser/ui/actions/chrome_action_id.h
++++ b/chrome/browser/ui/actions/chrome_action_id.h
+@@ -392,6 +392,7 @@
+   E(kActionCopyUrlAsMarkdown, IDC_COPY_URL_AS_MARKDOWN) \
+   E(kActionCloseUnpinnedTabs, IDC_CLOSE_UNPINNED_TABS) \
+   E(kActionRenameTab, IDC_RENAME_TAB) \
++  E(kActionChangeTabIcon, IDC_CHANGE_TAB_ICON) \
+   E(kActionPinExtensions, IDC_PIN_EXTENSIONS) \
+   E(kActionSwitchToProfile1, IDC_SWITCH_TO_PROFILE_1 + 0) \
+   E(kActionSwitchToProfile2, IDC_SWITCH_TO_PROFILE_1 + 1) \
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index fa18d51e97..b3e65ce169 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -2746,6 +2746,19 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+               bwi))
+           .SetActionId(kActionRenameTab)
+           .Build());
++  root_action_item_->AddChild(
++      actions::ActionItem::Builder(
++          base::BindRepeating(
++              [](BrowserWindowInterface* bwi, actions::ActionItem* item,
++                 actions::ActionInvocationContext context) {
++                if (BrowserWindow* const window =
++                        BrowserWindow::FromBrowser(bwi)) {
++                  window->ChangeActiveTabIcon();
++                }
++              },
++              bwi))
++          .SetActionId(kActionChangeTabIcon)
++          .Build());
+   root_action_item_->AddChild(
+       actions::ActionItem::Builder(
+           base::BindRepeating(
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 0c8a754ee1..2b01f2056f 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -1350,6 +1350,11 @@ void BrowserCommandController::HandleCommandWithDisposition(
+         window->RenameActiveTab();
+       }
+       break;
++    case IDC_CHANGE_TAB_ICON:
++      if (BrowserWindow* const window = BrowserWindow::FromBrowser(browser_)) {
++        window->ChangeActiveTabIcon();
++      }
++      break;
+     case IDC_PIN_EXTENSIONS:
+       if (ExtensionsContainer* const container =
+               ExtensionsContainer::From(*browser_)) {
+@@ -2109,6 +2114,7 @@ void BrowserCommandController::InitCommandState() {
+                                          normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_PIN_EXTENSIONS, normal_window);
+   command_updater_->UpdateCommandEnabled(IDC_RENAME_TAB, normal_window);
++  command_updater_->UpdateCommandEnabled(IDC_CHANGE_TAB_ICON, normal_window);
+   for (int id = IDC_SWITCH_TO_PROFILE_1; id <= IDC_SWITCH_TO_PROFILE_LAST;
+        ++id) {
+     command_updater_->UpdateCommandEnabled(id, normal_window);
+diff --git a/chrome/browser/ui/browser_window.h b/chrome/browser/ui/browser_window.h
+index 645bac9dde..01599b5891 100644
+--- a/chrome/browser/ui/browser_window.h
++++ b/chrome/browser/ui/browser_window.h
+@@ -116,6 +116,10 @@ class BrowserWindow : public ui::BaseWindow {
+   // Tabs > Rename.
+   virtual void RenameActiveTab() {}
+ 
++  // Open Arc: opens the emoji and icon picker for the active tab, like Dia's
++  // Tabs > Change Icon….
++  virtual void ChangeActiveTabIcon() {}
++
+   //////////////////////////////////////////////////////////////////////////////
+   // ui::BaseWindow interface notes:
+ 
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 54b9204429..efd4eba31c 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -548,6 +548,8 @@
+               Item().is_separator(),
+               Item(IDS_OPEN_ARC_RENAME_TAB_MAC)
+                   .command_id(IDC_RENAME_TAB),
++              Item(IDS_OPEN_ARC_CHANGE_TAB_ICON_MAC)
++                  .command_id(IDC_CHANGE_TAB_ICON),
+               Item(IDS_MUTE_SITE_MAC)
+                   .command_id(IDC_WINDOW_MUTE_SITE),
+           })
+diff --git a/chrome/browser/ui/color/chrome_color_id.h b/chrome/browser/ui/color/chrome_color_id.h
+index 63723ff7a2..50deb6daf1 100644
+--- a/chrome/browser/ui/color/chrome_color_id.h
++++ b/chrome/browser/ui/color/chrome_color_id.h
+@@ -484,6 +484,15 @@
+   E_CPONLY(kColorOpenArcSidebarTop) \
+   E_CPONLY(kColorOpenArcSidebarBottom) \
+   E_CPONLY(kColorOpenArcActiveTabGlow) \
++  E_CPONLY(kColorOpenArcPopover) \
++  E_CPONLY(kColorOpenArcPopoverText) \
++  E_CPONLY(kColorOpenArcPopoverSegments) \
++  E_CPONLY(kColorOpenArcPopoverSegmentSelected) \
++  E_CPONLY(kColorOpenArcPopoverField) \
++  E_CPONLY(kColorOpenArcPopoverFieldOutline) \
++  E_CPONLY(kColorOpenArcPopoverPlaceholder) \
++  E_CPONLY(kColorOpenArcPopoverIcon) \
++  E_CPONLY(kColorOpenArcPopoverSeparator) \
+   /* Omnibox colors. */ \
+   E_CPONLY(kColorOmniboxActionIcon) \
+   E_CPONLY(kColorOmniboxActionIconHover) \
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 7913171174..f290e51dd2 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -54,6 +54,16 @@ struct Palette {
+   SkColor toolbar_icon;
+   SkColor toolbar_icon_disabled;
+   SkColor text_dimmed;
++  // Popovers such as Change Icon… follow the system's look.
++  SkColor popover;
++  SkColor popover_text;
++  SkColor popover_segments;
++  SkColor popover_segment_selected;
++  SkColor popover_field;
++  SkColor popover_field_outline;
++  SkColor popover_placeholder;
++  SkColor popover_icon;
++  SkColor popover_separator;
+ };
+ 
+ constexpr Palette kDark = {
+@@ -92,6 +102,15 @@ constexpr Palette kDark = {
+     .toolbar_icon = SkColorSetRGB(0xCD, 0xCD, 0xCE),
+     .toolbar_icon_disabled = SkColorSetRGB(0x68, 0x69, 0x6B),
+     .text_dimmed = SkColorSetRGB(0x4E, 0x50, 0x53),
++    .popover = SkColorSetRGB(0x55, 0x56, 0x57),
++    .popover_text = SkColorSetRGB(0xF1, 0xF1, 0xF0),
++    .popover_segments = SkColorSetRGB(0x70, 0x70, 0x6E),
++    .popover_segment_selected = SkColorSetRGB(0x3D, 0x81, 0xF9),
++    .popover_field = SkColorSetRGB(0x24, 0x2A, 0x2E),
++    .popover_field_outline = SkColorSetRGB(0x5C, 0x5C, 0x5A),
++    .popover_placeholder = SkColorSetRGB(0x91, 0x94, 0x96),
++    .popover_icon = SkColorSetRGB(0xAC, 0xAC, 0xAC),
++    .popover_separator = SkColorSetRGB(0x84, 0x84, 0x84),
+ };
+ 
+ constexpr Palette kLight = {
+@@ -131,6 +150,15 @@ constexpr Palette kLight = {
+     .toolbar_icon = SkColorSetRGB(0x3B, 0x40, 0x46),
+     .toolbar_icon_disabled = SkColorSetRGB(0xA9, 0xAE, 0xB3),
+     .text_dimmed = SkColorSetRGB(0x8A, 0x90, 0x96),
++    .popover = SkColorSetRGB(0xF5, 0xF7, 0xF3),
++    .popover_text = SkColorSetRGB(0x43, 0x44, 0x41),
++    .popover_segments = SkColorSetRGB(0xE1, 0xE3, 0xD8),
++    .popover_segment_selected = SkColorSetRGB(0x2E, 0x72, 0xF0),
++    .popover_field = SK_ColorWHITE,
++    .popover_field_outline = SkColorSetRGB(0xE5, 0xE7, 0xE0),
++    .popover_placeholder = SkColorSetRGB(0x80, 0x80, 0x80),
++    .popover_icon = SkColorSetRGB(0x7A, 0x7C, 0x7D),
++    .popover_separator = SkColorSetRGB(0xB9, 0xBB, 0xBA),
+ };
+ 
+ }  // namespace
+@@ -151,6 +179,15 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   defaults[kColorOpenArcProfileDot] = {kColorTabForegroundActiveFrameActive};
+   defaults[kColorOpenArcSidebarTop] = {ui::kColorFrameActive};
+   defaults[kColorOpenArcSidebarBottom] = {ui::kColorFrameActive};
++  defaults[kColorOpenArcPopover] = {ui::kColorBubbleBackground};
++  defaults[kColorOpenArcPopoverText] = {ui::kColorPrimaryForeground};
++  defaults[kColorOpenArcPopoverSegments] = {ui::kColorSubtleEmphasisBackground};
++  defaults[kColorOpenArcPopoverSegmentSelected] = {ui::kColorAccent};
++  defaults[kColorOpenArcPopoverField] = {ui::kColorTextfieldBackground};
++  defaults[kColorOpenArcPopoverFieldOutline] = {ui::kColorTextfieldOutline};
++  defaults[kColorOpenArcPopoverPlaceholder] = {ui::kColorSecondaryForeground};
++  defaults[kColorOpenArcPopoverIcon] = {ui::kColorIcon};
++  defaults[kColorOpenArcPopoverSeparator] = {ui::kColorSeparator};
+ 
+   if (key.custom_theme || key.user_color.has_value() || key.app_controller ||
+       key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
+@@ -243,6 +280,15 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOpenArcSidebarTop] = {p.sidebar_top};
+   mixer[kColorOpenArcSidebarBottom] = {p.sidebar_bottom};
+   mixer[kColorOpenArcActiveTabGlow] = {p.active_tab_glow};
++  mixer[kColorOpenArcPopover] = {p.popover};
++  mixer[kColorOpenArcPopoverText] = {p.popover_text};
++  mixer[kColorOpenArcPopoverSegments] = {p.popover_segments};
++  mixer[kColorOpenArcPopoverSegmentSelected] = {p.popover_segment_selected};
++  mixer[kColorOpenArcPopoverField] = {p.popover_field};
++  mixer[kColorOpenArcPopoverFieldOutline] = {p.popover_field_outline};
++  mixer[kColorOpenArcPopoverPlaceholder] = {p.popover_placeholder};
++  mixer[kColorOpenArcPopoverIcon] = {p.popover_icon};
++  mixer[kColorOpenArcPopoverSeparator] = {p.popover_separator};
+ 
+   // The new tab page: a single search box on the page color.
+   mixer[kColorNewTabPageBackground] = {p.page};
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index e00de10f85..92fac0ef76 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -143,6 +143,11 @@ void TabUIHelper::SetCustomTitle(std::u16string title) {
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
++void TabUIHelper::SetCustomIcon(ui::ImageModel icon) {
++  custom_icon_ = std::move(icon);
++  tab_ui_change_callbacks_.Notify();
++}
++
+ std::u16string TabUIHelper::GetTitle() const {
+   if (!custom_title_.empty()) {
+     return custom_title_;
+@@ -169,6 +174,10 @@ bool TabUIHelper::ShouldRenderLoadingTitle() {
+ }
+ 
+ bool TabUIHelper::ShouldThemifyFavicon() {
++  // A picked icon already has its colors.
++  if (!custom_icon_.IsEmpty()) {
++    return false;
++  }
+   content::NavigationEntry* const entry =
+       tab().GetContents()->GetController().GetLastCommittedEntry();
+   return entry && favicon::ShouldThemifyFaviconForEntry(entry);
+@@ -212,6 +221,9 @@ bool TabUIHelper::IsMonochromeFavicon() {
+ }
+ 
+ ui::ImageModel TabUIHelper::GetFavicon() {
++  if (!custom_icon_.IsEmpty()) {
++    return custom_icon_;
++  }
+   if (pending_navigation_state_.has_value()) {
+     return pending_navigation_state_->favicon;
+   }
+diff --git a/chrome/browser/ui/tab_ui_helper.h b/chrome/browser/ui/tab_ui_helper.h
+index 26cd1bdf8f..1cc5622437 100644
+--- a/chrome/browser/ui/tab_ui_helper.h
++++ b/chrome/browser/ui/tab_ui_helper.h
+@@ -65,6 +65,10 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+   void SetCustomTitle(std::u16string title);
+   const std::u16string& custom_title() const { return custom_title_; }
+ 
++  // Open Arc: an emoji or icon the user picked for the tab, as Dia's Change
++  // Icon does, shown instead of the page's favicon. Empty for none.
++  void SetCustomIcon(ui::ImageModel icon);
++
+   bool ShouldRenderLoadingTitle();
+ 
+   bool ShouldThemifyFavicon();
+@@ -168,6 +172,7 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+   base::RepeatingClosureList tab_ui_change_callbacks_;
+ 
+   std::u16string custom_title_;
++  ui::ImageModel custom_icon_;
+ 
+   ui::ScopedUnownedUserData<TabUIHelper> scoped_unowned_user_data_;
+ };
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 41ca76a7c5..0c563fafdf 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -762,6 +762,16 @@ source_set("browser_view_header") {
+ 
+ source_set("browser_view") {
+   sources = [ "browser_view.cc" ]
++  if (is_mac) {
++    sources += [
++      "../open_arc/emoji_data.inc",
++      "../open_arc/symbol_image_mac.h",
++      "../open_arc/symbol_image_mac.mm",
++      "../open_arc/tab_icon_picker.cc",
++      "../open_arc/tab_icon_picker.h",
++    ]
++    frameworks = [ "AppKit.framework" ]
++  }
+   public_deps = [ ":browser_view_header" ]
+   deps = [
+     ":app_menu_button",
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 34f1f945a6..c0023d93c1 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -400,6 +400,7 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
++#include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
+ #include "chrome/browser/ui/views/frame/immersive_mode_overlay_views_mac.h"
+ #include "components/remote_cocoa/app_shim/application_bridge.h"
+ #include "components/remote_cocoa/browser/application_host.h"
+@@ -6219,16 +6220,17 @@ void BrowserView::ApplyScreenshotSettings(bool allow) {
+ }
+ #endif  // BUILDFLAG(ENTERPRISE_SCREENSHOT_PROTECTION)
+ 
+-void BrowserView::RenameActiveTab() {
+-  // The active tab's row in the sidebar; pinned tiles have no name to edit.
+-  std::vector<views::View*> pending = {this};
++namespace {
++
++// The active tab's row or pinned tile in the sidebar.
++TabView* FindActiveSidebarTab(views::View* root) {
++  std::vector<views::View*> pending = {root};
+   while (!pending.empty()) {
+     views::View* const view = pending.back();
+     pending.pop_back();
+     if (auto* const tab = views::AsViewClass<TabView>(view)) {
+-      if (tab->IsActive() && tab->GetVisible() && !tab->pinned()) {
+-        tab->StartRename();
+-        return;
++      if (tab->IsActive() && tab->GetVisible()) {
++        return tab;
+       }
+       continue;
+     }
+@@ -6236,6 +6238,28 @@ void BrowserView::RenameActiveTab() {
+       pending.push_back(child);
+     }
+   }
++  return nullptr;
++}
++
++}  // namespace
++
++void BrowserView::RenameActiveTab() {
++  // Pinned tiles have no name to edit.
++  TabView* const tab = FindActiveSidebarTab(this);
++  if (tab && !tab->pinned()) {
++    tab->StartRename();
++  }
++}
++
++void BrowserView::ChangeActiveTabIcon() {
++#if BUILDFLAG(IS_MAC)
++  TabView* const tab = FindActiveSidebarTab(this);
++  if (!tab) {
++    return;
++  }
++  open_arc::ShowTabIconPicker(
++      tab, const_cast<tabs::TabInterface*>(tab->GetTabInterface()));
++#endif
+ }
+ 
+ BEGIN_METADATA(BrowserView)
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 2bc91fafef..68a46301c9 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -510,6 +510,7 @@ class BrowserView : public BrowserWindow,
+ 
+   // BrowserWindow:
+   void RenameActiveTab() override;
++  void ChangeActiveTabIcon() override;
+   void Show() override;
+   void ShowInactive() override;
+   void Hide() override;
+diff --git a/chrome/browser/ui/views/open_arc/emoji_data.inc b/chrome/browser/ui/views/open_arc/emoji_data.inc
+new file mode 100644
+index 0000000000..d05e17b45f
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/emoji_data.inc
+@@ -0,0 +1,1908 @@
++// Generated by open-arc/chromium/scripts/gen_emoji_table.py from
++// Unicode emoji-test.txt. Do not edit.
++{0, "\U0001F600", "grinning face"},
++{0, "\U0001F603", "grinning face with big eyes"},
++{0, "\U0001F604", "grinning face with smiling eyes"},
++{0, "\U0001F601", "beaming face with smiling eyes"},
++{0, "\U0001F606", "grinning squinting face"},
++{0, "\U0001F605", "grinning face with sweat"},
++{0, "\U0001F923", "rolling on the floor laughing"},
++{0, "\U0001F602", "face with tears of joy"},
++{0, "\U0001F642", "slightly smiling face"},
++{0, "\U0001F643", "upside-down face"},
++{0, "\U0001FAE0", "melting face"},
++{0, "\U0001F609", "winking face"},
++{0, "\U0001F60A", "smiling face with smiling eyes"},
++{0, "\U0001F607", "smiling face with halo"},
++{0, "\U0001F970", "smiling face with hearts"},
++{0, "\U0001F60D", "smiling face with heart-eyes"},
++{0, "\U0001F929", "star-struck"},
++{0, "\U0001F618", "face blowing a kiss"},
++{0, "\U0001F617", "kissing face"},
++{0, "\U0000263A\U0000FE0F", "smiling face"},
++{0, "\U0001F61A", "kissing face with closed eyes"},
++{0, "\U0001F619", "kissing face with smiling eyes"},
++{0, "\U0001F972", "smiling face with tear"},
++{0, "\U0001F60B", "face savoring food"},
++{0, "\U0001F61B", "face with tongue"},
++{0, "\U0001F61C", "winking face with tongue"},
++{0, "\U0001F92A", "zany face"},
++{0, "\U0001F61D", "squinting face with tongue"},
++{0, "\U0001F911", "money-mouth face"},
++{0, "\U0001F917", "smiling face with open hands"},
++{0, "\U0001F92D", "face with hand over mouth"},
++{0, "\U0001FAE2", "face with open eyes and hand over mouth"},
++{0, "\U0001FAE3", "face with peeking eye"},
++{0, "\U0001F92B", "shushing face"},
++{0, "\U0001F914", "thinking face"},
++{0, "\U0001FAE1", "saluting face"},
++{0, "\U0001F910", "zipper-mouth face"},
++{0, "\U0001F928", "face with raised eyebrow"},
++{0, "\U0001F610", "neutral face"},
++{0, "\U0001F611", "expressionless face"},
++{0, "\U0001F636", "face without mouth"},
++{0, "\U0001FAE5", "dotted line face"},
++{0, "\U0001F636\U0000200D\U0001F32B\U0000FE0F", "face in clouds"},
++{0, "\U0001F60F", "smirking face"},
++{0, "\U0001F612", "unamused face"},
++{0, "\U0001F644", "face with rolling eyes"},
++{0, "\U0001F62C", "grimacing face"},
++{0, "\U0001F62E\U0000200D\U0001F4A8", "face exhaling"},
++{0, "\U0001F925", "lying face"},
++{0, "\U0001FAE8", "shaking face"},
++{0, "\U0001F642\U0000200D\U00002194\U0000FE0F", "head shaking horizontally"},
++{0, "\U0001F642\U0000200D\U00002195\U0000FE0F", "head shaking vertically"},
++{0, "\U0001F60C", "relieved face"},
++{0, "\U0001F614", "pensive face"},
++{0, "\U0001F62A", "sleepy face"},
++{0, "\U0001F924", "drooling face"},
++{0, "\U0001F634", "sleeping face"},
++{0, "\U0001FAE9", "face with bags under eyes"},
++{0, "\U0001F637", "face with medical mask"},
++{0, "\U0001F912", "face with thermometer"},
++{0, "\U0001F915", "face with head-bandage"},
++{0, "\U0001F922", "nauseated face"},
++{0, "\U0001F92E", "face vomiting"},
++{0, "\U0001F927", "sneezing face"},
++{0, "\U0001F975", "hot face"},
++{0, "\U0001F976", "cold face"},
++{0, "\U0001F974", "woozy face"},
++{0, "\U0001F635", "face with crossed-out eyes"},
++{0, "\U0001F635\U0000200D\U0001F4AB", "face with spiral eyes"},
++{0, "\U0001F92F", "exploding head"},
++{0, "\U0001F920", "cowboy hat face"},
++{0, "\U0001F973", "partying face"},
++{0, "\U0001F978", "disguised face"},
++{0, "\U0001F60E", "smiling face with sunglasses"},
++{0, "\U0001F913", "nerd face"},
++{0, "\U0001F9D0", "face with monocle"},
++{0, "\U0001F615", "confused face"},
++{0, "\U0001FAE4", "face with diagonal mouth"},
++{0, "\U0001F61F", "worried face"},
++{0, "\U0001F641", "slightly frowning face"},
++{0, "\U00002639\U0000FE0F", "frowning face"},
++{0, "\U0001F62E", "face with open mouth"},
++{0, "\U0001F62F", "hushed face"},
++{0, "\U0001F632", "astonished face"},
++{0, "\U0001F633", "flushed face"},
++{0, "\U0001F97A", "pleading face"},
++{0, "\U0001F979", "face holding back tears"},
++{0, "\U0001F626", "frowning face with open mouth"},
++{0, "\U0001F627", "anguished face"},
++{0, "\U0001F628", "fearful face"},
++{0, "\U0001F630", "anxious face with sweat"},
++{0, "\U0001F625", "sad but relieved face"},
++{0, "\U0001F622", "crying face"},
++{0, "\U0001F62D", "loudly crying face"},
++{0, "\U0001F631", "face screaming in fear"},
++{0, "\U0001F616", "confounded face"},
++{0, "\U0001F623", "persevering face"},
++{0, "\U0001F61E", "disappointed face"},
++{0, "\U0001F613", "downcast face with sweat"},
++{0, "\U0001F629", "weary face"},
++{0, "\U0001F62B", "tired face"},
++{0, "\U0001F971", "yawning face"},
++{0, "\U0001F624", "face with steam from nose"},
++{0, "\U0001F621", "enraged face"},
++{0, "\U0001F620", "angry face"},
++{0, "\U0001F92C", "face with symbols on mouth"},
++{0, "\U0001F608", "smiling face with horns"},
++{0, "\U0001F47F", "angry face with horns"},
++{0, "\U0001F480", "skull"},
++{0, "\U00002620\U0000FE0F", "skull and crossbones"},
++{0, "\U0001F4A9", "pile of poo"},
++{0, "\U0001F921", "clown face"},
++{0, "\U0001F479", "ogre"},
++{0, "\U0001F47A", "goblin"},
++{0, "\U0001F47B", "ghost"},
++{0, "\U0001F47D", "alien"},
++{0, "\U0001F47E", "alien monster"},
++{0, "\U0001F916", "robot"},
++{0, "\U0001F63A", "grinning cat"},
++{0, "\U0001F638", "grinning cat with smiling eyes"},
++{0, "\U0001F639", "cat with tears of joy"},
++{0, "\U0001F63B", "smiling cat with heart-eyes"},
++{0, "\U0001F63C", "cat with wry smile"},
++{0, "\U0001F63D", "kissing cat"},
++{0, "\U0001F640", "weary cat"},
++{0, "\U0001F63F", "crying cat"},
++{0, "\U0001F63E", "pouting cat"},
++{0, "\U0001F648", "see-no-evil monkey"},
++{0, "\U0001F649", "hear-no-evil monkey"},
++{0, "\U0001F64A", "speak-no-evil monkey"},
++{0, "\U0001F48C", "love letter"},
++{0, "\U0001F498", "heart with arrow"},
++{0, "\U0001F49D", "heart with ribbon"},
++{0, "\U0001F496", "sparkling heart"},
++{0, "\U0001F497", "growing heart"},
++{0, "\U0001F493", "beating heart"},
++{0, "\U0001F49E", "revolving hearts"},
++{0, "\U0001F495", "two hearts"},
++{0, "\U0001F49F", "heart decoration"},
++{0, "\U00002763\U0000FE0F", "heart exclamation"},
++{0, "\U0001F494", "broken heart"},
++{0, "\U00002764\U0000FE0F\U0000200D\U0001F525", "heart on fire"},
++{0, "\U00002764\U0000FE0F\U0000200D\U0001FA79", "mending heart"},
++{0, "\U00002764\U0000FE0F", "red heart"},
++{0, "\U0001FA77", "pink heart"},
++{0, "\U0001F9E1", "orange heart"},
++{0, "\U0001F49B", "yellow heart"},
++{0, "\U0001F49A", "green heart"},
++{0, "\U0001F499", "blue heart"},
++{0, "\U0001FA75", "light blue heart"},
++{0, "\U0001F49C", "purple heart"},
++{0, "\U0001F90E", "brown heart"},
++{0, "\U0001F5A4", "black heart"},
++{0, "\U0001FA76", "grey heart"},
++{0, "\U0001F90D", "white heart"},
++{0, "\U0001F48B", "kiss mark"},
++{0, "\U0001F4AF", "hundred points"},
++{0, "\U0001F4A2", "anger symbol"},
++{0, "\U0001F4A5", "collision"},
++{0, "\U0001F4AB", "dizzy"},
++{0, "\U0001F4A6", "sweat droplets"},
++{0, "\U0001F4A8", "dashing away"},
++{0, "\U0001F573\U0000FE0F", "hole"},
++{0, "\U0001F4AC", "speech balloon"},
++{0, "\U0001F441\U0000FE0F\U0000200D\U0001F5E8\U0000FE0F", "eye in speech bubble"},
++{0, "\U0001F5E8\U0000FE0F", "left speech bubble"},
++{0, "\U0001F5EF\U0000FE0F", "right anger bubble"},
++{0, "\U0001F4AD", "thought balloon"},
++{0, "\U0001F4A4", "ZZZ"},
++{0, "\U0001F44B", "waving hand"},
++{0, "\U0001F91A", "raised back of hand"},
++{0, "\U0001F590\U0000FE0F", "hand with fingers splayed"},
++{0, "\U0000270B", "raised hand"},
++{0, "\U0001F596", "vulcan salute"},
++{0, "\U0001FAF1", "rightwards hand"},
++{0, "\U0001FAF2", "leftwards hand"},
++{0, "\U0001FAF3", "palm down hand"},
++{0, "\U0001FAF4", "palm up hand"},
++{0, "\U0001FAF7", "leftwards pushing hand"},
++{0, "\U0001FAF8", "rightwards pushing hand"},
++{0, "\U0001F44C", "OK hand"},
++{0, "\U0001F90C", "pinched fingers"},
++{0, "\U0001F90F", "pinching hand"},
++{0, "\U0000270C\U0000FE0F", "victory hand"},
++{0, "\U0001F91E", "crossed fingers"},
++{0, "\U0001FAF0", "hand with index finger and thumb crossed"},
++{0, "\U0001F91F", "love-you gesture"},
++{0, "\U0001F918", "sign of the horns"},
++{0, "\U0001F919", "call me hand"},
++{0, "\U0001F448", "backhand index pointing left"},
++{0, "\U0001F449", "backhand index pointing right"},
++{0, "\U0001F446", "backhand index pointing up"},
++{0, "\U0001F595", "middle finger"},
++{0, "\U0001F447", "backhand index pointing down"},
++{0, "\U0000261D\U0000FE0F", "index pointing up"},
++{0, "\U0001FAF5", "index pointing at the viewer"},
++{0, "\U0001F44D", "thumbs up"},
++{0, "\U0001F44E", "thumbs down"},
++{0, "\U0000270A", "raised fist"},
++{0, "\U0001F44A", "oncoming fist"},
++{0, "\U0001F91B", "left-facing fist"},
++{0, "\U0001F91C", "right-facing fist"},
++{0, "\U0001F44F", "clapping hands"},
++{0, "\U0001F64C", "raising hands"},
++{0, "\U0001FAF6", "heart hands"},
++{0, "\U0001F450", "open hands"},
++{0, "\U0001F932", "palms up together"},
++{0, "\U0001F91D", "handshake"},
++{0, "\U0001F64F", "folded hands"},
++{0, "\U0000270D\U0000FE0F", "writing hand"},
++{0, "\U0001F485", "nail polish"},
++{0, "\U0001F933", "selfie"},
++{0, "\U0001F4AA", "flexed biceps"},
++{0, "\U0001F9BE", "mechanical arm"},
++{0, "\U0001F9BF", "mechanical leg"},
++{0, "\U0001F9B5", "leg"},
++{0, "\U0001F9B6", "foot"},
++{0, "\U0001F442", "ear"},
++{0, "\U0001F9BB", "ear with hearing aid"},
++{0, "\U0001F443", "nose"},
++{0, "\U0001F9E0", "brain"},
++{0, "\U0001FAC0", "anatomical heart"},
++{0, "\U0001FAC1", "lungs"},
++{0, "\U0001F9B7", "tooth"},
++{0, "\U0001F9B4", "bone"},
++{0, "\U0001F440", "eyes"},
++{0, "\U0001F441\U0000FE0F", "eye"},
++{0, "\U0001F445", "tongue"},
++{0, "\U0001F444", "mouth"},
++{0, "\U0001FAE6", "biting lip"},
++{0, "\U0001F476", "baby"},
++{0, "\U0001F9D2", "child"},
++{0, "\U0001F466", "boy"},
++{0, "\U0001F467", "girl"},
++{0, "\U0001F9D1", "person"},
++{0, "\U0001F471", "person: blond hair"},
++{0, "\U0001F468", "man"},
++{0, "\U0001F9D4", "person: beard"},
++{0, "\U0001F9D4\U0000200D\U00002642\U0000FE0F", "man: beard"},
++{0, "\U0001F9D4\U0000200D\U00002640\U0000FE0F", "woman: beard"},
++{0, "\U0001F468\U0000200D\U0001F9B0", "man: red hair"},
++{0, "\U0001F468\U0000200D\U0001F9B1", "man: curly hair"},
++{0, "\U0001F468\U0000200D\U0001F9B3", "man: white hair"},
++{0, "\U0001F468\U0000200D\U0001F9B2", "man: bald"},
++{0, "\U0001F469", "woman"},
++{0, "\U0001F469\U0000200D\U0001F9B0", "woman: red hair"},
++{0, "\U0001F9D1\U0000200D\U0001F9B0", "person: red hair"},
++{0, "\U0001F469\U0000200D\U0001F9B1", "woman: curly hair"},
++{0, "\U0001F9D1\U0000200D\U0001F9B1", "person: curly hair"},
++{0, "\U0001F469\U0000200D\U0001F9B3", "woman: white hair"},
++{0, "\U0001F9D1\U0000200D\U0001F9B3", "person: white hair"},
++{0, "\U0001F469\U0000200D\U0001F9B2", "woman: bald"},
++{0, "\U0001F9D1\U0000200D\U0001F9B2", "person: bald"},
++{0, "\U0001F471\U0000200D\U00002640\U0000FE0F", "woman: blond hair"},
++{0, "\U0001F471\U0000200D\U00002642\U0000FE0F", "man: blond hair"},
++{0, "\U0001F9D3", "older person"},
++{0, "\U0001F474", "old man"},
++{0, "\U0001F475", "old woman"},
++{0, "\U0001F64D", "person frowning"},
++{0, "\U0001F64D\U0000200D\U00002642\U0000FE0F", "man frowning"},
++{0, "\U0001F64D\U0000200D\U00002640\U0000FE0F", "woman frowning"},
++{0, "\U0001F64E", "person pouting"},
++{0, "\U0001F64E\U0000200D\U00002642\U0000FE0F", "man pouting"},
++{0, "\U0001F64E\U0000200D\U00002640\U0000FE0F", "woman pouting"},
++{0, "\U0001F645", "person gesturing NO"},
++{0, "\U0001F645\U0000200D\U00002642\U0000FE0F", "man gesturing NO"},
++{0, "\U0001F645\U0000200D\U00002640\U0000FE0F", "woman gesturing NO"},
++{0, "\U0001F646", "person gesturing OK"},
++{0, "\U0001F646\U0000200D\U00002642\U0000FE0F", "man gesturing OK"},
++{0, "\U0001F646\U0000200D\U00002640\U0000FE0F", "woman gesturing OK"},
++{0, "\U0001F481", "person tipping hand"},
++{0, "\U0001F481\U0000200D\U00002642\U0000FE0F", "man tipping hand"},
++{0, "\U0001F481\U0000200D\U00002640\U0000FE0F", "woman tipping hand"},
++{0, "\U0001F64B", "person raising hand"},
++{0, "\U0001F64B\U0000200D\U00002642\U0000FE0F", "man raising hand"},
++{0, "\U0001F64B\U0000200D\U00002640\U0000FE0F", "woman raising hand"},
++{0, "\U0001F9CF", "deaf person"},
++{0, "\U0001F9CF\U0000200D\U00002642\U0000FE0F", "deaf man"},
++{0, "\U0001F9CF\U0000200D\U00002640\U0000FE0F", "deaf woman"},
++{0, "\U0001F647", "person bowing"},
++{0, "\U0001F647\U0000200D\U00002642\U0000FE0F", "man bowing"},
++{0, "\U0001F647\U0000200D\U00002640\U0000FE0F", "woman bowing"},
++{0, "\U0001F926", "person facepalming"},
++{0, "\U0001F926\U0000200D\U00002642\U0000FE0F", "man facepalming"},
++{0, "\U0001F926\U0000200D\U00002640\U0000FE0F", "woman facepalming"},
++{0, "\U0001F937", "person shrugging"},
++{0, "\U0001F937\U0000200D\U00002642\U0000FE0F", "man shrugging"},
++{0, "\U0001F937\U0000200D\U00002640\U0000FE0F", "woman shrugging"},
++{0, "\U0001F9D1\U0000200D\U00002695\U0000FE0F", "health worker"},
++{0, "\U0001F468\U0000200D\U00002695\U0000FE0F", "man health worker"},
++{0, "\U0001F469\U0000200D\U00002695\U0000FE0F", "woman health worker"},
++{0, "\U0001F9D1\U0000200D\U0001F393", "student"},
++{0, "\U0001F468\U0000200D\U0001F393", "man student"},
++{0, "\U0001F469\U0000200D\U0001F393", "woman student"},
++{0, "\U0001F9D1\U0000200D\U0001F3EB", "teacher"},
++{0, "\U0001F468\U0000200D\U0001F3EB", "man teacher"},
++{0, "\U0001F469\U0000200D\U0001F3EB", "woman teacher"},
++{0, "\U0001F9D1\U0000200D\U00002696\U0000FE0F", "judge"},
++{0, "\U0001F468\U0000200D\U00002696\U0000FE0F", "man judge"},
++{0, "\U0001F469\U0000200D\U00002696\U0000FE0F", "woman judge"},
++{0, "\U0001F9D1\U0000200D\U0001F33E", "farmer"},
++{0, "\U0001F468\U0000200D\U0001F33E", "man farmer"},
++{0, "\U0001F469\U0000200D\U0001F33E", "woman farmer"},
++{0, "\U0001F9D1\U0000200D\U0001F373", "cook"},
++{0, "\U0001F468\U0000200D\U0001F373", "man cook"},
++{0, "\U0001F469\U0000200D\U0001F373", "woman cook"},
++{0, "\U0001F9D1\U0000200D\U0001F527", "mechanic"},
++{0, "\U0001F468\U0000200D\U0001F527", "man mechanic"},
++{0, "\U0001F469\U0000200D\U0001F527", "woman mechanic"},
++{0, "\U0001F9D1\U0000200D\U0001F3ED", "factory worker"},
++{0, "\U0001F468\U0000200D\U0001F3ED", "man factory worker"},
++{0, "\U0001F469\U0000200D\U0001F3ED", "woman factory worker"},
++{0, "\U0001F9D1\U0000200D\U0001F4BC", "office worker"},
++{0, "\U0001F468\U0000200D\U0001F4BC", "man office worker"},
++{0, "\U0001F469\U0000200D\U0001F4BC", "woman office worker"},
++{0, "\U0001F9D1\U0000200D\U0001F52C", "scientist"},
++{0, "\U0001F468\U0000200D\U0001F52C", "man scientist"},
++{0, "\U0001F469\U0000200D\U0001F52C", "woman scientist"},
++{0, "\U0001F9D1\U0000200D\U0001F4BB", "technologist"},
++{0, "\U0001F468\U0000200D\U0001F4BB", "man technologist"},
++{0, "\U0001F469\U0000200D\U0001F4BB", "woman technologist"},
++{0, "\U0001F9D1\U0000200D\U0001F3A4", "singer"},
++{0, "\U0001F468\U0000200D\U0001F3A4", "man singer"},
++{0, "\U0001F469\U0000200D\U0001F3A4", "woman singer"},
++{0, "\U0001F9D1\U0000200D\U0001F3A8", "artist"},
++{0, "\U0001F468\U0000200D\U0001F3A8", "man artist"},
++{0, "\U0001F469\U0000200D\U0001F3A8", "woman artist"},
++{0, "\U0001F9D1\U0000200D\U00002708\U0000FE0F", "pilot"},
++{0, "\U0001F468\U0000200D\U00002708\U0000FE0F", "man pilot"},
++{0, "\U0001F469\U0000200D\U00002708\U0000FE0F", "woman pilot"},
++{0, "\U0001F9D1\U0000200D\U0001F680", "astronaut"},
++{0, "\U0001F468\U0000200D\U0001F680", "man astronaut"},
++{0, "\U0001F469\U0000200D\U0001F680", "woman astronaut"},
++{0, "\U0001F9D1\U0000200D\U0001F692", "firefighter"},
++{0, "\U0001F468\U0000200D\U0001F692", "man firefighter"},
++{0, "\U0001F469\U0000200D\U0001F692", "woman firefighter"},
++{0, "\U0001F46E", "police officer"},
++{0, "\U0001F46E\U0000200D\U00002642\U0000FE0F", "man police officer"},
++{0, "\U0001F46E\U0000200D\U00002640\U0000FE0F", "woman police officer"},
++{0, "\U0001F575\U0000FE0F", "detective"},
++{0, "\U0001F575\U0000FE0F\U0000200D\U00002642\U0000FE0F", "man detective"},
++{0, "\U0001F575\U0000FE0F\U0000200D\U00002640\U0000FE0F", "woman detective"},
++{0, "\U0001F482", "guard"},
++{0, "\U0001F482\U0000200D\U00002642\U0000FE0F", "man guard"},
++{0, "\U0001F482\U0000200D\U00002640\U0000FE0F", "woman guard"},
++{0, "\U0001F977", "ninja"},
++{0, "\U0001F477", "construction worker"},
++{0, "\U0001F477\U0000200D\U00002642\U0000FE0F", "man construction worker"},
++{0, "\U0001F477\U0000200D\U00002640\U0000FE0F", "woman construction worker"},
++{0, "\U0001FAC5", "person with crown"},
++{0, "\U0001F934", "prince"},
++{0, "\U0001F478", "princess"},
++{0, "\U0001F473", "person wearing turban"},
++{0, "\U0001F473\U0000200D\U00002642\U0000FE0F", "man wearing turban"},
++{0, "\U0001F473\U0000200D\U00002640\U0000FE0F", "woman wearing turban"},
++{0, "\U0001F472", "person with skullcap"},
++{0, "\U0001F9D5", "woman with headscarf"},
++{0, "\U0001F935", "person in tuxedo"},
++{0, "\U0001F935\U0000200D\U00002642\U0000FE0F", "man in tuxedo"},
++{0, "\U0001F935\U0000200D\U00002640\U0000FE0F", "woman in tuxedo"},
++{0, "\U0001F470", "person with veil"},
++{0, "\U0001F470\U0000200D\U00002642\U0000FE0F", "man with veil"},
++{0, "\U0001F470\U0000200D\U00002640\U0000FE0F", "woman with veil"},
++{0, "\U0001F930", "pregnant woman"},
++{0, "\U0001FAC3", "pregnant man"},
++{0, "\U0001FAC4", "pregnant person"},
++{0, "\U0001F931", "breast-feeding"},
++{0, "\U0001F469\U0000200D\U0001F37C", "woman feeding baby"},
++{0, "\U0001F468\U0000200D\U0001F37C", "man feeding baby"},
++{0, "\U0001F9D1\U0000200D\U0001F37C", "person feeding baby"},
++{0, "\U0001F47C", "baby angel"},
++{0, "\U0001F385", "Santa Claus"},
++{0, "\U0001F936", "Mrs. Claus"},
++{0, "\U0001F9D1\U0000200D\U0001F384", "Mx Claus"},
++{0, "\U0001F9B8", "superhero"},
++{0, "\U0001F9B8\U0000200D\U00002642\U0000FE0F", "man superhero"},
++{0, "\U0001F9B8\U0000200D\U00002640\U0000FE0F", "woman superhero"},
++{0, "\U0001F9B9", "supervillain"},
++{0, "\U0001F9B9\U0000200D\U00002642\U0000FE0F", "man supervillain"},
++{0, "\U0001F9B9\U0000200D\U00002640\U0000FE0F", "woman supervillain"},
++{0, "\U0001F9D9", "mage"},
++{0, "\U0001F9D9\U0000200D\U00002642\U0000FE0F", "man mage"},
++{0, "\U0001F9D9\U0000200D\U00002640\U0000FE0F", "woman mage"},
++{0, "\U0001F9DA", "fairy"},
++{0, "\U0001F9DA\U0000200D\U00002642\U0000FE0F", "man fairy"},
++{0, "\U0001F9DA\U0000200D\U00002640\U0000FE0F", "woman fairy"},
++{0, "\U0001F9DB", "vampire"},
++{0, "\U0001F9DB\U0000200D\U00002642\U0000FE0F", "man vampire"},
++{0, "\U0001F9DB\U0000200D\U00002640\U0000FE0F", "woman vampire"},
++{0, "\U0001F9DC", "merperson"},
++{0, "\U0001F9DC\U0000200D\U00002642\U0000FE0F", "merman"},
++{0, "\U0001F9DC\U0000200D\U00002640\U0000FE0F", "mermaid"},
++{0, "\U0001F9DD", "elf"},
++{0, "\U0001F9DD\U0000200D\U00002642\U0000FE0F", "man elf"},
++{0, "\U0001F9DD\U0000200D\U00002640\U0000FE0F", "woman elf"},
++{0, "\U0001F9DE", "genie"},
++{0, "\U0001F9DE\U0000200D\U00002642\U0000FE0F", "man genie"},
++{0, "\U0001F9DE\U0000200D\U00002640\U0000FE0F", "woman genie"},
++{0, "\U0001F9DF", "zombie"},
++{0, "\U0001F9DF\U0000200D\U00002642\U0000FE0F", "man zombie"},
++{0, "\U0001F9DF\U0000200D\U00002640\U0000FE0F", "woman zombie"},
++{0, "\U0001F9CC", "troll"},
++{0, "\U0001F486", "person getting massage"},
++{0, "\U0001F486\U0000200D\U00002642\U0000FE0F", "man getting massage"},
++{0, "\U0001F486\U0000200D\U00002640\U0000FE0F", "woman getting massage"},
++{0, "\U0001F487", "person getting haircut"},
++{0, "\U0001F487\U0000200D\U00002642\U0000FE0F", "man getting haircut"},
++{0, "\U0001F487\U0000200D\U00002640\U0000FE0F", "woman getting haircut"},
++{0, "\U0001F6B6", "person walking"},
++{0, "\U0001F6B6\U0000200D\U00002642\U0000FE0F", "man walking"},
++{0, "\U0001F6B6\U0000200D\U00002640\U0000FE0F", "woman walking"},
++{0, "\U0001F6B6\U0000200D\U000027A1\U0000FE0F", "person walking facing right"},
++{0, "\U0001F6B6\U0000200D\U00002640\U0000FE0F\U0000200D\U000027A1\U0000FE0F", "woman walking facing right"},
++{0, "\U0001F6B6\U0000200D\U00002642\U0000FE0F\U0000200D\U000027A1\U0000FE0F", "man walking facing right"},
++{0, "\U0001F9CD", "person standing"},
++{0, "\U0001F9CD\U0000200D\U00002642\U0000FE0F", "man standing"},
++{0, "\U0001F9CD\U0000200D\U00002640\U0000FE0F", "woman standing"},
++{0, "\U0001F9CE", "person kneeling"},
++{0, "\U0001F9CE\U0000200D\U00002642\U0000FE0F", "man kneeling"},
++{0, "\U0001F9CE\U0000200D\U00002640\U0000FE0F", "woman kneeling"},
++{0, "\U0001F9CE\U0000200D\U000027A1\U0000FE0F", "person kneeling facing right"},
++{0, "\U0001F9CE\U0000200D\U00002640\U0000FE0F\U0000200D\U000027A1\U0000FE0F", "woman kneeling facing right"},
++{0, "\U0001F9CE\U0000200D\U00002642\U0000FE0F\U0000200D\U000027A1\U0000FE0F", "man kneeling facing right"},
++{0, "\U0001F9D1\U0000200D\U0001F9AF", "person with white cane"},
++{0, "\U0001F9D1\U0000200D\U0001F9AF\U0000200D\U000027A1\U0000FE0F", "person with white cane facing right"},
++{0, "\U0001F468\U0000200D\U0001F9AF", "man with white cane"},
++{0, "\U0001F468\U0000200D\U0001F9AF\U0000200D\U000027A1\U0000FE0F", "man with white cane facing right"},
++{0, "\U0001F469\U0000200D\U0001F9AF", "woman with white cane"},
++{0, "\U0001F469\U0000200D\U0001F9AF\U0000200D\U000027A1\U0000FE0F", "woman with white cane facing right"},
++{0, "\U0001F9D1\U0000200D\U0001F9BC", "person in motorized wheelchair"},
++{0, "\U0001F9D1\U0000200D\U0001F9BC\U0000200D\U000027A1\U0000FE0F", "person in motorized wheelchair facing right"},
++{0, "\U0001F468\U0000200D\U0001F9BC", "man in motorized wheelchair"},
++{0, "\U0001F468\U0000200D\U0001F9BC\U0000200D\U000027A1\U0000FE0F", "man in motorized wheelchair facing right"},
++{0, "\U0001F469\U0000200D\U0001F9BC", "woman in motorized wheelchair"},
++{0, "\U0001F469\U0000200D\U0001F9BC\U0000200D\U000027A1\U0000FE0F", "woman in motorized wheelchair facing right"},
++{0, "\U0001F9D1\U0000200D\U0001F9BD", "person in manual wheelchair"},
++{0, "\U0001F9D1\U0000200D\U0001F9BD\U0000200D\U000027A1\U0000FE0F", "person in manual wheelchair facing right"},
++{0, "\U0001F468\U0000200D\U0001F9BD", "man in manual wheelchair"},
++{0, "\U0001F468\U0000200D\U0001F9BD\U0000200D\U000027A1\U0000FE0F", "man in manual wheelchair facing right"},
++{0, "\U0001F469\U0000200D\U0001F9BD", "woman in manual wheelchair"},
++{0, "\U0001F469\U0000200D\U0001F9BD\U0000200D\U000027A1\U0000FE0F", "woman in manual wheelchair facing right"},
++{0, "\U0001F3C3", "person running"},
++{0, "\U0001F3C3\U0000200D\U00002642\U0000FE0F", "man running"},
++{0, "\U0001F3C3\U0000200D\U00002640\U0000FE0F", "woman running"},
++{0, "\U0001F3C3\U0000200D\U000027A1\U0000FE0F", "person running facing right"},
++{0, "\U0001F3C3\U0000200D\U00002640\U0000FE0F\U0000200D\U000027A1\U0000FE0F", "woman running facing right"},
++{0, "\U0001F3C3\U0000200D\U00002642\U0000FE0F\U0000200D\U000027A1\U0000FE0F", "man running facing right"},
++{0, "\U0001F483", "woman dancing"},
++{0, "\U0001F57A", "man dancing"},
++{0, "\U0001F574\U0000FE0F", "person in suit levitating"},
++{0, "\U0001F46F", "people with bunny ears"},
++{0, "\U0001F46F\U0000200D\U00002642\U0000FE0F", "men with bunny ears"},
++{0, "\U0001F46F\U0000200D\U00002640\U0000FE0F", "women with bunny ears"},
++{0, "\U0001F9D6", "person in steamy room"},
++{0, "\U0001F9D6\U0000200D\U00002642\U0000FE0F", "man in steamy room"},
++{0, "\U0001F9D6\U0000200D\U00002640\U0000FE0F", "woman in steamy room"},
++{0, "\U0001F9D7", "person climbing"},
++{0, "\U0001F9D7\U0000200D\U00002642\U0000FE0F", "man climbing"},
++{0, "\U0001F9D7\U0000200D\U00002640\U0000FE0F", "woman climbing"},
++{0, "\U0001F93A", "person fencing"},
++{0, "\U0001F3C7", "horse racing"},
++{0, "\U000026F7\U0000FE0F", "skier"},
++{0, "\U0001F3C2", "snowboarder"},
++{0, "\U0001F3CC\U0000FE0F", "person golfing"},
++{0, "\U0001F3CC\U0000FE0F\U0000200D\U00002642\U0000FE0F", "man golfing"},
++{0, "\U0001F3CC\U0000FE0F\U0000200D\U00002640\U0000FE0F", "woman golfing"},
++{0, "\U0001F3C4", "person surfing"},
++{0, "\U0001F3C4\U0000200D\U00002642\U0000FE0F", "man surfing"},
++{0, "\U0001F3C4\U0000200D\U00002640\U0000FE0F", "woman surfing"},
++{0, "\U0001F6A3", "person rowing boat"},
++{0, "\U0001F6A3\U0000200D\U00002642\U0000FE0F", "man rowing boat"},
++{0, "\U0001F6A3\U0000200D\U00002640\U0000FE0F", "woman rowing boat"},
++{0, "\U0001F3CA", "person swimming"},
++{0, "\U0001F3CA\U0000200D\U00002642\U0000FE0F", "man swimming"},
++{0, "\U0001F3CA\U0000200D\U00002640\U0000FE0F", "woman swimming"},
++{0, "\U000026F9\U0000FE0F", "person bouncing ball"},
++{0, "\U000026F9\U0000FE0F\U0000200D\U00002642\U0000FE0F", "man bouncing ball"},
++{0, "\U000026F9\U0000FE0F\U0000200D\U00002640\U0000FE0F", "woman bouncing ball"},
++{0, "\U0001F3CB\U0000FE0F", "person lifting weights"},
++{0, "\U0001F3CB\U0000FE0F\U0000200D\U00002642\U0000FE0F", "man lifting weights"},
++{0, "\U0001F3CB\U0000FE0F\U0000200D\U00002640\U0000FE0F", "woman lifting weights"},
++{0, "\U0001F6B4", "person biking"},
++{0, "\U0001F6B4\U0000200D\U00002642\U0000FE0F", "man biking"},
++{0, "\U0001F6B4\U0000200D\U00002640\U0000FE0F", "woman biking"},
++{0, "\U0001F6B5", "person mountain biking"},
++{0, "\U0001F6B5\U0000200D\U00002642\U0000FE0F", "man mountain biking"},
++{0, "\U0001F6B5\U0000200D\U00002640\U0000FE0F", "woman mountain biking"},
++{0, "\U0001F938", "person cartwheeling"},
++{0, "\U0001F938\U0000200D\U00002642\U0000FE0F", "man cartwheeling"},
++{0, "\U0001F938\U0000200D\U00002640\U0000FE0F", "woman cartwheeling"},
++{0, "\U0001F93C", "people wrestling"},
++{0, "\U0001F93C\U0000200D\U00002642\U0000FE0F", "men wrestling"},
++{0, "\U0001F93C\U0000200D\U00002640\U0000FE0F", "women wrestling"},
++{0, "\U0001F93D", "person playing water polo"},
++{0, "\U0001F93D\U0000200D\U00002642\U0000FE0F", "man playing water polo"},
++{0, "\U0001F93D\U0000200D\U00002640\U0000FE0F", "woman playing water polo"},
++{0, "\U0001F93E", "person playing handball"},
++{0, "\U0001F93E\U0000200D\U00002642\U0000FE0F", "man playing handball"},
++{0, "\U0001F93E\U0000200D\U00002640\U0000FE0F", "woman playing handball"},
++{0, "\U0001F939", "person juggling"},
++{0, "\U0001F939\U0000200D\U00002642\U0000FE0F", "man juggling"},
++{0, "\U0001F939\U0000200D\U00002640\U0000FE0F", "woman juggling"},
++{0, "\U0001F9D8", "person in lotus position"},
++{0, "\U0001F9D8\U0000200D\U00002642\U0000FE0F", "man in lotus position"},
++{0, "\U0001F9D8\U0000200D\U00002640\U0000FE0F", "woman in lotus position"},
++{0, "\U0001F6C0", "person taking bath"},
++{0, "\U0001F6CC", "person in bed"},
++{0, "\U0001F9D1\U0000200D\U0001F91D\U0000200D\U0001F9D1", "people holding hands"},
++{0, "\U0001F46D", "women holding hands"},
++{0, "\U0001F46B", "woman and man holding hands"},
++{0, "\U0001F46C", "men holding hands"},
++{0, "\U0001F48F", "kiss"},
++{0, "\U0001F469\U0000200D\U00002764\U0000FE0F\U0000200D\U0001F48B\U0000200D\U0001F468", "kiss: woman, man"},
++{0, "\U0001F468\U0000200D\U00002764\U0000FE0F\U0000200D\U0001F48B\U0000200D\U0001F468", "kiss: man, man"},
++{0, "\U0001F469\U0000200D\U00002764\U0000FE0F\U0000200D\U0001F48B\U0000200D\U0001F469", "kiss: woman, woman"},
++{0, "\U0001F491", "couple with heart"},
++{0, "\U0001F469\U0000200D\U00002764\U0000FE0F\U0000200D\U0001F468", "couple with heart: woman, man"},
++{0, "\U0001F468\U0000200D\U00002764\U0000FE0F\U0000200D\U0001F468", "couple with heart: man, man"},
++{0, "\U0001F469\U0000200D\U00002764\U0000FE0F\U0000200D\U0001F469", "couple with heart: woman, woman"},
++{0, "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F466", "family: man, woman, boy"},
++{0, "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F467", "family: man, woman, girl"},
++{0, "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F467\U0000200D\U0001F466", "family: man, woman, girl, boy"},
++{0, "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F466\U0000200D\U0001F466", "family: man, woman, boy, boy"},
++{0, "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F467\U0000200D\U0001F467", "family: man, woman, girl, girl"},
++{0, "\U0001F468\U0000200D\U0001F468\U0000200D\U0001F466", "family: man, man, boy"},
++{0, "\U0001F468\U0000200D\U0001F468\U0000200D\U0001F467", "family: man, man, girl"},
++{0, "\U0001F468\U0000200D\U0001F468\U0000200D\U0001F467\U0000200D\U0001F466", "family: man, man, girl, boy"},
++{0, "\U0001F468\U0000200D\U0001F468\U0000200D\U0001F466\U0000200D\U0001F466", "family: man, man, boy, boy"},
++{0, "\U0001F468\U0000200D\U0001F468\U0000200D\U0001F467\U0000200D\U0001F467", "family: man, man, girl, girl"},
++{0, "\U0001F469\U0000200D\U0001F469\U0000200D\U0001F466", "family: woman, woman, boy"},
++{0, "\U0001F469\U0000200D\U0001F469\U0000200D\U0001F467", "family: woman, woman, girl"},
++{0, "\U0001F469\U0000200D\U0001F469\U0000200D\U0001F467\U0000200D\U0001F466", "family: woman, woman, girl, boy"},
++{0, "\U0001F469\U0000200D\U0001F469\U0000200D\U0001F466\U0000200D\U0001F466", "family: woman, woman, boy, boy"},
++{0, "\U0001F469\U0000200D\U0001F469\U0000200D\U0001F467\U0000200D\U0001F467", "family: woman, woman, girl, girl"},
++{0, "\U0001F468\U0000200D\U0001F466", "family: man, boy"},
++{0, "\U0001F468\U0000200D\U0001F466\U0000200D\U0001F466", "family: man, boy, boy"},
++{0, "\U0001F468\U0000200D\U0001F467", "family: man, girl"},
++{0, "\U0001F468\U0000200D\U0001F467\U0000200D\U0001F466", "family: man, girl, boy"},
++{0, "\U0001F468\U0000200D\U0001F467\U0000200D\U0001F467", "family: man, girl, girl"},
++{0, "\U0001F469\U0000200D\U0001F466", "family: woman, boy"},
++{0, "\U0001F469\U0000200D\U0001F466\U0000200D\U0001F466", "family: woman, boy, boy"},
++{0, "\U0001F469\U0000200D\U0001F467", "family: woman, girl"},
++{0, "\U0001F469\U0000200D\U0001F467\U0000200D\U0001F466", "family: woman, girl, boy"},
++{0, "\U0001F469\U0000200D\U0001F467\U0000200D\U0001F467", "family: woman, girl, girl"},
++{0, "\U0001F5E3\U0000FE0F", "speaking head"},
++{0, "\U0001F464", "bust in silhouette"},
++{0, "\U0001F465", "busts in silhouette"},
++{0, "\U0001FAC2", "people hugging"},
++{0, "\U0001F46A", "family"},
++{0, "\U0001F9D1\U0000200D\U0001F9D1\U0000200D\U0001F9D2", "family: adult, adult, child"},
++{0, "\U0001F9D1\U0000200D\U0001F9D1\U0000200D\U0001F9D2\U0000200D\U0001F9D2", "family: adult, adult, child, child"},
++{0, "\U0001F9D1\U0000200D\U0001F9D2", "family: adult, child"},
++{0, "\U0001F9D1\U0000200D\U0001F9D2\U0000200D\U0001F9D2", "family: adult, child, child"},
++{0, "\U0001F463", "footprints"},
++{0, "\U0001FAC6", "fingerprint"},
++{1, "\U0001F435", "monkey face"},
++{1, "\U0001F412", "monkey"},
++{1, "\U0001F98D", "gorilla"},
++{1, "\U0001F9A7", "orangutan"},
++{1, "\U0001F436", "dog face"},
++{1, "\U0001F415", "dog"},
++{1, "\U0001F9AE", "guide dog"},
++{1, "\U0001F415\U0000200D\U0001F9BA", "service dog"},
++{1, "\U0001F429", "poodle"},
++{1, "\U0001F43A", "wolf"},
++{1, "\U0001F98A", "fox"},
++{1, "\U0001F99D", "raccoon"},
++{1, "\U0001F431", "cat face"},
++{1, "\U0001F408", "cat"},
++{1, "\U0001F408\U0000200D\U00002B1B", "black cat"},
++{1, "\U0001F981", "lion"},
++{1, "\U0001F42F", "tiger face"},
++{1, "\U0001F405", "tiger"},
++{1, "\U0001F406", "leopard"},
++{1, "\U0001F434", "horse face"},
++{1, "\U0001FACE", "moose"},
++{1, "\U0001FACF", "donkey"},
++{1, "\U0001F40E", "horse"},
++{1, "\U0001F984", "unicorn"},
++{1, "\U0001F993", "zebra"},
++{1, "\U0001F98C", "deer"},
++{1, "\U0001F9AC", "bison"},
++{1, "\U0001F42E", "cow face"},
++{1, "\U0001F402", "ox"},
++{1, "\U0001F403", "water buffalo"},
++{1, "\U0001F404", "cow"},
++{1, "\U0001F437", "pig face"},
++{1, "\U0001F416", "pig"},
++{1, "\U0001F417", "boar"},
++{1, "\U0001F43D", "pig nose"},
++{1, "\U0001F40F", "ram"},
++{1, "\U0001F411", "ewe"},
++{1, "\U0001F410", "goat"},
++{1, "\U0001F42A", "camel"},
++{1, "\U0001F42B", "two-hump camel"},
++{1, "\U0001F999", "llama"},
++{1, "\U0001F992", "giraffe"},
++{1, "\U0001F418", "elephant"},
++{1, "\U0001F9A3", "mammoth"},
++{1, "\U0001F98F", "rhinoceros"},
++{1, "\U0001F99B", "hippopotamus"},
++{1, "\U0001F42D", "mouse face"},
++{1, "\U0001F401", "mouse"},
++{1, "\U0001F400", "rat"},
++{1, "\U0001F439", "hamster"},
++{1, "\U0001F430", "rabbit face"},
++{1, "\U0001F407", "rabbit"},
++{1, "\U0001F43F\U0000FE0F", "chipmunk"},
++{1, "\U0001F9AB", "beaver"},
++{1, "\U0001F994", "hedgehog"},
++{1, "\U0001F987", "bat"},
++{1, "\U0001F43B", "bear"},
++{1, "\U0001F43B\U0000200D\U00002744\U0000FE0F", "polar bear"},
++{1, "\U0001F428", "koala"},
++{1, "\U0001F43C", "panda"},
++{1, "\U0001F9A5", "sloth"},
++{1, "\U0001F9A6", "otter"},
++{1, "\U0001F9A8", "skunk"},
++{1, "\U0001F998", "kangaroo"},
++{1, "\U0001F9A1", "badger"},
++{1, "\U0001F43E", "paw prints"},
++{1, "\U0001F983", "turkey"},
++{1, "\U0001F414", "chicken"},
++{1, "\U0001F413", "rooster"},
++{1, "\U0001F423", "hatching chick"},
++{1, "\U0001F424", "baby chick"},
++{1, "\U0001F425", "front-facing baby chick"},
++{1, "\U0001F426", "bird"},
++{1, "\U0001F427", "penguin"},
++{1, "\U0001F54A\U0000FE0F", "dove"},
++{1, "\U0001F985", "eagle"},
++{1, "\U0001F986", "duck"},
++{1, "\U0001F9A2", "swan"},
++{1, "\U0001F989", "owl"},
++{1, "\U0001F9A4", "dodo"},
++{1, "\U0001FAB6", "feather"},
++{1, "\U0001F9A9", "flamingo"},
++{1, "\U0001F99A", "peacock"},
++{1, "\U0001F99C", "parrot"},
++{1, "\U0001FABD", "wing"},
++{1, "\U0001F426\U0000200D\U00002B1B", "black bird"},
++{1, "\U0001FABF", "goose"},
++{1, "\U0001F426\U0000200D\U0001F525", "phoenix"},
++{1, "\U0001F438", "frog"},
++{1, "\U0001F40A", "crocodile"},
++{1, "\U0001F422", "turtle"},
++{1, "\U0001F98E", "lizard"},
++{1, "\U0001F40D", "snake"},
++{1, "\U0001F432", "dragon face"},
++{1, "\U0001F409", "dragon"},
++{1, "\U0001F995", "sauropod"},
++{1, "\U0001F996", "T-Rex"},
++{1, "\U0001F433", "spouting whale"},
++{1, "\U0001F40B", "whale"},
++{1, "\U0001F42C", "dolphin"},
++{1, "\U0001F9AD", "seal"},
++{1, "\U0001F41F", "fish"},
++{1, "\U0001F420", "tropical fish"},
++{1, "\U0001F421", "blowfish"},
++{1, "\U0001F988", "shark"},
++{1, "\U0001F419", "octopus"},
++{1, "\U0001F41A", "spiral shell"},
++{1, "\U0001FAB8", "coral"},
++{1, "\U0001FABC", "jellyfish"},
++{1, "\U0001F980", "crab"},
++{1, "\U0001F99E", "lobster"},
++{1, "\U0001F990", "shrimp"},
++{1, "\U0001F991", "squid"},
++{1, "\U0001F9AA", "oyster"},
++{1, "\U0001F40C", "snail"},
++{1, "\U0001F98B", "butterfly"},
++{1, "\U0001F41B", "bug"},
++{1, "\U0001F41C", "ant"},
++{1, "\U0001F41D", "honeybee"},
++{1, "\U0001FAB2", "beetle"},
++{1, "\U0001F41E", "lady beetle"},
++{1, "\U0001F997", "cricket"},
++{1, "\U0001FAB3", "cockroach"},
++{1, "\U0001F577\U0000FE0F", "spider"},
++{1, "\U0001F578\U0000FE0F", "spider web"},
++{1, "\U0001F982", "scorpion"},
++{1, "\U0001F99F", "mosquito"},
++{1, "\U0001FAB0", "fly"},
++{1, "\U0001FAB1", "worm"},
++{1, "\U0001F9A0", "microbe"},
++{1, "\U0001F490", "bouquet"},
++{1, "\U0001F338", "cherry blossom"},
++{1, "\U0001F4AE", "white flower"},
++{1, "\U0001FAB7", "lotus"},
++{1, "\U0001F3F5\U0000FE0F", "rosette"},
++{1, "\U0001F339", "rose"},
++{1, "\U0001F940", "wilted flower"},
++{1, "\U0001F33A", "hibiscus"},
++{1, "\U0001F33B", "sunflower"},
++{1, "\U0001F33C", "blossom"},
++{1, "\U0001F337", "tulip"},
++{1, "\U0001FABB", "hyacinth"},
++{1, "\U0001F331", "seedling"},
++{1, "\U0001FAB4", "potted plant"},
++{1, "\U0001F332", "evergreen tree"},
++{1, "\U0001F333", "deciduous tree"},
++{1, "\U0001F334", "palm tree"},
++{1, "\U0001F335", "cactus"},
++{1, "\U0001F33E", "sheaf of rice"},
++{1, "\U0001F33F", "herb"},
++{1, "\U00002618\U0000FE0F", "shamrock"},
++{1, "\U0001F340", "four leaf clover"},
++{1, "\U0001F341", "maple leaf"},
++{1, "\U0001F342", "fallen leaf"},
++{1, "\U0001F343", "leaf fluttering in wind"},
++{1, "\U0001FAB9", "empty nest"},
++{1, "\U0001FABA", "nest with eggs"},
++{1, "\U0001F344", "mushroom"},
++{1, "\U0001FABE", "leafless tree"},
++{2, "\U0001F347", "grapes"},
++{2, "\U0001F348", "melon"},
++{2, "\U0001F349", "watermelon"},
++{2, "\U0001F34A", "tangerine"},
++{2, "\U0001F34B", "lemon"},
++{2, "\U0001F34B\U0000200D\U0001F7E9", "lime"},
++{2, "\U0001F34C", "banana"},
++{2, "\U0001F34D", "pineapple"},
++{2, "\U0001F96D", "mango"},
++{2, "\U0001F34E", "red apple"},
++{2, "\U0001F34F", "green apple"},
++{2, "\U0001F350", "pear"},
++{2, "\U0001F351", "peach"},
++{2, "\U0001F352", "cherries"},
++{2, "\U0001F353", "strawberry"},
++{2, "\U0001FAD0", "blueberries"},
++{2, "\U0001F95D", "kiwi fruit"},
++{2, "\U0001F345", "tomato"},
++{2, "\U0001FAD2", "olive"},
++{2, "\U0001F965", "coconut"},
++{2, "\U0001F951", "avocado"},
++{2, "\U0001F346", "eggplant"},
++{2, "\U0001F954", "potato"},
++{2, "\U0001F955", "carrot"},
++{2, "\U0001F33D", "ear of corn"},
++{2, "\U0001F336\U0000FE0F", "hot pepper"},
++{2, "\U0001FAD1", "bell pepper"},
++{2, "\U0001F952", "cucumber"},
++{2, "\U0001F96C", "leafy green"},
++{2, "\U0001F966", "broccoli"},
++{2, "\U0001F9C4", "garlic"},
++{2, "\U0001F9C5", "onion"},
++{2, "\U0001F95C", "peanuts"},
++{2, "\U0001FAD8", "beans"},
++{2, "\U0001F330", "chestnut"},
++{2, "\U0001FADA", "ginger root"},
++{2, "\U0001FADB", "pea pod"},
++{2, "\U0001F344\U0000200D\U0001F7EB", "brown mushroom"},
++{2, "\U0001FADC", "root vegetable"},
++{2, "\U0001F35E", "bread"},
++{2, "\U0001F950", "croissant"},
++{2, "\U0001F956", "baguette bread"},
++{2, "\U0001FAD3", "flatbread"},
++{2, "\U0001F968", "pretzel"},
++{2, "\U0001F96F", "bagel"},
++{2, "\U0001F95E", "pancakes"},
++{2, "\U0001F9C7", "waffle"},
++{2, "\U0001F9C0", "cheese wedge"},
++{2, "\U0001F356", "meat on bone"},
++{2, "\U0001F357", "poultry leg"},
++{2, "\U0001F969", "cut of meat"},
++{2, "\U0001F953", "bacon"},
++{2, "\U0001F354", "hamburger"},
++{2, "\U0001F35F", "french fries"},
++{2, "\U0001F355", "pizza"},
++{2, "\U0001F32D", "hot dog"},
++{2, "\U0001F96A", "sandwich"},
++{2, "\U0001F32E", "taco"},
++{2, "\U0001F32F", "burrito"},
++{2, "\U0001FAD4", "tamale"},
++{2, "\U0001F959", "stuffed flatbread"},
++{2, "\U0001F9C6", "falafel"},
++{2, "\U0001F95A", "egg"},
++{2, "\U0001F373", "cooking"},
++{2, "\U0001F958", "shallow pan of food"},
++{2, "\U0001F372", "pot of food"},
++{2, "\U0001FAD5", "fondue"},
++{2, "\U0001F963", "bowl with spoon"},
++{2, "\U0001F957", "green salad"},
++{2, "\U0001F37F", "popcorn"},
++{2, "\U0001F9C8", "butter"},
++{2, "\U0001F9C2", "salt"},
++{2, "\U0001F96B", "canned food"},
++{2, "\U0001F371", "bento box"},
++{2, "\U0001F358", "rice cracker"},
++{2, "\U0001F359", "rice ball"},
++{2, "\U0001F35A", "cooked rice"},
++{2, "\U0001F35B", "curry rice"},
++{2, "\U0001F35C", "steaming bowl"},
++{2, "\U0001F35D", "spaghetti"},
++{2, "\U0001F360", "roasted sweet potato"},
++{2, "\U0001F362", "oden"},
++{2, "\U0001F363", "sushi"},
++{2, "\U0001F364", "fried shrimp"},
++{2, "\U0001F365", "fish cake with swirl"},
++{2, "\U0001F96E", "moon cake"},
++{2, "\U0001F361", "dango"},
++{2, "\U0001F95F", "dumpling"},
++{2, "\U0001F960", "fortune cookie"},
++{2, "\U0001F961", "takeout box"},
++{2, "\U0001F366", "soft ice cream"},
++{2, "\U0001F367", "shaved ice"},
++{2, "\U0001F368", "ice cream"},
++{2, "\U0001F369", "doughnut"},
++{2, "\U0001F36A", "cookie"},
++{2, "\U0001F382", "birthday cake"},
++{2, "\U0001F370", "shortcake"},
++{2, "\U0001F9C1", "cupcake"},
++{2, "\U0001F967", "pie"},
++{2, "\U0001F36B", "chocolate bar"},
++{2, "\U0001F36C", "candy"},
++{2, "\U0001F36D", "lollipop"},
++{2, "\U0001F36E", "custard"},
++{2, "\U0001F36F", "honey pot"},
++{2, "\U0001F37C", "baby bottle"},
++{2, "\U0001F95B", "glass of milk"},
++{2, "\U00002615", "hot beverage"},
++{2, "\U0001FAD6", "teapot"},
++{2, "\U0001F375", "teacup without handle"},
++{2, "\U0001F376", "sake"},
++{2, "\U0001F37E", "bottle with popping cork"},
++{2, "\U0001F377", "wine glass"},
++{2, "\U0001F378", "cocktail glass"},
++{2, "\U0001F379", "tropical drink"},
++{2, "\U0001F37A", "beer mug"},
++{2, "\U0001F37B", "clinking beer mugs"},
++{2, "\U0001F942", "clinking glasses"},
++{2, "\U0001F943", "tumbler glass"},
++{2, "\U0001FAD7", "pouring liquid"},
++{2, "\U0001F964", "cup with straw"},
++{2, "\U0001F9CB", "bubble tea"},
++{2, "\U0001F9C3", "beverage box"},
++{2, "\U0001F9C9", "mate"},
++{2, "\U0001F9CA", "ice"},
++{2, "\U0001F962", "chopsticks"},
++{2, "\U0001F37D\U0000FE0F", "fork and knife with plate"},
++{2, "\U0001F374", "fork and knife"},
++{2, "\U0001F944", "spoon"},
++{2, "\U0001F52A", "kitchen knife"},
++{2, "\U0001FAD9", "jar"},
++{2, "\U0001F3FA", "amphora"},
++{4, "\U0001F30D", "globe showing Europe-Africa"},
++{4, "\U0001F30E", "globe showing Americas"},
++{4, "\U0001F30F", "globe showing Asia-Australia"},
++{4, "\U0001F310", "globe with meridians"},
++{4, "\U0001F5FA\U0000FE0F", "world map"},
++{4, "\U0001F5FE", "map of Japan"},
++{4, "\U0001F9ED", "compass"},
++{4, "\U0001F3D4\U0000FE0F", "snow-capped mountain"},
++{4, "\U000026F0\U0000FE0F", "mountain"},
++{4, "\U0001F30B", "volcano"},
++{4, "\U0001F5FB", "mount fuji"},
++{4, "\U0001F3D5\U0000FE0F", "camping"},
++{4, "\U0001F3D6\U0000FE0F", "beach with umbrella"},
++{4, "\U0001F3DC\U0000FE0F", "desert"},
++{4, "\U0001F3DD\U0000FE0F", "desert island"},
++{4, "\U0001F3DE\U0000FE0F", "national park"},
++{4, "\U0001F3DF\U0000FE0F", "stadium"},
++{4, "\U0001F3DB\U0000FE0F", "classical building"},
++{4, "\U0001F3D7\U0000FE0F", "building construction"},
++{4, "\U0001F9F1", "brick"},
++{4, "\U0001FAA8", "rock"},
++{4, "\U0001FAB5", "wood"},
++{4, "\U0001F6D6", "hut"},
++{4, "\U0001F3D8\U0000FE0F", "houses"},
++{4, "\U0001F3DA\U0000FE0F", "derelict house"},
++{4, "\U0001F3E0", "house"},
++{4, "\U0001F3E1", "house with garden"},
++{4, "\U0001F3E2", "office building"},
++{4, "\U0001F3E3", "Japanese post office"},
++{4, "\U0001F3E4", "post office"},
++{4, "\U0001F3E5", "hospital"},
++{4, "\U0001F3E6", "bank"},
++{4, "\U0001F3E8", "hotel"},
++{4, "\U0001F3E9", "love hotel"},
++{4, "\U0001F3EA", "convenience store"},
++{4, "\U0001F3EB", "school"},
++{4, "\U0001F3EC", "department store"},
++{4, "\U0001F3ED", "factory"},
++{4, "\U0001F3EF", "Japanese castle"},
++{4, "\U0001F3F0", "castle"},
++{4, "\U0001F492", "wedding"},
++{4, "\U0001F5FC", "Tokyo tower"},
++{4, "\U0001F5FD", "Statue of Liberty"},
++{4, "\U000026EA", "church"},
++{4, "\U0001F54C", "mosque"},
++{4, "\U0001F6D5", "hindu temple"},
++{4, "\U0001F54D", "synagogue"},
++{4, "\U000026E9\U0000FE0F", "shinto shrine"},
++{4, "\U0001F54B", "kaaba"},
++{4, "\U000026F2", "fountain"},
++{4, "\U000026FA", "tent"},
++{4, "\U0001F301", "foggy"},
++{4, "\U0001F303", "night with stars"},
++{4, "\U0001F3D9\U0000FE0F", "cityscape"},
++{4, "\U0001F304", "sunrise over mountains"},
++{4, "\U0001F305", "sunrise"},
++{4, "\U0001F306", "cityscape at dusk"},
++{4, "\U0001F307", "sunset"},
++{4, "\U0001F309", "bridge at night"},
++{4, "\U00002668\U0000FE0F", "hot springs"},
++{4, "\U0001F3A0", "carousel horse"},
++{4, "\U0001F6DD", "playground slide"},
++{4, "\U0001F3A1", "ferris wheel"},
++{4, "\U0001F3A2", "roller coaster"},
++{4, "\U0001F488", "barber pole"},
++{4, "\U0001F3AA", "circus tent"},
++{4, "\U0001F682", "locomotive"},
++{4, "\U0001F683", "railway car"},
++{4, "\U0001F684", "high-speed train"},
++{4, "\U0001F685", "bullet train"},
++{4, "\U0001F686", "train"},
++{4, "\U0001F687", "metro"},
++{4, "\U0001F688", "light rail"},
++{4, "\U0001F689", "station"},
++{4, "\U0001F68A", "tram"},
++{4, "\U0001F69D", "monorail"},
++{4, "\U0001F69E", "mountain railway"},
++{4, "\U0001F68B", "tram car"},
++{4, "\U0001F68C", "bus"},
++{4, "\U0001F68D", "oncoming bus"},
++{4, "\U0001F68E", "trolleybus"},
++{4, "\U0001F690", "minibus"},
++{4, "\U0001F691", "ambulance"},
++{4, "\U0001F692", "fire engine"},
++{4, "\U0001F693", "police car"},
++{4, "\U0001F694", "oncoming police car"},
++{4, "\U0001F695", "taxi"},
++{4, "\U0001F696", "oncoming taxi"},
++{4, "\U0001F697", "automobile"},
++{4, "\U0001F698", "oncoming automobile"},
++{4, "\U0001F699", "sport utility vehicle"},
++{4, "\U0001F6FB", "pickup truck"},
++{4, "\U0001F69A", "delivery truck"},
++{4, "\U0001F69B", "articulated lorry"},
++{4, "\U0001F69C", "tractor"},
++{4, "\U0001F3CE\U0000FE0F", "racing car"},
++{4, "\U0001F3CD\U0000FE0F", "motorcycle"},
++{4, "\U0001F6F5", "motor scooter"},
++{4, "\U0001F9BD", "manual wheelchair"},
++{4, "\U0001F9BC", "motorized wheelchair"},
++{4, "\U0001F6FA", "auto rickshaw"},
++{4, "\U0001F6B2", "bicycle"},
++{4, "\U0001F6F4", "kick scooter"},
++{4, "\U0001F6F9", "skateboard"},
++{4, "\U0001F6FC", "roller skate"},
++{4, "\U0001F68F", "bus stop"},
++{4, "\U0001F6E3\U0000FE0F", "motorway"},
++{4, "\U0001F6E4\U0000FE0F", "railway track"},
++{4, "\U0001F6E2\U0000FE0F", "oil drum"},
++{4, "\U000026FD", "fuel pump"},
++{4, "\U0001F6DE", "wheel"},
++{4, "\U0001F6A8", "police car light"},
++{4, "\U0001F6A5", "horizontal traffic light"},
++{4, "\U0001F6A6", "vertical traffic light"},
++{4, "\U0001F6D1", "stop sign"},
++{4, "\U0001F6A7", "construction"},
++{4, "\U00002693", "anchor"},
++{4, "\U0001F6DF", "ring buoy"},
++{4, "\U000026F5", "sailboat"},
++{4, "\U0001F6F6", "canoe"},
++{4, "\U0001F6A4", "speedboat"},
++{4, "\U0001F6F3\U0000FE0F", "passenger ship"},
++{4, "\U000026F4\U0000FE0F", "ferry"},
++{4, "\U0001F6E5\U0000FE0F", "motor boat"},
++{4, "\U0001F6A2", "ship"},
++{4, "\U00002708\U0000FE0F", "airplane"},
++{4, "\U0001F6E9\U0000FE0F", "small airplane"},
++{4, "\U0001F6EB", "airplane departure"},
++{4, "\U0001F6EC", "airplane arrival"},
++{4, "\U0001FA82", "parachute"},
++{4, "\U0001F4BA", "seat"},
++{4, "\U0001F681", "helicopter"},
++{4, "\U0001F69F", "suspension railway"},
++{4, "\U0001F6A0", "mountain cableway"},
++{4, "\U0001F6A1", "aerial tramway"},
++{4, "\U0001F6F0\U0000FE0F", "satellite"},
++{4, "\U0001F680", "rocket"},
++{4, "\U0001F6F8", "flying saucer"},
++{4, "\U0001F6CE\U0000FE0F", "bellhop bell"},
++{4, "\U0001F9F3", "luggage"},
++{4, "\U0000231B", "hourglass done"},
++{4, "\U000023F3", "hourglass not done"},
++{4, "\U0000231A", "watch"},
++{4, "\U000023F0", "alarm clock"},
++{4, "\U000023F1\U0000FE0F", "stopwatch"},
++{4, "\U000023F2\U0000FE0F", "timer clock"},
++{4, "\U0001F570\U0000FE0F", "mantelpiece clock"},
++{4, "\U0001F55B", "twelve o’clock"},
++{4, "\U0001F567", "twelve-thirty"},
++{4, "\U0001F550", "one o’clock"},
++{4, "\U0001F55C", "one-thirty"},
++{4, "\U0001F551", "two o’clock"},
++{4, "\U0001F55D", "two-thirty"},
++{4, "\U0001F552", "three o’clock"},
++{4, "\U0001F55E", "three-thirty"},
++{4, "\U0001F553", "four o’clock"},
++{4, "\U0001F55F", "four-thirty"},
++{4, "\U0001F554", "five o’clock"},
++{4, "\U0001F560", "five-thirty"},
++{4, "\U0001F555", "six o’clock"},
++{4, "\U0001F561", "six-thirty"},
++{4, "\U0001F556", "seven o’clock"},
++{4, "\U0001F562", "seven-thirty"},
++{4, "\U0001F557", "eight o’clock"},
++{4, "\U0001F563", "eight-thirty"},
++{4, "\U0001F558", "nine o’clock"},
++{4, "\U0001F564", "nine-thirty"},
++{4, "\U0001F559", "ten o’clock"},
++{4, "\U0001F565", "ten-thirty"},
++{4, "\U0001F55A", "eleven o’clock"},
++{4, "\U0001F566", "eleven-thirty"},
++{4, "\U0001F311", "new moon"},
++{4, "\U0001F312", "waxing crescent moon"},
++{4, "\U0001F313", "first quarter moon"},
++{4, "\U0001F314", "waxing gibbous moon"},
++{4, "\U0001F315", "full moon"},
++{4, "\U0001F316", "waning gibbous moon"},
++{4, "\U0001F317", "last quarter moon"},
++{4, "\U0001F318", "waning crescent moon"},
++{4, "\U0001F319", "crescent moon"},
++{4, "\U0001F31A", "new moon face"},
++{4, "\U0001F31B", "first quarter moon face"},
++{4, "\U0001F31C", "last quarter moon face"},
++{4, "\U0001F321\U0000FE0F", "thermometer"},
++{4, "\U00002600\U0000FE0F", "sun"},
++{4, "\U0001F31D", "full moon face"},
++{4, "\U0001F31E", "sun with face"},
++{4, "\U0001FA90", "ringed planet"},
++{4, "\U00002B50", "star"},
++{4, "\U0001F31F", "glowing star"},
++{4, "\U0001F320", "shooting star"},
++{4, "\U0001F30C", "milky way"},
++{4, "\U00002601\U0000FE0F", "cloud"},
++{4, "\U000026C5", "sun behind cloud"},
++{4, "\U000026C8\U0000FE0F", "cloud with lightning and rain"},
++{4, "\U0001F324\U0000FE0F", "sun behind small cloud"},
++{4, "\U0001F325\U0000FE0F", "sun behind large cloud"},
++{4, "\U0001F326\U0000FE0F", "sun behind rain cloud"},
++{4, "\U0001F327\U0000FE0F", "cloud with rain"},
++{4, "\U0001F328\U0000FE0F", "cloud with snow"},
++{4, "\U0001F329\U0000FE0F", "cloud with lightning"},
++{4, "\U0001F32A\U0000FE0F", "tornado"},
++{4, "\U0001F32B\U0000FE0F", "fog"},
++{4, "\U0001F32C\U0000FE0F", "wind face"},
++{4, "\U0001F300", "cyclone"},
++{4, "\U0001F308", "rainbow"},
++{4, "\U0001F302", "closed umbrella"},
++{4, "\U00002602\U0000FE0F", "umbrella"},
++{4, "\U00002614", "umbrella with rain drops"},
++{4, "\U000026F1\U0000FE0F", "umbrella on ground"},
++{4, "\U000026A1", "high voltage"},
++{4, "\U00002744\U0000FE0F", "snowflake"},
++{4, "\U00002603\U0000FE0F", "snowman"},
++{4, "\U000026C4", "snowman without snow"},
++{4, "\U00002604\U0000FE0F", "comet"},
++{4, "\U0001F525", "fire"},
++{4, "\U0001F4A7", "droplet"},
++{4, "\U0001F30A", "water wave"},
++{3, "\U0001F383", "jack-o-lantern"},
++{3, "\U0001F384", "Christmas tree"},
++{3, "\U0001F386", "fireworks"},
++{3, "\U0001F387", "sparkler"},
++{3, "\U0001F9E8", "firecracker"},
++{3, "\U00002728", "sparkles"},
++{3, "\U0001F388", "balloon"},
++{3, "\U0001F389", "party popper"},
++{3, "\U0001F38A", "confetti ball"},
++{3, "\U0001F38B", "tanabata tree"},
++{3, "\U0001F38D", "pine decoration"},
++{3, "\U0001F38E", "Japanese dolls"},
++{3, "\U0001F38F", "carp streamer"},
++{3, "\U0001F390", "wind chime"},
++{3, "\U0001F391", "moon viewing ceremony"},
++{3, "\U0001F9E7", "red envelope"},
++{3, "\U0001F380", "ribbon"},
++{3, "\U0001F381", "wrapped gift"},
++{3, "\U0001F397\U0000FE0F", "reminder ribbon"},
++{3, "\U0001F39F\U0000FE0F", "admission tickets"},
++{3, "\U0001F3AB", "ticket"},
++{3, "\U0001F396\U0000FE0F", "military medal"},
++{3, "\U0001F3C6", "trophy"},
++{3, "\U0001F3C5", "sports medal"},
++{3, "\U0001F947", "1st place medal"},
++{3, "\U0001F948", "2nd place medal"},
++{3, "\U0001F949", "3rd place medal"},
++{3, "\U000026BD", "soccer ball"},
++{3, "\U000026BE", "baseball"},
++{3, "\U0001F94E", "softball"},
++{3, "\U0001F3C0", "basketball"},
++{3, "\U0001F3D0", "volleyball"},
++{3, "\U0001F3C8", "american football"},
++{3, "\U0001F3C9", "rugby football"},
++{3, "\U0001F3BE", "tennis"},
++{3, "\U0001F94F", "flying disc"},
++{3, "\U0001F3B3", "bowling"},
++{3, "\U0001F3CF", "cricket game"},
++{3, "\U0001F3D1", "field hockey"},
++{3, "\U0001F3D2", "ice hockey"},
++{3, "\U0001F94D", "lacrosse"},
++{3, "\U0001F3D3", "ping pong"},
++{3, "\U0001F3F8", "badminton"},
++{3, "\U0001F94A", "boxing glove"},
++{3, "\U0001F94B", "martial arts uniform"},
++{3, "\U0001F945", "goal net"},
++{3, "\U000026F3", "flag in hole"},
++{3, "\U000026F8\U0000FE0F", "ice skate"},
++{3, "\U0001F3A3", "fishing pole"},
++{3, "\U0001F93F", "diving mask"},
++{3, "\U0001F3BD", "running shirt"},
++{3, "\U0001F3BF", "skis"},
++{3, "\U0001F6F7", "sled"},
++{3, "\U0001F94C", "curling stone"},
++{3, "\U0001F3AF", "bullseye"},
++{3, "\U0001FA80", "yo-yo"},
++{3, "\U0001FA81", "kite"},
++{3, "\U0001F52B", "water pistol"},
++{3, "\U0001F3B1", "pool 8 ball"},
++{3, "\U0001F52E", "crystal ball"},
++{3, "\U0001FA84", "magic wand"},
++{3, "\U0001F3AE", "video game"},
++{3, "\U0001F579\U0000FE0F", "joystick"},
++{3, "\U0001F3B0", "slot machine"},
++{3, "\U0001F3B2", "game die"},
++{3, "\U0001F9E9", "puzzle piece"},
++{3, "\U0001F9F8", "teddy bear"},
++{3, "\U0001FA85", "piñata"},
++{3, "\U0001FAA9", "mirror ball"},
++{3, "\U0001FA86", "nesting dolls"},
++{3, "\U00002660\U0000FE0F", "spade suit"},
++{3, "\U00002665\U0000FE0F", "heart suit"},
++{3, "\U00002666\U0000FE0F", "diamond suit"},
++{3, "\U00002663\U0000FE0F", "club suit"},
++{3, "\U0000265F\U0000FE0F", "chess pawn"},
++{3, "\U0001F0CF", "joker"},
++{3, "\U0001F004", "mahjong red dragon"},
++{3, "\U0001F3B4", "flower playing cards"},
++{3, "\U0001F3AD", "performing arts"},
++{3, "\U0001F5BC\U0000FE0F", "framed picture"},
++{3, "\U0001F3A8", "artist palette"},
++{3, "\U0001F9F5", "thread"},
++{3, "\U0001FAA1", "sewing needle"},
++{3, "\U0001F9F6", "yarn"},
++{3, "\U0001FAA2", "knot"},
++{5, "\U0001F453", "glasses"},
++{5, "\U0001F576\U0000FE0F", "sunglasses"},
++{5, "\U0001F97D", "goggles"},
++{5, "\U0001F97C", "lab coat"},
++{5, "\U0001F9BA", "safety vest"},
++{5, "\U0001F454", "necktie"},
++{5, "\U0001F455", "t-shirt"},
++{5, "\U0001F456", "jeans"},
++{5, "\U0001F9E3", "scarf"},
++{5, "\U0001F9E4", "gloves"},
++{5, "\U0001F9E5", "coat"},
++{5, "\U0001F9E6", "socks"},
++{5, "\U0001F457", "dress"},
++{5, "\U0001F458", "kimono"},
++{5, "\U0001F97B", "sari"},
++{5, "\U0001FA71", "one-piece swimsuit"},
++{5, "\U0001FA72", "briefs"},
++{5, "\U0001FA73", "shorts"},
++{5, "\U0001F459", "bikini"},
++{5, "\U0001F45A", "woman’s clothes"},
++{5, "\U0001FAAD", "folding hand fan"},
++{5, "\U0001F45B", "purse"},
++{5, "\U0001F45C", "handbag"},
++{5, "\U0001F45D", "clutch bag"},
++{5, "\U0001F6CD\U0000FE0F", "shopping bags"},
++{5, "\U0001F392", "backpack"},
++{5, "\U0001FA74", "thong sandal"},
++{5, "\U0001F45E", "man’s shoe"},
++{5, "\U0001F45F", "running shoe"},
++{5, "\U0001F97E", "hiking boot"},
++{5, "\U0001F97F", "flat shoe"},
++{5, "\U0001F460", "high-heeled shoe"},
++{5, "\U0001F461", "woman’s sandal"},
++{5, "\U0001FA70", "ballet shoes"},
++{5, "\U0001F462", "woman’s boot"},
++{5, "\U0001FAAE", "hair pick"},
++{5, "\U0001F451", "crown"},
++{5, "\U0001F452", "woman’s hat"},
++{5, "\U0001F3A9", "top hat"},
++{5, "\U0001F393", "graduation cap"},
++{5, "\U0001F9E2", "billed cap"},
++{5, "\U0001FA96", "military helmet"},
++{5, "\U000026D1\U0000FE0F", "rescue worker’s helmet"},
++{5, "\U0001F4FF", "prayer beads"},
++{5, "\U0001F484", "lipstick"},
++{5, "\U0001F48D", "ring"},
++{5, "\U0001F48E", "gem stone"},
++{5, "\U0001F507", "muted speaker"},
++{5, "\U0001F508", "speaker low volume"},
++{5, "\U0001F509", "speaker medium volume"},
++{5, "\U0001F50A", "speaker high volume"},
++{5, "\U0001F4E2", "loudspeaker"},
++{5, "\U0001F4E3", "megaphone"},
++{5, "\U0001F4EF", "postal horn"},
++{5, "\U0001F514", "bell"},
++{5, "\U0001F515", "bell with slash"},
++{5, "\U0001F3BC", "musical score"},
++{5, "\U0001F3B5", "musical note"},
++{5, "\U0001F3B6", "musical notes"},
++{5, "\U0001F399\U0000FE0F", "studio microphone"},
++{5, "\U0001F39A\U0000FE0F", "level slider"},
++{5, "\U0001F39B\U0000FE0F", "control knobs"},
++{5, "\U0001F3A4", "microphone"},
++{5, "\U0001F3A7", "headphone"},
++{5, "\U0001F4FB", "radio"},
++{5, "\U0001F3B7", "saxophone"},
++{5, "\U0001F3BA", "trumpet"},
++{5, "\U0001FA97", "accordion"},
++{5, "\U0001F3B8", "guitar"},
++{5, "\U0001F3B9", "musical keyboard"},
++{5, "\U0001F3BB", "violin"},
++{5, "\U0001FA95", "banjo"},
++{5, "\U0001F941", "drum"},
++{5, "\U0001FA98", "long drum"},
++{5, "\U0001FA87", "maracas"},
++{5, "\U0001FA88", "flute"},
++{5, "\U0001FA89", "harp"},
++{5, "\U0001F4F1", "mobile phone"},
++{5, "\U0001F4F2", "mobile phone with arrow"},
++{5, "\U0000260E\U0000FE0F", "telephone"},
++{5, "\U0001F4DE", "telephone receiver"},
++{5, "\U0001F4DF", "pager"},
++{5, "\U0001F4E0", "fax machine"},
++{5, "\U0001F50B", "battery"},
++{5, "\U0001FAAB", "low battery"},
++{5, "\U0001F50C", "electric plug"},
++{5, "\U0001F4BB", "laptop"},
++{5, "\U0001F5A5\U0000FE0F", "desktop computer"},
++{5, "\U0001F5A8\U0000FE0F", "printer"},
++{5, "\U00002328\U0000FE0F", "keyboard"},
++{5, "\U0001F5B1\U0000FE0F", "computer mouse"},
++{5, "\U0001F5B2\U0000FE0F", "trackball"},
++{5, "\U0001F4BD", "computer disk"},
++{5, "\U0001F4BE", "floppy disk"},
++{5, "\U0001F4BF", "optical disk"},
++{5, "\U0001F4C0", "dvd"},
++{5, "\U0001F9EE", "abacus"},
++{5, "\U0001F3A5", "movie camera"},
++{5, "\U0001F39E\U0000FE0F", "film frames"},
++{5, "\U0001F4FD\U0000FE0F", "film projector"},
++{5, "\U0001F3AC", "clapper board"},
++{5, "\U0001F4FA", "television"},
++{5, "\U0001F4F7", "camera"},
++{5, "\U0001F4F8", "camera with flash"},
++{5, "\U0001F4F9", "video camera"},
++{5, "\U0001F4FC", "videocassette"},
++{5, "\U0001F50D", "magnifying glass tilted left"},
++{5, "\U0001F50E", "magnifying glass tilted right"},
++{5, "\U0001F56F\U0000FE0F", "candle"},
++{5, "\U0001F4A1", "light bulb"},
++{5, "\U0001F526", "flashlight"},
++{5, "\U0001F3EE", "red paper lantern"},
++{5, "\U0001FA94", "diya lamp"},
++{5, "\U0001F4D4", "notebook with decorative cover"},
++{5, "\U0001F4D5", "closed book"},
++{5, "\U0001F4D6", "open book"},
++{5, "\U0001F4D7", "green book"},
++{5, "\U0001F4D8", "blue book"},
++{5, "\U0001F4D9", "orange book"},
++{5, "\U0001F4DA", "books"},
++{5, "\U0001F4D3", "notebook"},
++{5, "\U0001F4D2", "ledger"},
++{5, "\U0001F4C3", "page with curl"},
++{5, "\U0001F4DC", "scroll"},
++{5, "\U0001F4C4", "page facing up"},
++{5, "\U0001F4F0", "newspaper"},
++{5, "\U0001F5DE\U0000FE0F", "rolled-up newspaper"},
++{5, "\U0001F4D1", "bookmark tabs"},
++{5, "\U0001F516", "bookmark"},
++{5, "\U0001F3F7\U0000FE0F", "label"},
++{5, "\U0001FA99", "coin"},
++{5, "\U0001F4B0", "money bag"},
++{5, "\U0001F4B4", "yen banknote"},
++{5, "\U0001F4B5", "dollar banknote"},
++{5, "\U0001F4B6", "euro banknote"},
++{5, "\U0001F4B7", "pound banknote"},
++{5, "\U0001F4B8", "money with wings"},
++{5, "\U0001F4B3", "credit card"},
++{5, "\U0001F9FE", "receipt"},
++{5, "\U0001F4B9", "chart increasing with yen"},
++{5, "\U00002709\U0000FE0F", "envelope"},
++{5, "\U0001F4E7", "e-mail"},
++{5, "\U0001F4E8", "incoming envelope"},
++{5, "\U0001F4E9", "envelope with arrow"},
++{5, "\U0001F4E4", "outbox tray"},
++{5, "\U0001F4E5", "inbox tray"},
++{5, "\U0001F4E6", "package"},
++{5, "\U0001F4EB", "closed mailbox with raised flag"},
++{5, "\U0001F4EA", "closed mailbox with lowered flag"},
++{5, "\U0001F4EC", "open mailbox with raised flag"},
++{5, "\U0001F4ED", "open mailbox with lowered flag"},
++{5, "\U0001F4EE", "postbox"},
++{5, "\U0001F5F3\U0000FE0F", "ballot box with ballot"},
++{5, "\U0000270F\U0000FE0F", "pencil"},
++{5, "\U00002712\U0000FE0F", "black nib"},
++{5, "\U0001F58B\U0000FE0F", "fountain pen"},
++{5, "\U0001F58A\U0000FE0F", "pen"},
++{5, "\U0001F58C\U0000FE0F", "paintbrush"},
++{5, "\U0001F58D\U0000FE0F", "crayon"},
++{5, "\U0001F4DD", "memo"},
++{5, "\U0001F4BC", "briefcase"},
++{5, "\U0001F4C1", "file folder"},
++{5, "\U0001F4C2", "open file folder"},
++{5, "\U0001F5C2\U0000FE0F", "card index dividers"},
++{5, "\U0001F4C5", "calendar"},
++{5, "\U0001F4C6", "tear-off calendar"},
++{5, "\U0001F5D2\U0000FE0F", "spiral notepad"},
++{5, "\U0001F5D3\U0000FE0F", "spiral calendar"},
++{5, "\U0001F4C7", "card index"},
++{5, "\U0001F4C8", "chart increasing"},
++{5, "\U0001F4C9", "chart decreasing"},
++{5, "\U0001F4CA", "bar chart"},
++{5, "\U0001F4CB", "clipboard"},
++{5, "\U0001F4CC", "pushpin"},
++{5, "\U0001F4CD", "round pushpin"},
++{5, "\U0001F4CE", "paperclip"},
++{5, "\U0001F587\U0000FE0F", "linked paperclips"},
++{5, "\U0001F4CF", "straight ruler"},
++{5, "\U0001F4D0", "triangular ruler"},
++{5, "\U00002702\U0000FE0F", "scissors"},
++{5, "\U0001F5C3\U0000FE0F", "card file box"},
++{5, "\U0001F5C4\U0000FE0F", "file cabinet"},
++{5, "\U0001F5D1\U0000FE0F", "wastebasket"},
++{5, "\U0001F512", "locked"},
++{5, "\U0001F513", "unlocked"},
++{5, "\U0001F50F", "locked with pen"},
++{5, "\U0001F510", "locked with key"},
++{5, "\U0001F511", "key"},
++{5, "\U0001F5DD\U0000FE0F", "old key"},
++{5, "\U0001F528", "hammer"},
++{5, "\U0001FA93", "axe"},
++{5, "\U000026CF\U0000FE0F", "pick"},
++{5, "\U00002692\U0000FE0F", "hammer and pick"},
++{5, "\U0001F6E0\U0000FE0F", "hammer and wrench"},
++{5, "\U0001F5E1\U0000FE0F", "dagger"},
++{5, "\U00002694\U0000FE0F", "crossed swords"},
++{5, "\U0001F4A3", "bomb"},
++{5, "\U0001FA83", "boomerang"},
++{5, "\U0001F3F9", "bow and arrow"},
++{5, "\U0001F6E1\U0000FE0F", "shield"},
++{5, "\U0001FA9A", "carpentry saw"},
++{5, "\U0001F527", "wrench"},
++{5, "\U0001FA9B", "screwdriver"},
++{5, "\U0001F529", "nut and bolt"},
++{5, "\U00002699\U0000FE0F", "gear"},
++{5, "\U0001F5DC\U0000FE0F", "clamp"},
++{5, "\U00002696\U0000FE0F", "balance scale"},
++{5, "\U0001F9AF", "white cane"},
++{5, "\U0001F517", "link"},
++{5, "\U000026D3\U0000FE0F\U0000200D\U0001F4A5", "broken chain"},
++{5, "\U000026D3\U0000FE0F", "chains"},
++{5, "\U0001FA9D", "hook"},
++{5, "\U0001F9F0", "toolbox"},
++{5, "\U0001F9F2", "magnet"},
++{5, "\U0001FA9C", "ladder"},
++{5, "\U0001FA8F", "shovel"},
++{5, "\U00002697\U0000FE0F", "alembic"},
++{5, "\U0001F9EA", "test tube"},
++{5, "\U0001F9EB", "petri dish"},
++{5, "\U0001F9EC", "dna"},
++{5, "\U0001F52C", "microscope"},
++{5, "\U0001F52D", "telescope"},
++{5, "\U0001F4E1", "satellite antenna"},
++{5, "\U0001F489", "syringe"},
++{5, "\U0001FA78", "drop of blood"},
++{5, "\U0001F48A", "pill"},
++{5, "\U0001FA79", "adhesive bandage"},
++{5, "\U0001FA7C", "crutch"},
++{5, "\U0001FA7A", "stethoscope"},
++{5, "\U0001FA7B", "x-ray"},
++{5, "\U0001F6AA", "door"},
++{5, "\U0001F6D7", "elevator"},
++{5, "\U0001FA9E", "mirror"},
++{5, "\U0001FA9F", "window"},
++{5, "\U0001F6CF\U0000FE0F", "bed"},
++{5, "\U0001F6CB\U0000FE0F", "couch and lamp"},
++{5, "\U0001FA91", "chair"},
++{5, "\U0001F6BD", "toilet"},
++{5, "\U0001FAA0", "plunger"},
++{5, "\U0001F6BF", "shower"},
++{5, "\U0001F6C1", "bathtub"},
++{5, "\U0001FAA4", "mouse trap"},
++{5, "\U0001FA92", "razor"},
++{5, "\U0001F9F4", "lotion bottle"},
++{5, "\U0001F9F7", "safety pin"},
++{5, "\U0001F9F9", "broom"},
++{5, "\U0001F9FA", "basket"},
++{5, "\U0001F9FB", "roll of paper"},
++{5, "\U0001FAA3", "bucket"},
++{5, "\U0001F9FC", "soap"},
++{5, "\U0001FAE7", "bubbles"},
++{5, "\U0001FAA5", "toothbrush"},
++{5, "\U0001F9FD", "sponge"},
++{5, "\U0001F9EF", "fire extinguisher"},
++{5, "\U0001F6D2", "shopping cart"},
++{5, "\U0001F6AC", "cigarette"},
++{5, "\U000026B0\U0000FE0F", "coffin"},
++{5, "\U0001FAA6", "headstone"},
++{5, "\U000026B1\U0000FE0F", "funeral urn"},
++{5, "\U0001F9FF", "nazar amulet"},
++{5, "\U0001FAAC", "hamsa"},
++{5, "\U0001F5FF", "moai"},
++{5, "\U0001FAA7", "placard"},
++{5, "\U0001FAAA", "identification card"},
++{6, "\U0001F3E7", "ATM sign"},
++{6, "\U0001F6AE", "litter in bin sign"},
++{6, "\U0001F6B0", "potable water"},
++{6, "\U0000267F", "wheelchair symbol"},
++{6, "\U0001F6B9", "men’s room"},
++{6, "\U0001F6BA", "women’s room"},
++{6, "\U0001F6BB", "restroom"},
++{6, "\U0001F6BC", "baby symbol"},
++{6, "\U0001F6BE", "water closet"},
++{6, "\U0001F6C2", "passport control"},
++{6, "\U0001F6C3", "customs"},
++{6, "\U0001F6C4", "baggage claim"},
++{6, "\U0001F6C5", "left luggage"},
++{6, "\U000026A0\U0000FE0F", "warning"},
++{6, "\U0001F6B8", "children crossing"},
++{6, "\U000026D4", "no entry"},
++{6, "\U0001F6AB", "prohibited"},
++{6, "\U0001F6B3", "no bicycles"},
++{6, "\U0001F6AD", "no smoking"},
++{6, "\U0001F6AF", "no littering"},
++{6, "\U0001F6B1", "non-potable water"},
++{6, "\U0001F6B7", "no pedestrians"},
++{6, "\U0001F4F5", "no mobile phones"},
++{6, "\U0001F51E", "no one under eighteen"},
++{6, "\U00002622\U0000FE0F", "radioactive"},
++{6, "\U00002623\U0000FE0F", "biohazard"},
++{6, "\U00002B06\U0000FE0F", "up arrow"},
++{6, "\U00002197\U0000FE0F", "up-right arrow"},
++{6, "\U000027A1\U0000FE0F", "right arrow"},
++{6, "\U00002198\U0000FE0F", "down-right arrow"},
++{6, "\U00002B07\U0000FE0F", "down arrow"},
++{6, "\U00002199\U0000FE0F", "down-left arrow"},
++{6, "\U00002B05\U0000FE0F", "left arrow"},
++{6, "\U00002196\U0000FE0F", "up-left arrow"},
++{6, "\U00002195\U0000FE0F", "up-down arrow"},
++{6, "\U00002194\U0000FE0F", "left-right arrow"},
++{6, "\U000021A9\U0000FE0F", "right arrow curving left"},
++{6, "\U000021AA\U0000FE0F", "left arrow curving right"},
++{6, "\U00002934\U0000FE0F", "right arrow curving up"},
++{6, "\U00002935\U0000FE0F", "right arrow curving down"},
++{6, "\U0001F503", "clockwise vertical arrows"},
++{6, "\U0001F504", "counterclockwise arrows button"},
++{6, "\U0001F519", "BACK arrow"},
++{6, "\U0001F51A", "END arrow"},
++{6, "\U0001F51B", "ON! arrow"},
++{6, "\U0001F51C", "SOON arrow"},
++{6, "\U0001F51D", "TOP arrow"},
++{6, "\U0001F6D0", "place of worship"},
++{6, "\U0000269B\U0000FE0F", "atom symbol"},
++{6, "\U0001F549\U0000FE0F", "om"},
++{6, "\U00002721\U0000FE0F", "star of David"},
++{6, "\U00002638\U0000FE0F", "wheel of dharma"},
++{6, "\U0000262F\U0000FE0F", "yin yang"},
++{6, "\U0000271D\U0000FE0F", "latin cross"},
++{6, "\U00002626\U0000FE0F", "orthodox cross"},
++{6, "\U0000262A\U0000FE0F", "star and crescent"},
++{6, "\U0000262E\U0000FE0F", "peace symbol"},
++{6, "\U0001F54E", "menorah"},
++{6, "\U0001F52F", "dotted six-pointed star"},
++{6, "\U0001FAAF", "khanda"},
++{6, "\U00002648", "Aries"},
++{6, "\U00002649", "Taurus"},
++{6, "\U0000264A", "Gemini"},
++{6, "\U0000264B", "Cancer"},
++{6, "\U0000264C", "Leo"},
++{6, "\U0000264D", "Virgo"},
++{6, "\U0000264E", "Libra"},
++{6, "\U0000264F", "Scorpio"},
++{6, "\U00002650", "Sagittarius"},
++{6, "\U00002651", "Capricorn"},
++{6, "\U00002652", "Aquarius"},
++{6, "\U00002653", "Pisces"},
++{6, "\U000026CE", "Ophiuchus"},
++{6, "\U0001F500", "shuffle tracks button"},
++{6, "\U0001F501", "repeat button"},
++{6, "\U0001F502", "repeat single button"},
++{6, "\U000025B6\U0000FE0F", "play button"},
++{6, "\U000023E9", "fast-forward button"},
++{6, "\U000023ED\U0000FE0F", "next track button"},
++{6, "\U000023EF\U0000FE0F", "play or pause button"},
++{6, "\U000025C0\U0000FE0F", "reverse button"},
++{6, "\U000023EA", "fast reverse button"},
++{6, "\U000023EE\U0000FE0F", "last track button"},
++{6, "\U0001F53C", "upwards button"},
++{6, "\U000023EB", "fast up button"},
++{6, "\U0001F53D", "downwards button"},
++{6, "\U000023EC", "fast down button"},
++{6, "\U000023F8\U0000FE0F", "pause button"},
++{6, "\U000023F9\U0000FE0F", "stop button"},
++{6, "\U000023FA\U0000FE0F", "record button"},
++{6, "\U000023CF\U0000FE0F", "eject button"},
++{6, "\U0001F3A6", "cinema"},
++{6, "\U0001F505", "dim button"},
++{6, "\U0001F506", "bright button"},
++{6, "\U0001F4F6", "antenna bars"},
++{6, "\U0001F6DC", "wireless"},
++{6, "\U0001F4F3", "vibration mode"},
++{6, "\U0001F4F4", "mobile phone off"},
++{6, "\U00002640\U0000FE0F", "female sign"},
++{6, "\U00002642\U0000FE0F", "male sign"},
++{6, "\U000026A7\U0000FE0F", "transgender symbol"},
++{6, "\U00002716\U0000FE0F", "multiply"},
++{6, "\U00002795", "plus"},
++{6, "\U00002796", "minus"},
++{6, "\U00002797", "divide"},
++{6, "\U0001F7F0", "heavy equals sign"},
++{6, "\U0000267E\U0000FE0F", "infinity"},
++{6, "\U0000203C\U0000FE0F", "double exclamation mark"},
++{6, "\U00002049\U0000FE0F", "exclamation question mark"},
++{6, "\U00002753", "red question mark"},
++{6, "\U00002754", "white question mark"},
++{6, "\U00002755", "white exclamation mark"},
++{6, "\U00002757", "red exclamation mark"},
++{6, "\U00003030\U0000FE0F", "wavy dash"},
++{6, "\U0001F4B1", "currency exchange"},
++{6, "\U0001F4B2", "heavy dollar sign"},
++{6, "\U00002695\U0000FE0F", "medical symbol"},
++{6, "\U0000267B\U0000FE0F", "recycling symbol"},
++{6, "\U0000269C\U0000FE0F", "fleur-de-lis"},
++{6, "\U0001F531", "trident emblem"},
++{6, "\U0001F4DB", "name badge"},
++{6, "\U0001F530", "Japanese symbol for beginner"},
++{6, "\U00002B55", "hollow red circle"},
++{6, "\U00002705", "check mark button"},
++{6, "\U00002611\U0000FE0F", "check box with check"},
++{6, "\U00002714\U0000FE0F", "check mark"},
++{6, "\U0000274C", "cross mark"},
++{6, "\U0000274E", "cross mark button"},
++{6, "\U000027B0", "curly loop"},
++{6, "\U000027BF", "double curly loop"},
++{6, "\U0000303D\U0000FE0F", "part alternation mark"},
++{6, "\U00002733\U0000FE0F", "eight-spoked asterisk"},
++{6, "\U00002734\U0000FE0F", "eight-pointed star"},
++{6, "\U00002747\U0000FE0F", "sparkle"},
++{6, "\U000000A9\U0000FE0F", "copyright"},
++{6, "\U000000AE\U0000FE0F", "registered"},
++{6, "\U00002122\U0000FE0F", "trade mark"},
++{6, "\U0001FADF", "splatter"},
++{6, "\U00000023\U0000FE0F\U000020E3", "keycap: #"},
++{6, "\U0000002A\U0000FE0F\U000020E3", "keycap: *"},
++{6, "\U00000030\U0000FE0F\U000020E3", "keycap: 0"},
++{6, "\U00000031\U0000FE0F\U000020E3", "keycap: 1"},
++{6, "\U00000032\U0000FE0F\U000020E3", "keycap: 2"},
++{6, "\U00000033\U0000FE0F\U000020E3", "keycap: 3"},
++{6, "\U00000034\U0000FE0F\U000020E3", "keycap: 4"},
++{6, "\U00000035\U0000FE0F\U000020E3", "keycap: 5"},
++{6, "\U00000036\U0000FE0F\U000020E3", "keycap: 6"},
++{6, "\U00000037\U0000FE0F\U000020E3", "keycap: 7"},
++{6, "\U00000038\U0000FE0F\U000020E3", "keycap: 8"},
++{6, "\U00000039\U0000FE0F\U000020E3", "keycap: 9"},
++{6, "\U0001F51F", "keycap: 10"},
++{6, "\U0001F520", "input latin uppercase"},
++{6, "\U0001F521", "input latin lowercase"},
++{6, "\U0001F522", "input numbers"},
++{6, "\U0001F523", "input symbols"},
++{6, "\U0001F524", "input latin letters"},
++{6, "\U0001F170\U0000FE0F", "A button (blood type)"},
++{6, "\U0001F18E", "AB button (blood type)"},
++{6, "\U0001F171\U0000FE0F", "B button (blood type)"},
++{6, "\U0001F191", "CL button"},
++{6, "\U0001F192", "COOL button"},
++{6, "\U0001F193", "FREE button"},
++{6, "\U00002139\U0000FE0F", "information"},
++{6, "\U0001F194", "ID button"},
++{6, "\U000024C2\U0000FE0F", "circled M"},
++{6, "\U0001F195", "NEW button"},
++{6, "\U0001F196", "NG button"},
++{6, "\U0001F17E\U0000FE0F", "O button (blood type)"},
++{6, "\U0001F197", "OK button"},
++{6, "\U0001F17F\U0000FE0F", "P button"},
++{6, "\U0001F198", "SOS button"},
++{6, "\U0001F199", "UP! button"},
++{6, "\U0001F19A", "VS button"},
++{6, "\U0001F201", "Japanese “here” button"},
++{6, "\U0001F202\U0000FE0F", "Japanese “service charge” button"},
++{6, "\U0001F237\U0000FE0F", "Japanese “monthly amount” button"},
++{6, "\U0001F236", "Japanese “not free of charge” button"},
++{6, "\U0001F22F", "Japanese “reserved” button"},
++{6, "\U0001F250", "Japanese “bargain” button"},
++{6, "\U0001F239", "Japanese “discount” button"},
++{6, "\U0001F21A", "Japanese “free of charge” button"},
++{6, "\U0001F232", "Japanese “prohibited” button"},
++{6, "\U0001F251", "Japanese “acceptable” button"},
++{6, "\U0001F238", "Japanese “application” button"},
++{6, "\U0001F234", "Japanese “passing grade” button"},
++{6, "\U0001F233", "Japanese “vacancy” button"},
++{6, "\U00003297\U0000FE0F", "Japanese “congratulations” button"},
++{6, "\U00003299\U0000FE0F", "Japanese “secret” button"},
++{6, "\U0001F23A", "Japanese “open for business” button"},
++{6, "\U0001F235", "Japanese “no vacancy” button"},
++{6, "\U0001F534", "red circle"},
++{6, "\U0001F7E0", "orange circle"},
++{6, "\U0001F7E1", "yellow circle"},
++{6, "\U0001F7E2", "green circle"},
++{6, "\U0001F535", "blue circle"},
++{6, "\U0001F7E3", "purple circle"},
++{6, "\U0001F7E4", "brown circle"},
++{6, "\U000026AB", "black circle"},
++{6, "\U000026AA", "white circle"},
++{6, "\U0001F7E5", "red square"},
++{6, "\U0001F7E7", "orange square"},
++{6, "\U0001F7E8", "yellow square"},
++{6, "\U0001F7E9", "green square"},
++{6, "\U0001F7E6", "blue square"},
++{6, "\U0001F7EA", "purple square"},
++{6, "\U0001F7EB", "brown square"},
++{6, "\U00002B1B", "black large square"},
++{6, "\U00002B1C", "white large square"},
++{6, "\U000025FC\U0000FE0F", "black medium square"},
++{6, "\U000025FB\U0000FE0F", "white medium square"},
++{6, "\U000025FE", "black medium-small square"},
++{6, "\U000025FD", "white medium-small square"},
++{6, "\U000025AA\U0000FE0F", "black small square"},
++{6, "\U000025AB\U0000FE0F", "white small square"},
++{6, "\U0001F536", "large orange diamond"},
++{6, "\U0001F537", "large blue diamond"},
++{6, "\U0001F538", "small orange diamond"},
++{6, "\U0001F539", "small blue diamond"},
++{6, "\U0001F53A", "red triangle pointed up"},
++{6, "\U0001F53B", "red triangle pointed down"},
++{6, "\U0001F4A0", "diamond with a dot"},
++{6, "\U0001F518", "radio button"},
++{6, "\U0001F533", "white square button"},
++{6, "\U0001F532", "black square button"},
++{7, "\U0001F3C1", "chequered flag"},
++{7, "\U0001F6A9", "triangular flag"},
++{7, "\U0001F38C", "crossed flags"},
++{7, "\U0001F3F4", "black flag"},
++{7, "\U0001F3F3\U0000FE0F", "white flag"},
++{7, "\U0001F3F3\U0000FE0F\U0000200D\U0001F308", "rainbow flag"},
++{7, "\U0001F3F3\U0000FE0F\U0000200D\U000026A7\U0000FE0F", "transgender flag"},
++{7, "\U0001F3F4\U0000200D\U00002620\U0000FE0F", "pirate flag"},
++{7, "\U0001F1E6\U0001F1E8", "flag: Ascension Island"},
++{7, "\U0001F1E6\U0001F1E9", "flag: Andorra"},
++{7, "\U0001F1E6\U0001F1EA", "flag: United Arab Emirates"},
++{7, "\U0001F1E6\U0001F1EB", "flag: Afghanistan"},
++{7, "\U0001F1E6\U0001F1EC", "flag: Antigua & Barbuda"},
++{7, "\U0001F1E6\U0001F1EE", "flag: Anguilla"},
++{7, "\U0001F1E6\U0001F1F1", "flag: Albania"},
++{7, "\U0001F1E6\U0001F1F2", "flag: Armenia"},
++{7, "\U0001F1E6\U0001F1F4", "flag: Angola"},
++{7, "\U0001F1E6\U0001F1F6", "flag: Antarctica"},
++{7, "\U0001F1E6\U0001F1F7", "flag: Argentina"},
++{7, "\U0001F1E6\U0001F1F8", "flag: American Samoa"},
++{7, "\U0001F1E6\U0001F1F9", "flag: Austria"},
++{7, "\U0001F1E6\U0001F1FA", "flag: Australia"},
++{7, "\U0001F1E6\U0001F1FC", "flag: Aruba"},
++{7, "\U0001F1E6\U0001F1FD", "flag: Åland Islands"},
++{7, "\U0001F1E6\U0001F1FF", "flag: Azerbaijan"},
++{7, "\U0001F1E7\U0001F1E6", "flag: Bosnia & Herzegovina"},
++{7, "\U0001F1E7\U0001F1E7", "flag: Barbados"},
++{7, "\U0001F1E7\U0001F1E9", "flag: Bangladesh"},
++{7, "\U0001F1E7\U0001F1EA", "flag: Belgium"},
++{7, "\U0001F1E7\U0001F1EB", "flag: Burkina Faso"},
++{7, "\U0001F1E7\U0001F1EC", "flag: Bulgaria"},
++{7, "\U0001F1E7\U0001F1ED", "flag: Bahrain"},
++{7, "\U0001F1E7\U0001F1EE", "flag: Burundi"},
++{7, "\U0001F1E7\U0001F1EF", "flag: Benin"},
++{7, "\U0001F1E7\U0001F1F1", "flag: St. Barthélemy"},
++{7, "\U0001F1E7\U0001F1F2", "flag: Bermuda"},
++{7, "\U0001F1E7\U0001F1F3", "flag: Brunei"},
++{7, "\U0001F1E7\U0001F1F4", "flag: Bolivia"},
++{7, "\U0001F1E7\U0001F1F6", "flag: Caribbean Netherlands"},
++{7, "\U0001F1E7\U0001F1F7", "flag: Brazil"},
++{7, "\U0001F1E7\U0001F1F8", "flag: Bahamas"},
++{7, "\U0001F1E7\U0001F1F9", "flag: Bhutan"},
++{7, "\U0001F1E7\U0001F1FB", "flag: Bouvet Island"},
++{7, "\U0001F1E7\U0001F1FC", "flag: Botswana"},
++{7, "\U0001F1E7\U0001F1FE", "flag: Belarus"},
++{7, "\U0001F1E7\U0001F1FF", "flag: Belize"},
++{7, "\U0001F1E8\U0001F1E6", "flag: Canada"},
++{7, "\U0001F1E8\U0001F1E8", "flag: Cocos (Keeling) Islands"},
++{7, "\U0001F1E8\U0001F1E9", "flag: Congo - Kinshasa"},
++{7, "\U0001F1E8\U0001F1EB", "flag: Central African Republic"},
++{7, "\U0001F1E8\U0001F1EC", "flag: Congo - Brazzaville"},
++{7, "\U0001F1E8\U0001F1ED", "flag: Switzerland"},
++{7, "\U0001F1E8\U0001F1EE", "flag: Côte d’Ivoire"},
++{7, "\U0001F1E8\U0001F1F0", "flag: Cook Islands"},
++{7, "\U0001F1E8\U0001F1F1", "flag: Chile"},
++{7, "\U0001F1E8\U0001F1F2", "flag: Cameroon"},
++{7, "\U0001F1E8\U0001F1F3", "flag: China"},
++{7, "\U0001F1E8\U0001F1F4", "flag: Colombia"},
++{7, "\U0001F1E8\U0001F1F5", "flag: Clipperton Island"},
++{7, "\U0001F1E8\U0001F1F6", "flag: Sark"},
++{7, "\U0001F1E8\U0001F1F7", "flag: Costa Rica"},
++{7, "\U0001F1E8\U0001F1FA", "flag: Cuba"},
++{7, "\U0001F1E8\U0001F1FB", "flag: Cape Verde"},
++{7, "\U0001F1E8\U0001F1FC", "flag: Curaçao"},
++{7, "\U0001F1E8\U0001F1FD", "flag: Christmas Island"},
++{7, "\U0001F1E8\U0001F1FE", "flag: Cyprus"},
++{7, "\U0001F1E8\U0001F1FF", "flag: Czechia"},
++{7, "\U0001F1E9\U0001F1EA", "flag: Germany"},
++{7, "\U0001F1E9\U0001F1EC", "flag: Diego Garcia"},
++{7, "\U0001F1E9\U0001F1EF", "flag: Djibouti"},
++{7, "\U0001F1E9\U0001F1F0", "flag: Denmark"},
++{7, "\U0001F1E9\U0001F1F2", "flag: Dominica"},
++{7, "\U0001F1E9\U0001F1F4", "flag: Dominican Republic"},
++{7, "\U0001F1E9\U0001F1FF", "flag: Algeria"},
++{7, "\U0001F1EA\U0001F1E6", "flag: Ceuta & Melilla"},
++{7, "\U0001F1EA\U0001F1E8", "flag: Ecuador"},
++{7, "\U0001F1EA\U0001F1EA", "flag: Estonia"},
++{7, "\U0001F1EA\U0001F1EC", "flag: Egypt"},
++{7, "\U0001F1EA\U0001F1ED", "flag: Western Sahara"},
++{7, "\U0001F1EA\U0001F1F7", "flag: Eritrea"},
++{7, "\U0001F1EA\U0001F1F8", "flag: Spain"},
++{7, "\U0001F1EA\U0001F1F9", "flag: Ethiopia"},
++{7, "\U0001F1EA\U0001F1FA", "flag: European Union"},
++{7, "\U0001F1EB\U0001F1EE", "flag: Finland"},
++{7, "\U0001F1EB\U0001F1EF", "flag: Fiji"},
++{7, "\U0001F1EB\U0001F1F0", "flag: Falkland Islands"},
++{7, "\U0001F1EB\U0001F1F2", "flag: Micronesia"},
++{7, "\U0001F1EB\U0001F1F4", "flag: Faroe Islands"},
++{7, "\U0001F1EB\U0001F1F7", "flag: France"},
++{7, "\U0001F1EC\U0001F1E6", "flag: Gabon"},
++{7, "\U0001F1EC\U0001F1E7", "flag: United Kingdom"},
++{7, "\U0001F1EC\U0001F1E9", "flag: Grenada"},
++{7, "\U0001F1EC\U0001F1EA", "flag: Georgia"},
++{7, "\U0001F1EC\U0001F1EB", "flag: French Guiana"},
++{7, "\U0001F1EC\U0001F1EC", "flag: Guernsey"},
++{7, "\U0001F1EC\U0001F1ED", "flag: Ghana"},
++{7, "\U0001F1EC\U0001F1EE", "flag: Gibraltar"},
++{7, "\U0001F1EC\U0001F1F1", "flag: Greenland"},
++{7, "\U0001F1EC\U0001F1F2", "flag: Gambia"},
++{7, "\U0001F1EC\U0001F1F3", "flag: Guinea"},
++{7, "\U0001F1EC\U0001F1F5", "flag: Guadeloupe"},
++{7, "\U0001F1EC\U0001F1F6", "flag: Equatorial Guinea"},
++{7, "\U0001F1EC\U0001F1F7", "flag: Greece"},
++{7, "\U0001F1EC\U0001F1F8", "flag: South Georgia & South Sandwich Islands"},
++{7, "\U0001F1EC\U0001F1F9", "flag: Guatemala"},
++{7, "\U0001F1EC\U0001F1FA", "flag: Guam"},
++{7, "\U0001F1EC\U0001F1FC", "flag: Guinea-Bissau"},
++{7, "\U0001F1EC\U0001F1FE", "flag: Guyana"},
++{7, "\U0001F1ED\U0001F1F0", "flag: Hong Kong SAR China"},
++{7, "\U0001F1ED\U0001F1F2", "flag: Heard Island & McDonald Islands"},
++{7, "\U0001F1ED\U0001F1F3", "flag: Honduras"},
++{7, "\U0001F1ED\U0001F1F7", "flag: Croatia"},
++{7, "\U0001F1ED\U0001F1F9", "flag: Haiti"},
++{7, "\U0001F1ED\U0001F1FA", "flag: Hungary"},
++{7, "\U0001F1EE\U0001F1E8", "flag: Canary Islands"},
++{7, "\U0001F1EE\U0001F1E9", "flag: Indonesia"},
++{7, "\U0001F1EE\U0001F1EA", "flag: Ireland"},
++{7, "\U0001F1EE\U0001F1F1", "flag: Israel"},
++{7, "\U0001F1EE\U0001F1F2", "flag: Isle of Man"},
++{7, "\U0001F1EE\U0001F1F3", "flag: India"},
++{7, "\U0001F1EE\U0001F1F4", "flag: British Indian Ocean Territory"},
++{7, "\U0001F1EE\U0001F1F6", "flag: Iraq"},
++{7, "\U0001F1EE\U0001F1F7", "flag: Iran"},
++{7, "\U0001F1EE\U0001F1F8", "flag: Iceland"},
++{7, "\U0001F1EE\U0001F1F9", "flag: Italy"},
++{7, "\U0001F1EF\U0001F1EA", "flag: Jersey"},
++{7, "\U0001F1EF\U0001F1F2", "flag: Jamaica"},
++{7, "\U0001F1EF\U0001F1F4", "flag: Jordan"},
++{7, "\U0001F1EF\U0001F1F5", "flag: Japan"},
++{7, "\U0001F1F0\U0001F1EA", "flag: Kenya"},
++{7, "\U0001F1F0\U0001F1EC", "flag: Kyrgyzstan"},
++{7, "\U0001F1F0\U0001F1ED", "flag: Cambodia"},
++{7, "\U0001F1F0\U0001F1EE", "flag: Kiribati"},
++{7, "\U0001F1F0\U0001F1F2", "flag: Comoros"},
++{7, "\U0001F1F0\U0001F1F3", "flag: St. Kitts & Nevis"},
++{7, "\U0001F1F0\U0001F1F5", "flag: North Korea"},
++{7, "\U0001F1F0\U0001F1F7", "flag: South Korea"},
++{7, "\U0001F1F0\U0001F1FC", "flag: Kuwait"},
++{7, "\U0001F1F0\U0001F1FE", "flag: Cayman Islands"},
++{7, "\U0001F1F0\U0001F1FF", "flag: Kazakhstan"},
++{7, "\U0001F1F1\U0001F1E6", "flag: Laos"},
++{7, "\U0001F1F1\U0001F1E7", "flag: Lebanon"},
++{7, "\U0001F1F1\U0001F1E8", "flag: St. Lucia"},
++{7, "\U0001F1F1\U0001F1EE", "flag: Liechtenstein"},
++{7, "\U0001F1F1\U0001F1F0", "flag: Sri Lanka"},
++{7, "\U0001F1F1\U0001F1F7", "flag: Liberia"},
++{7, "\U0001F1F1\U0001F1F8", "flag: Lesotho"},
++{7, "\U0001F1F1\U0001F1F9", "flag: Lithuania"},
++{7, "\U0001F1F1\U0001F1FA", "flag: Luxembourg"},
++{7, "\U0001F1F1\U0001F1FB", "flag: Latvia"},
++{7, "\U0001F1F1\U0001F1FE", "flag: Libya"},
++{7, "\U0001F1F2\U0001F1E6", "flag: Morocco"},
++{7, "\U0001F1F2\U0001F1E8", "flag: Monaco"},
++{7, "\U0001F1F2\U0001F1E9", "flag: Moldova"},
++{7, "\U0001F1F2\U0001F1EA", "flag: Montenegro"},
++{7, "\U0001F1F2\U0001F1EB", "flag: St. Martin"},
++{7, "\U0001F1F2\U0001F1EC", "flag: Madagascar"},
++{7, "\U0001F1F2\U0001F1ED", "flag: Marshall Islands"},
++{7, "\U0001F1F2\U0001F1F0", "flag: North Macedonia"},
++{7, "\U0001F1F2\U0001F1F1", "flag: Mali"},
++{7, "\U0001F1F2\U0001F1F2", "flag: Myanmar (Burma)"},
++{7, "\U0001F1F2\U0001F1F3", "flag: Mongolia"},
++{7, "\U0001F1F2\U0001F1F4", "flag: Macao SAR China"},
++{7, "\U0001F1F2\U0001F1F5", "flag: Northern Mariana Islands"},
++{7, "\U0001F1F2\U0001F1F6", "flag: Martinique"},
++{7, "\U0001F1F2\U0001F1F7", "flag: Mauritania"},
++{7, "\U0001F1F2\U0001F1F8", "flag: Montserrat"},
++{7, "\U0001F1F2\U0001F1F9", "flag: Malta"},
++{7, "\U0001F1F2\U0001F1FA", "flag: Mauritius"},
++{7, "\U0001F1F2\U0001F1FB", "flag: Maldives"},
++{7, "\U0001F1F2\U0001F1FC", "flag: Malawi"},
++{7, "\U0001F1F2\U0001F1FD", "flag: Mexico"},
++{7, "\U0001F1F2\U0001F1FE", "flag: Malaysia"},
++{7, "\U0001F1F2\U0001F1FF", "flag: Mozambique"},
++{7, "\U0001F1F3\U0001F1E6", "flag: Namibia"},
++{7, "\U0001F1F3\U0001F1E8", "flag: New Caledonia"},
++{7, "\U0001F1F3\U0001F1EA", "flag: Niger"},
++{7, "\U0001F1F3\U0001F1EB", "flag: Norfolk Island"},
++{7, "\U0001F1F3\U0001F1EC", "flag: Nigeria"},
++{7, "\U0001F1F3\U0001F1EE", "flag: Nicaragua"},
++{7, "\U0001F1F3\U0001F1F1", "flag: Netherlands"},
++{7, "\U0001F1F3\U0001F1F4", "flag: Norway"},
++{7, "\U0001F1F3\U0001F1F5", "flag: Nepal"},
++{7, "\U0001F1F3\U0001F1F7", "flag: Nauru"},
++{7, "\U0001F1F3\U0001F1FA", "flag: Niue"},
++{7, "\U0001F1F3\U0001F1FF", "flag: New Zealand"},
++{7, "\U0001F1F4\U0001F1F2", "flag: Oman"},
++{7, "\U0001F1F5\U0001F1E6", "flag: Panama"},
++{7, "\U0001F1F5\U0001F1EA", "flag: Peru"},
++{7, "\U0001F1F5\U0001F1EB", "flag: French Polynesia"},
++{7, "\U0001F1F5\U0001F1EC", "flag: Papua New Guinea"},
++{7, "\U0001F1F5\U0001F1ED", "flag: Philippines"},
++{7, "\U0001F1F5\U0001F1F0", "flag: Pakistan"},
++{7, "\U0001F1F5\U0001F1F1", "flag: Poland"},
++{7, "\U0001F1F5\U0001F1F2", "flag: St. Pierre & Miquelon"},
++{7, "\U0001F1F5\U0001F1F3", "flag: Pitcairn Islands"},
++{7, "\U0001F1F5\U0001F1F7", "flag: Puerto Rico"},
++{7, "\U0001F1F5\U0001F1F8", "flag: Palestinian Territories"},
++{7, "\U0001F1F5\U0001F1F9", "flag: Portugal"},
++{7, "\U0001F1F5\U0001F1FC", "flag: Palau"},
++{7, "\U0001F1F5\U0001F1FE", "flag: Paraguay"},
++{7, "\U0001F1F6\U0001F1E6", "flag: Qatar"},
++{7, "\U0001F1F7\U0001F1EA", "flag: Réunion"},
++{7, "\U0001F1F7\U0001F1F4", "flag: Romania"},
++{7, "\U0001F1F7\U0001F1F8", "flag: Serbia"},
++{7, "\U0001F1F7\U0001F1FA", "flag: Russia"},
++{7, "\U0001F1F7\U0001F1FC", "flag: Rwanda"},
++{7, "\U0001F1F8\U0001F1E6", "flag: Saudi Arabia"},
++{7, "\U0001F1F8\U0001F1E7", "flag: Solomon Islands"},
++{7, "\U0001F1F8\U0001F1E8", "flag: Seychelles"},
++{7, "\U0001F1F8\U0001F1E9", "flag: Sudan"},
++{7, "\U0001F1F8\U0001F1EA", "flag: Sweden"},
++{7, "\U0001F1F8\U0001F1EC", "flag: Singapore"},
++{7, "\U0001F1F8\U0001F1ED", "flag: St. Helena, Ascension & Tristan da Cunha"},
++{7, "\U0001F1F8\U0001F1EE", "flag: Slovenia"},
++{7, "\U0001F1F8\U0001F1EF", "flag: Svalbard & Jan Mayen"},
++{7, "\U0001F1F8\U0001F1F0", "flag: Slovakia"},
++{7, "\U0001F1F8\U0001F1F1", "flag: Sierra Leone"},
++{7, "\U0001F1F8\U0001F1F2", "flag: San Marino"},
++{7, "\U0001F1F8\U0001F1F3", "flag: Senegal"},
++{7, "\U0001F1F8\U0001F1F4", "flag: Somalia"},
++{7, "\U0001F1F8\U0001F1F7", "flag: Suriname"},
++{7, "\U0001F1F8\U0001F1F8", "flag: South Sudan"},
++{7, "\U0001F1F8\U0001F1F9", "flag: São Tomé & Príncipe"},
++{7, "\U0001F1F8\U0001F1FB", "flag: El Salvador"},
++{7, "\U0001F1F8\U0001F1FD", "flag: Sint Maarten"},
++{7, "\U0001F1F8\U0001F1FE", "flag: Syria"},
++{7, "\U0001F1F8\U0001F1FF", "flag: Eswatini"},
++{7, "\U0001F1F9\U0001F1E6", "flag: Tristan da Cunha"},
++{7, "\U0001F1F9\U0001F1E8", "flag: Turks & Caicos Islands"},
++{7, "\U0001F1F9\U0001F1E9", "flag: Chad"},
++{7, "\U0001F1F9\U0001F1EB", "flag: French Southern and Antarctic Lands"},
++{7, "\U0001F1F9\U0001F1EC", "flag: Togo"},
++{7, "\U0001F1F9\U0001F1ED", "flag: Thailand"},
++{7, "\U0001F1F9\U0001F1EF", "flag: Tajikistan"},
++{7, "\U0001F1F9\U0001F1F0", "flag: Tokelau"},
++{7, "\U0001F1F9\U0001F1F1", "flag: Timor-Leste"},
++{7, "\U0001F1F9\U0001F1F2", "flag: Turkmenistan"},
++{7, "\U0001F1F9\U0001F1F3", "flag: Tunisia"},
++{7, "\U0001F1F9\U0001F1F4", "flag: Tonga"},
++{7, "\U0001F1F9\U0001F1F7", "flag: Türkiye"},
++{7, "\U0001F1F9\U0001F1F9", "flag: Trinidad & Tobago"},
++{7, "\U0001F1F9\U0001F1FB", "flag: Tuvalu"},
++{7, "\U0001F1F9\U0001F1FC", "flag: Taiwan"},
++{7, "\U0001F1F9\U0001F1FF", "flag: Tanzania"},
++{7, "\U0001F1FA\U0001F1E6", "flag: Ukraine"},
++{7, "\U0001F1FA\U0001F1EC", "flag: Uganda"},
++{7, "\U0001F1FA\U0001F1F2", "flag: U.S. Outlying Islands"},
++{7, "\U0001F1FA\U0001F1F3", "flag: United Nations"},
++{7, "\U0001F1FA\U0001F1F8", "flag: United States"},
++{7, "\U0001F1FA\U0001F1FE", "flag: Uruguay"},
++{7, "\U0001F1FA\U0001F1FF", "flag: Uzbekistan"},
++{7, "\U0001F1FB\U0001F1E6", "flag: Vatican City"},
++{7, "\U0001F1FB\U0001F1E8", "flag: St. Vincent & Grenadines"},
++{7, "\U0001F1FB\U0001F1EA", "flag: Venezuela"},
++{7, "\U0001F1FB\U0001F1EC", "flag: British Virgin Islands"},
++{7, "\U0001F1FB\U0001F1EE", "flag: U.S. Virgin Islands"},
++{7, "\U0001F1FB\U0001F1F3", "flag: Vietnam"},
++{7, "\U0001F1FB\U0001F1FA", "flag: Vanuatu"},
++{7, "\U0001F1FC\U0001F1EB", "flag: Wallis & Futuna"},
++{7, "\U0001F1FC\U0001F1F8", "flag: Samoa"},
++{7, "\U0001F1FD\U0001F1F0", "flag: Kosovo"},
++{7, "\U0001F1FE\U0001F1EA", "flag: Yemen"},
++{7, "\U0001F1FE\U0001F1F9", "flag: Mayotte"},
++{7, "\U0001F1FF\U0001F1E6", "flag: South Africa"},
++{7, "\U0001F1FF\U0001F1F2", "flag: Zambia"},
++{7, "\U0001F1FF\U0001F1FC", "flag: Zimbabwe"},
++{7, "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", "flag: England"},
++{7, "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F", "flag: Scotland"},
++{7, "\U0001F3F4\U000E0067\U000E0062\U000E0077\U000E006C\U000E0073\U000E007F", "flag: Wales"},
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.h b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+new file mode 100644
+index 0000000000..b3b8e1d217
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SYMBOL_IMAGE_MAC_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SYMBOL_IMAGE_MAC_H_
++
++#include <string>
++
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/image/image_skia.h"
++
++namespace open_arc {
++
++// Draws the macOS system symbol `name` (an SF Symbol such as "star.fill") at
++// `point_size` in `color`. Empty if the system has no such symbol.
++gfx::ImageSkia SymbolImage(const std::string& name,
++                           float point_size,
++                           SkColor color);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SYMBOL_IMAGE_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+new file mode 100644
+index 0000000000..bf6d3d0dcc
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+@@ -0,0 +1,47 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++
++#import <AppKit/AppKit.h>
++
++#include "base/strings/sys_string_conversions.h"
++#include "skia/ext/skia_utils_mac.h"
++#include "ui/gfx/image/image_skia_util_mac.h"
++
++namespace open_arc {
++
++gfx::ImageSkia SymbolImage(const std::string& name,
++                           float point_size,
++                           SkColor color) {
++  NSImage* const symbol =
++      [NSImage imageWithSystemSymbolName:base::SysUTF8ToNSString(name)
++                accessibilityDescription:nil];
++  if (!symbol) {
++    return gfx::ImageSkia();
++  }
++  // Palette colors fill a symbol's secondary layers too, so draw the plain
++  // monochrome symbol and tint it.
++  NSImage* const plain =
++      [symbol imageWithSymbolConfiguration:
++                  [[NSImageSymbolConfiguration
++                      configurationWithPointSize:point_size
++                                          weight:NSFontWeightRegular]
++                      configurationByApplyingConfiguration:
++                          [NSImageSymbolConfiguration
++                              configurationPreferringMonochrome]]];
++  NSColor* const tint = skia::SkColorToSRGBNSColor(color);
++  NSImage* const image = [NSImage
++       imageWithSize:plain.size
++             flipped:NO
++      drawingHandler:^BOOL(NSRect rect) {
++        [plain drawInRect:rect];
++        [tint set];
++        NSRectFillUsingOperation(rect, NSCompositingOperationSourceAtop);
++        return YES;
++      }];
++  return gfx::ImageSkiaFromResizedNSImage(image, image.size);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+new file mode 100644
+index 0000000000..07c9f9ce52
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+@@ -0,0 +1,627 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
++
++#include <algorithm>
++#include <array>
++#include <memory>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/tabs/public/tab_interface.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/color/color_provider.h"
++#include "ui/events/event.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/image/canvas_image_source.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/bubble/bubble_dialog_delegate_view.h"
++#include "ui/views/bubble/bubble_frame_view.h"
++#include "ui/views/controls/scroll_view.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++namespace {
++
++struct Emoji {
++  int category;
++  const char* text;
++  const char* name;
++};
++
++constexpr auto kEmoji = std::to_array<Emoji>({
++#include "chrome/browser/ui/views/open_arc/emoji_data.inc"
++});
++
++// Dia's category bar, in the table's category order.
++constexpr auto kCategorySymbols = std::to_array<const char*>(
++    {"face.smiling.inverse", "sun.max", "cup.and.heat.waves", "rosette",
++     "truck.box", "gift", "heart", "flag"});
++
++// Dia's Icon page, row by row.
++constexpr auto kSymbols = std::to_array<const char*>({
++    "star.fill",
++    "bookmark.fill",
++    "heart.fill",
++    "flag.fill",
++    "bolt.fill",
++    "triangle.fill",
++    "asterisk",
++    "bell.fill",
++    "square.on.circle.fill",
++    "square.stack.3d.down.right.fill",
++    "checkmark.rectangle.stack.fill",
++    "rectangle.stack.person.crop.fill",
++    "square.2.layers.3d.fill",
++    "circle.hexagonpath.fill",
++    "circle.grid.2x2.fill",
++    "tag",
++    "folder.fill",
++    "tray.fill",
++    "list.clipboard.fill",
++    "checkmark.circle.fill",
++    "person.2.fill",
++    "calendar.badge.checkmark",
++    "text.bubble",
++    "checkmark.bubble",
++    "character.textbox.badge.sparkles",
++    "text.append",
++    "text.quote",
++    "text.badge.checkmark",
++    "list.bullet",
++    "long.text.page.and.pencil",
++    "quote.opening",
++    "text.magnifyingglass",
++    "doc",
++    "wallet.pass",
++    "text.book.closed.fill",
++    "ellipsis.curlybraces",
++    "flowchart",
++    "graduationcap",
++    "sparkles",
++    "paintbrush.pointed.fill",
++    "lightbulb",
++    "music.quarternote.3",
++    "at",
++    "bubble.left",
++    "bubble.left.fill",
++    "sun.horizon",
++});
++
++// Measured from Dia's popover, in points.
++constexpr int kEmojiPageWidth = 319;
++constexpr int kSymbolPageWidth = 255;
++constexpr int kPageHeight = 248;
++constexpr gfx::Rect kSegments(0, 13, 105, 24);
++constexpr int kSegmentRadius = 6;
++constexpr gfx::Rect kSearch(11, 47, 297, 24);
++constexpr int kSearchIconCenter = 13;
++constexpr int kSearchTextInset = 23;
++constexpr int kEmojiCell = 33;
++constexpr int kEmojiColumns = 9;
++constexpr gfx::Rect kEmojiGrid(11, 73, kEmojiCell* kEmojiColumns, 132);
++constexpr int kEmojiFontSize = 20;
++constexpr int kSeparatorY = 205;
++constexpr int kCategoryCenterY = 224;
++constexpr int kCategoryFirstCenterX = 29;
++constexpr int kCategorySpacing = 37;
++constexpr int kCategoryIconSize = 15;
++constexpr int kSymbolCell = 31;
++constexpr int kSymbolColumns = 8;
++constexpr gfx::Point kSymbolGridOrigin(4, 52);
++constexpr float kSymbolSize = 13;
++constexpr int kTabIconSize = 16;
++
++// Whether a word of the emoji's name, or the name from that word on, starts
++// with `query`, the way the macOS picker searches.
++bool NameMatches(std::string_view name, std::string_view query) {
++  for (size_t start = 0; start < name.size();) {
++    if (name.substr(start).starts_with(query)) {
++      return true;
++    }
++    const size_t space = name.find_first_of(" -", start);
++    if (space == std::string_view::npos) {
++      break;
++    }
++    start = space + 1;
++  }
++  return false;
++}
++
++gfx::FontList EmojiFont(int size) {
++  return gfx::FontList({"Apple Color Emoji"}, gfx::Font::NORMAL, size,
++                       gfx::Font::Weight::NORMAL);
++}
++
++// Draws `image` centered in a square.
++class CenteredImageSource : public gfx::CanvasImageSource {
++ public:
++  CenteredImageSource(gfx::ImageSkia image, int size)
++      : gfx::CanvasImageSource(gfx::Size(size, size)),
++        image_(std::move(image)) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    canvas->DrawImageInt(image_, (size().width() - image_.width()) / 2,
++                         (size().height() - image_.height()) / 2);
++  }
++
++ private:
++  const gfx::ImageSkia image_;
++};
++
++// Draws an emoji as a tab icon.
++class EmojiImageSource : public gfx::CanvasImageSource {
++ public:
++  explicit EmojiImageSource(std::u16string text)
++      : gfx::CanvasImageSource(gfx::Size(kTabIconSize, kTabIconSize)),
++        text_(std::move(text)) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    // Dia's emoji fill the whole icon square, so the line box spills over.
++    gfx::Rect bounds(size());
++    bounds.Outset(4);
++    canvas->DrawStringRectWithFlags(text_, EmojiFont(kTabIconSize + 1),
++                                    SK_ColorBLACK, bounds,
++                                    gfx::Canvas::TEXT_ALIGN_CENTER);
++  }
++
++ private:
++  const std::u16string text_;
++};
++
++gfx::ImageSkia SymbolTabIcon(const std::string& name,
++                             const ui::ColorProvider* provider) {
++  return gfx::CanvasImageSource::MakeImageSkia<CenteredImageSource>(
++      SymbolImage(name, kSymbolSize,
++                  provider->GetColor(kColorTabForegroundActiveFrameActive)),
++      kTabIconSize);
++}
++
++// A grid of same-sized cells that each draw one choice. Dia's Icon page
++// centers its last row.
++class ChoiceGrid : public views::View {
++  METADATA_HEADER(ChoiceGrid, views::View)
++
++ public:
++  using PaintCell =
++      base::RepeatingCallback<void(gfx::Canvas*, size_t, const gfx::Rect&)>;
++
++  ChoiceGrid(int cell,
++             int columns,
++             bool center_last_row,
++             PaintCell paint,
++             base::RepeatingCallback<void(size_t)> pick)
++      : cell_(cell),
++        columns_(columns),
++        center_last_row_(center_last_row),
++        paint_(std::move(paint)),
++        pick_(std::move(pick)) {}
++
++  void SetCount(size_t count) {
++    count_ = count;
++    hovered_.reset();
++    PreferredSizeChanged();
++    SchedulePaint();
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    const int rows = (static_cast<int>(count_) + columns_ - 1) / columns_;
++    return gfx::Size(cell_ * columns_, cell_ * rows);
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    for (size_t i = 0; i < count_; ++i) {
++      const gfx::Rect rect = CellBounds(i);
++      if (hovered_ == i) {
++        cc::PaintFlags flags;
++        flags.setAntiAlias(true);
++        flags.setColor(SkColorSetA(
++            GetColorProvider()->GetColor(kColorOpenArcPopoverText), 0x1F));
++        canvas->DrawRoundRect(gfx::RectF(rect), 6, flags);
++      }
++      paint_.Run(canvas, i, rect);
++    }
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override { return true; }
++
++  void OnMouseReleased(const ui::MouseEvent& event) override {
++    if (const std::optional<size_t> cell = CellAt(event.location())) {
++      pick_.Run(*cell);
++    }
++  }
++
++  void OnMouseMoved(const ui::MouseEvent& event) override {
++    SetHovered(CellAt(event.location()));
++  }
++
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    SetHovered(std::nullopt);
++  }
++
++ private:
++  gfx::Rect CellBounds(size_t index) const {
++    const int row = static_cast<int>(index) / columns_;
++    int column = static_cast<int>(index) % columns_;
++    const int last_row = (static_cast<int>(count_) - 1) / columns_;
++    if (center_last_row_ && row == last_row) {
++      const int in_row = static_cast<int>(count_) - last_row * columns_;
++      column += (columns_ - in_row) / 2;
++    }
++    return gfx::Rect(column * cell_, row * cell_, cell_, cell_);
++  }
++
++  std::optional<size_t> CellAt(const gfx::Point& point) const {
++    for (size_t i = 0; i < count_; ++i) {
++      if (CellBounds(i).Contains(point)) {
++        return i;
++      }
++    }
++    return std::nullopt;
++  }
++
++  void SetHovered(std::optional<size_t> cell) {
++    if (hovered_ != cell) {
++      hovered_ = cell;
++      SchedulePaint();
++    }
++  }
++
++  const int cell_;
++  const int columns_;
++  const bool center_last_row_;
++  const PaintCell paint_;
++  const base::RepeatingCallback<void(size_t)> pick_;
++  size_t count_ = 0;
++  std::optional<size_t> hovered_;
++};
++
++BEGIN_METADATA(ChoiceGrid)
++END_METADATA
++
++// The Emoji / Icon switch at the top.
++class SegmentedControl : public views::View {
++  METADATA_HEADER(SegmentedControl, views::View)
++
++ public:
++  explicit SegmentedControl(base::RepeatingCallback<void(int)> select)
++      : select_(std::move(select)) {
++    labels_[0] = l10n_util::GetStringUTF16(IDS_OPEN_ARC_TAB_ICON_EMOJI);
++    labels_[1] = l10n_util::GetStringUTF16(IDS_OPEN_ARC_TAB_ICON_SYMBOLS);
++  }
++
++  void SetSelected(int selected) {
++    selected_ = selected;
++    SchedulePaint();
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return kSegments.size();
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const ui::ColorProvider* const colors = GetColorProvider();
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(colors->GetColor(kColorOpenArcPopoverSegments));
++    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kSegmentRadius, flags);
++    for (int i = 0; i < 2; ++i) {
++      const gfx::Rect segment = SegmentBounds(i);
++      if (i == selected_) {
++        flags.setColor(colors->GetColor(kColorOpenArcPopoverSegmentSelected));
++        canvas->DrawRoundRect(gfx::RectF(segment), kSegmentRadius, flags);
++      }
++      canvas->DrawStringRectWithFlags(
++          labels_[i], gfx::FontList(),
++          i == selected_ ? SK_ColorWHITE
++                         : colors->GetColor(kColorOpenArcPopoverText),
++          segment, gfx::Canvas::TEXT_ALIGN_CENTER);
++    }
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    const int segment = SegmentBounds(1).Contains(event.location()) ? 1 : 0;
++    if (segment != selected_) {
++      SetSelected(segment);
++      select_.Run(segment);
++    }
++    return true;
++  }
++
++ private:
++  gfx::Rect SegmentBounds(int index) const {
++    const int split = width() / 2 + 1;
++    return index == 0 ? gfx::Rect(0, 0, split, height())
++                      : gfx::Rect(split, 0, width() - split, height());
++  }
++
++  const base::RepeatingCallback<void(int)> select_;
++  std::array<std::u16string, 2> labels_;
++  int selected_ = 0;
++};
++
++BEGIN_METADATA(SegmentedControl)
++END_METADATA
++
++}  // namespace
++
++class TabIconPicker : public views::BubbleDialogDelegateView,
++                      public views::TextfieldController {
++  METADATA_HEADER(TabIconPicker, views::BubbleDialogDelegateView)
++
++ public:
++  TabIconPicker(views::View* anchor, tabs::TabInterface* tab)
++      : views::BubbleDialogDelegateView(anchor,
++                                        views::BubbleBorder::LEFT_CENTER,
++                                        views::BubbleBorder::STANDARD_SHADOW),
++        tab_(tab) {
++    SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
++    SetShowCloseButton(false);
++    set_margins(gfx::Insets());
++    set_corner_radius(14);
++    SetBackgroundColor(kColorOpenArcPopover);
++    detach_subscription_ = tab->RegisterWillDetach(base::BindRepeating(
++        &TabIconPicker::OnTabWillDetach, base::Unretained(this)));
++
++    segments_ = AddChildView(std::make_unique<SegmentedControl>(
++        base::BindRepeating(&TabIconPicker::ShowPage, base::Unretained(this))));
++
++    search_ = AddChildView(std::make_unique<views::Textfield>());
++    search_->set_controller(this);
++    search_->SetBorder(nullptr);
++    search_->SetBackgroundEnabled(false);
++    search_->SetTextColorId(kColorOpenArcPopoverText);
++    search_->SetPlaceholderText(
++        l10n_util::GetStringUTF16(IDS_OPEN_ARC_TAB_ICON_SEARCH));
++    search_->SetPlaceholderTextColorId(kColorOpenArcPopoverPlaceholder);
++    search_->GetViewAccessibility().SetName(
++        l10n_util::GetStringUTF16(IDS_OPEN_ARC_TAB_ICON_SEARCH));
++
++    emoji_scroll_ = AddChildView(std::make_unique<views::ScrollView>(
++        views::ScrollView::ScrollWithLayers::kEnabled));
++    emoji_scroll_->SetBackgroundColor(std::nullopt);
++    emoji_scroll_->SetDrawOverflowIndicator(false);
++    emoji_scroll_->SetHorizontalScrollBarMode(
++        views::ScrollView::ScrollBarMode::kDisabled);
++    emoji_grid_ = emoji_scroll_->SetContents(std::make_unique<ChoiceGrid>(
++        kEmojiCell, kEmojiColumns, /*center_last_row=*/false,
++        base::BindRepeating(&TabIconPicker::PaintEmoji, base::Unretained(this)),
++        base::BindRepeating(&TabIconPicker::PickEmoji,
++                            base::Unretained(this))));
++
++    symbol_grid_ = AddChildView(std::make_unique<ChoiceGrid>(
++        kSymbolCell, kSymbolColumns, /*center_last_row=*/true,
++        base::BindRepeating(&TabIconPicker::PaintSymbol,
++                            base::Unretained(this)),
++        base::BindRepeating(&TabIconPicker::PickSymbol,
++                            base::Unretained(this))));
++    symbol_grid_->SetCount(std::size(kSymbols));
++
++    Filter(std::u16string());
++    SetInitiallyFocusedView(search_);
++    ShowPage(0);
++  }
++
++  ~TabIconPicker() override = default;
++
++  // views::BubbleDialogDelegateView:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(page_ == 0 ? kEmojiPageWidth : kSymbolPageWidth,
++                     kPageHeight);
++  }
++
++  void Layout(PassKey) override {
++    segments_->SetBoundsRect(gfx::Rect((width() - kSegments.width()) / 2,
++                                       kSegments.y(), kSegments.width(),
++                                       kSegments.height()));
++    search_->SetBoundsRect(
++        gfx::Rect(kSearch.x() + kSearchTextInset, kSearch.y(),
++                  kSearch.width() - kSearchTextInset - kSearch.height() / 2,
++                  kSearch.height()));
++    emoji_scroll_->SetBoundsRect(kEmojiGrid);
++    emoji_grid_->SizeToPreferredSize();
++    symbol_grid_->SetBoundsRect(
++        gfx::Rect(kSymbolGridOrigin, symbol_grid_->GetPreferredSize()));
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    views::BubbleDialogDelegateView::OnPaint(canvas);
++    if (page_ != 0) {
++      return;
++    }
++    const ui::ColorProvider* const colors = GetColorProvider();
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    // A 1pt ring sits just outside the field.
++    flags.setColor(colors->GetColor(kColorOpenArcPopoverFieldOutline));
++    gfx::RectF outline(kSearch);
++    outline.Outset(1);
++    canvas->DrawRoundRect(outline, outline.height() / 2, flags);
++    flags.setColor(colors->GetColor(kColorOpenArcPopoverField));
++    canvas->DrawRoundRect(gfx::RectF(kSearch), kSearch.height() / 2.0f, flags);
++    canvas->DrawImageInt(
++        search_icon_,
++        kSearch.x() + kSearchIconCenter - search_icon_.width() / 2,
++        kSearch.CenterPoint().y() - search_icon_.height() / 2);
++    canvas->Draw1pxLine(gfx::PointF(kSearch.x(), kSeparatorY),
++                        gfx::PointF(kSearch.right(), kSeparatorY),
++                        colors->GetColor(kColorOpenArcPopoverSeparator));
++    for (size_t i = 0; i < category_icons_.size(); ++i) {
++      const gfx::ImageSkia& icon = category_icons_[i];
++      canvas->DrawImageInt(icon,
++                           kCategoryFirstCenterX +
++                               static_cast<int>(i) * kCategorySpacing -
++                               icon.width() / 2,
++                           kCategoryCenterY - icon.height() / 2);
++    }
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    if (page_ != 0 || event.y() < kSeparatorY) {
++      return false;
++    }
++    const int category =
++        (event.x() - kCategoryFirstCenterX + kCategorySpacing / 2) /
++        kCategorySpacing;
++    ScrollToCategory(std::clamp(
++        category, 0, static_cast<int>(std::size(kCategorySymbols)) - 1));
++    return true;
++  }
++
++  void OnThemeChanged() override {
++    views::BubbleDialogDelegateView::OnThemeChanged();
++    const ui::ColorProvider* const colors = GetColorProvider();
++    const SkColor icon = colors->GetColor(kColorOpenArcPopoverIcon);
++    search_icon_ =
++        SymbolImage("magnifyingglass", 13,
++                    colors->GetColor(kColorOpenArcPopoverPlaceholder));
++    category_icons_.clear();
++    for (const char* name : kCategorySymbols) {
++      category_icons_.push_back(SymbolImage(name, kCategoryIconSize, icon));
++    }
++    symbol_images_.clear();
++    for (const char* name : kSymbols) {
++      symbol_images_.push_back(SymbolImage(
++          name, kSymbolSize, colors->GetColor(kColorOpenArcPopoverText)));
++    }
++  }
++
++  // views::TextfieldController:
++  void ContentsChanged(views::Textfield* sender,
++                       const std::u16string& new_contents) override {
++    Filter(new_contents);
++  }
++
++ private:
++  void ShowPage(int page) {
++    page_ = page;
++    segments_->SetSelected(page);
++    search_->SetVisible(page == 0);
++    emoji_scroll_->SetVisible(page == 0);
++    symbol_grid_->SetVisible(page == 1);
++    if (page == 0) {
++      search_->RequestFocus();
++    }
++    if (GetWidget()) {
++      SizeToContents();
++    }
++    InvalidateLayout();
++    SchedulePaint();
++  }
++
++  void Filter(const std::u16string& query) {
++    const std::string needle = base::ToLowerASCII(
++        base::UTF16ToUTF8(base::TrimWhitespace(query, base::TRIM_ALL)));
++    shown_emoji_.clear();
++    for (size_t i = 0; i < std::size(kEmoji); ++i) {
++      if (needle.empty() || NameMatches(kEmoji[i].name, needle)) {
++        shown_emoji_.push_back(i);
++      }
++    }
++    emoji_grid_->SetCount(shown_emoji_.size());
++    emoji_grid_->SizeToPreferredSize();
++    emoji_scroll_->ScrollToOffset(gfx::PointF());
++  }
++
++  void ScrollToCategory(int category) {
++    for (size_t i = 0; i < shown_emoji_.size(); ++i) {
++      if (kEmoji[shown_emoji_[i]].category >= category) {
++        emoji_scroll_->ScrollToOffset(
++            gfx::PointF(0, static_cast<int>(i) / kEmojiColumns * kEmojiCell));
++        return;
++      }
++    }
++  }
++
++  void PaintEmoji(gfx::Canvas* canvas, size_t index, const gfx::Rect& rect) {
++    canvas->DrawStringRectWithFlags(
++        base::UTF8ToUTF16(kEmoji[shown_emoji_[index]].text),
++        EmojiFont(kEmojiFontSize), SK_ColorBLACK, rect,
++        gfx::Canvas::TEXT_ALIGN_CENTER);
++  }
++
++  void PaintSymbol(gfx::Canvas* canvas, size_t index, const gfx::Rect& rect) {
++    if (index >= symbol_images_.size()) {
++      return;
++    }
++    const gfx::ImageSkia& image = symbol_images_[index];
++    canvas->DrawImageInt(image, rect.CenterPoint().x() - image.width() / 2,
++                         rect.CenterPoint().y() - image.height() / 2);
++  }
++
++  void PickEmoji(size_t index) {
++    SetIcon(ui::ImageModel::FromImageSkia(
++        gfx::CanvasImageSource::MakeImageSkia<EmojiImageSource>(
++            base::UTF8ToUTF16(kEmoji[shown_emoji_[index]].text))));
++  }
++
++  void PickSymbol(size_t index) {
++    SetIcon(ui::ImageModel::FromImageGenerator(
++        base::BindRepeating(&SymbolTabIcon, std::string(kSymbols[index])),
++        gfx::Size(kTabIconSize, kTabIconSize)));
++  }
++
++  void SetIcon(ui::ImageModel icon) {
++    if (tab_) {
++      TabUIHelper::From(tab_)->SetCustomIcon(std::move(icon));
++    }
++    GetWidget()->Close();
++  }
++
++  void OnTabWillDetach(tabs::TabInterface* tab,
++                       tabs::TabInterface::DetachReason reason) {
++    tab_ = nullptr;
++    detach_subscription_ = {};
++    GetWidget()->Close();
++  }
++
++  raw_ptr<tabs::TabInterface> tab_;
++  base::CallbackListSubscription detach_subscription_;
++  int page_ = 0;
++  raw_ptr<SegmentedControl> segments_ = nullptr;
++  raw_ptr<views::Textfield> search_ = nullptr;
++  raw_ptr<views::ScrollView> emoji_scroll_ = nullptr;
++  raw_ptr<ChoiceGrid> emoji_grid_ = nullptr;
++  raw_ptr<ChoiceGrid> symbol_grid_ = nullptr;
++  std::vector<size_t> shown_emoji_;
++  gfx::ImageSkia search_icon_;
++  std::vector<gfx::ImageSkia> category_icons_;
++  std::vector<gfx::ImageSkia> symbol_images_;
++};
++
++BEGIN_METADATA(TabIconPicker)
++END_METADATA
++
++void ShowTabIconPicker(views::View* anchor, tabs::TabInterface* tab) {
++  auto picker = std::make_unique<TabIconPicker>(anchor, tab);
++  TabIconPicker* const view = picker.get();
++  views::BubbleDialogDelegateView::CreateBubble(std::move(picker));
++  view->GetBubbleFrameView()->SetDisplayVisibleArrow(true);
++  view->SizeToContents();
++  view->GetWidget()->Show();
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.h b/chrome/browser/ui/views/open_arc/tab_icon_picker.h
+new file mode 100644
+index 0000000000..3bf76b4af9
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.h
+@@ -0,0 +1,24 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_ICON_PICKER_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_ICON_PICKER_H_
++
++namespace tabs {
++class TabInterface;
++}  // namespace tabs
++
++namespace views {
++class View;
++}  // namespace views
++
++namespace open_arc {
++
++// Opens Dia's Tabs > Change Icon… popover beside `anchor`, the tab's row in
++// the sidebar. Picking an emoji or icon makes it `tab`'s icon.
++void ShowTabIconPicker(views::View* anchor, tabs::TabInterface* tab);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_ICON_PICKER_H_
+diff --git a/ui/views/bubble/bubble_dialog_delegate_view.h b/ui/views/bubble/bubble_dialog_delegate_view.h
+index c63a5501d9..3f295b9888 100644
+--- a/ui/views/bubble/bubble_dialog_delegate_view.h
++++ b/ui/views/bubble/bubble_dialog_delegate_view.h
+@@ -159,6 +159,10 @@ class CastDialogView;
+ class MediaRemotingDialogView;
+ }  // namespace media_router
+ 
++namespace open_arc {
++class TabIconPicker;
++}
++
+ namespace toasts {
+ class ToastView;
+ }
+@@ -973,6 +977,7 @@ class VIEWS_EXPORT BubbleDialogDelegateView : public View,
+   friend class ::lens::LensPreselectionBubble;
+   friend class ::lens::LensRegionSearchInstructionsView;
+   friend class ::media_router::CastDialogView;
++  friend class ::open_arc::TabIconPicker;
+   friend class ::media_router::MediaRemotingDialogView;
+   friend class ::toasts::ToastView;
+   friend class ::ui::ime::AnnouncementView;
