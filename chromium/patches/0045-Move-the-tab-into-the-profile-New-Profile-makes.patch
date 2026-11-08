@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:36:49 -0800
+Subject: [PATCH] =?UTF-8?q?Move=20the=20tab=20into=20the=20profile=20New?=
+ =?UTF-8?q?=20Profile=E2=80=A6=20makes?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/cocoa/tabs_menu_bridge.mm | 65 +++++++++++++++++++++
+ 1 file changed, 65 insertions(+)
+
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+index b200b15bca..5fbb6dfff4 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+@@ -4,9 +4,13 @@
+ 
+ #import "chrome/browser/ui/cocoa/tabs_menu_bridge.h"
+ 
++#include <memory>
+ #include <string>
+ #include <vector>
+ 
++#include "base/memory/ptr_util.h"
++#include "base/no_destructor.h"
++#include "base/scoped_observation.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+@@ -19,8 +23,10 @@
+ #include "chrome/browser/ui/bookmarks/bookmark_editor.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+@@ -75,6 +81,60 @@
+   return entries;
+ }
+ 
++// Moves a tab into the profile New Profile… makes, once the picker opens
++// that profile's first window. Lives until then or the next New Profile….
++class NewProfileTabMover : public ProfileAttributesStorage::Observer,
++                           public BrowserCollectionObserver {
++ public:
++  static void Start(tabs::TabInterface* tab) {
++    Get() = base::WrapUnique(new NewProfileTabMover(tab));
++  }
++
++  // ProfileAttributesStorage::Observer:
++  void OnProfileAdded(const base::FilePath& profile_path) override {
++    new_profile_ = profile_path;
++  }
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override {
++    if (new_profile_.empty() ||
++        browser->GetProfile()->GetOriginalProfile()->GetPath() !=
++            new_profile_) {
++      return;
++    }
++    NavigateParams params(browser, url_, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++    params.disposition = WindowOpenDisposition::kNewForegroundTab;
++    Navigate(&params);
++    if (tabs::TabInterface* const old = tab_.Get()) {
++      old->Close();
++    }
++    Get().reset();
++  }
++
++ private:
++  explicit NewProfileTabMover(tabs::TabInterface* tab)
++      : url_(tab->GetContents()->GetLastCommittedURL()),
++        tab_(tab->GetHandle()) {
++    storage_observation_.Observe(
++        &g_browser_process->profile_manager()->GetProfileAttributesStorage());
++    browser_observation_.Observe(GlobalBrowserCollection::GetInstance());
++  }
++
++  static std::unique_ptr<NewProfileTabMover>& Get() {
++    static base::NoDestructor<std::unique_ptr<NewProfileTabMover>> mover;
++    return *mover;
++  }
++
++  const GURL url_;
++  const tabs::TabHandle tab_;
++  base::FilePath new_profile_;
++  base::ScopedObservation<ProfileAttributesStorage,
++                          ProfileAttributesStorage::Observer>
++      storage_observation_{this};
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      browser_observation_{this};
++};
++
+ }  // namespace
+ 
+ @interface TabsMenuSubmenu : NSObject <NSMenuDelegate>
+@@ -260,6 +320,11 @@ NavigateParams params(profile, url,
+ }
+ 
+ - (void)moveToNewProfile:(id)sender {
++  BrowserWindowInterface* const browser = GetBrowser();
++  if (tabs::TabInterface* const tab =
++          browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr) {
++    NewProfileTabMover::Start(tab);
++  }
+   ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+       ProfilePicker::EntryPoint::kProfileMenuAddNewProfile));
+ }
