@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:42:16 -0800
+Subject: [PATCH] =?UTF-8?q?Use=20Dia's=20info=20page=20icon=20in=20Change?=
+ =?UTF-8?q?=20Icon=E2=80=A6?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/open_arc/tab_icon_picker.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+index 04d833b6af..43e858b29f 100644
+--- a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+@@ -91,7 +91,7 @@ constexpr auto kSymbols = std::to_array<const char*>({
+     "quote.opening",
+     "text.magnifyingglass",
+     "doc",
+-    "wallet.pass",
++    "info.circle.text.page",
+     "text.book.closed.fill",
+     "ellipsis.curlybraces",
+     "flowchart",
