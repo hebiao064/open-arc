@@ -1,0 +1,501 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 20:24:11 -0800
+Subject: [PATCH] Tint each side of a split with its own page's color
+
+Like Dia, each split's toolbar takes on its own page's color rather than
+the active side's. The tint math moves to open_arc::PageTint, shared with
+the color mixer, and PageColorSampler can follow a given WebContents.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/BUILD.gn              |  1 +
+ .../browser/ui/color/open_arc_color_mixer.cc  | 32 ++++------
+ chrome/browser/ui/color/open_arc_page_tint.h  | 40 +++++++++++++
+ .../ui/views/open_arc/location_breadcrumb.cc  | 18 ++++--
+ .../ui/views/open_arc/location_breadcrumb.h   |  6 ++
+ .../ui/views/open_arc/page_color_sampler.cc   | 19 +++++-
+ .../ui/views/open_arc/page_color_sampler.h    | 10 +++-
+ .../ui/views/open_arc/split_pane_toolbar.cc   | 59 ++++++++++++++++---
+ .../ui/views/open_arc/split_pane_toolbar.h    | 22 +++++++
+ 9 files changed, 172 insertions(+), 35 deletions(-)
+ create mode 100644 chrome/browser/ui/color/open_arc_page_tint.h
+
+diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
+index 3036c11330..5701ff3b6f 100644
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -43,6 +43,7 @@ source_set("mixers") {
+     "omnibox_color_mixer.h",
+     "open_arc_color_mixer.cc",
+     "open_arc_color_mixer.h",
++    "open_arc_page_tint.h",
+     "product_specifications_color_mixer.cc",
+     "product_specifications_color_mixer.h",
+     "tab_group_color_ids.h",
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index bdaff98b73..51a5b0bfaf 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -5,13 +5,13 @@
+ #include "chrome/browser/ui/color/open_arc_color_mixer.h"
+ 
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/color/open_arc_page_tint.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_mixer.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/color/color_recipe.h"
+ #include "ui/color/color_transform.h"
+-#include "ui/gfx/color_utils.h"
+ 
+ namespace {
+ 
+@@ -177,25 +177,19 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorOmniboxText] = {p.tab_text};
+   mixer[kColorOmniboxTextDimmed] = {p.text_dimmed};
+ 
+-  // Like Dia's, the toolbar takes on the color at the top of the page, with
+-  // its icons and text mixed from it toward white or black, as measured.
++  // The toolbar takes on the color at the top of the active page.
+   if (key.open_arc_page_color) {
+-    const SkColor page = *key.open_arc_page_color;
+-    const bool dark = color_utils::IsDark(page);
+-    const SkColor ink = dark ? SK_ColorWHITE : SK_ColorBLACK;
+-    auto mix = [&](float amount) {
+-      return color_utils::AlphaBlend(ink, page, amount);
+-    };
+-    mixer[kColorToolbar] = {page};
+-    mixer[kColorLocationBarBackground] = {page};
+-    mixer[kColorLocationBarBackgroundHovered] = {page};
+-    mixer[kColorToolbarContentAreaSeparator] = {mix(dark ? 0.1f : 0.05f)};
+-    mixer[kColorToolbarButtonIcon] = {mix(0.8f)};
+-    mixer[kColorToolbarButtonIconHovered] = {mix(0.8f)};
+-    mixer[kColorToolbarButtonIconPressed] = {mix(0.8f)};
+-    mixer[kColorToolbarButtonIconInactive] = {mix(0.4f)};
+-    mixer[kColorOmniboxText] = {mix(0.8f)};
+-    mixer[kColorOmniboxTextDimmed] = {mix(0.3f)};
++    const open_arc::PageTint tint(*key.open_arc_page_color);
++    mixer[kColorToolbar] = {tint.background};
++    mixer[kColorLocationBarBackground] = {tint.background};
++    mixer[kColorLocationBarBackgroundHovered] = {tint.background};
++    mixer[kColorToolbarContentAreaSeparator] = {tint.separator};
++    mixer[kColorToolbarButtonIcon] = {tint.icon};
++    mixer[kColorToolbarButtonIconHovered] = {tint.icon};
++    mixer[kColorToolbarButtonIconPressed] = {tint.icon};
++    mixer[kColorToolbarButtonIconInactive] = {tint.icon_inactive};
++    mixer[kColorOmniboxText] = {tint.text};
++    mixer[kColorOmniboxTextDimmed] = {tint.text_dimmed};
+   }
+ 
+   // Split view: Dia's focus ring and card edges.
+diff --git a/chrome/browser/ui/color/open_arc_page_tint.h b/chrome/browser/ui/color/open_arc_page_tint.h
+new file mode 100644
+index 0000000000..fad917c9b3
+--- /dev/null
++++ b/chrome/browser/ui/color/open_arc_page_tint.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COLOR_OPEN_ARC_PAGE_TINT_H_
++#define CHROME_BROWSER_UI_COLOR_OPEN_ARC_PAGE_TINT_H_
++
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/color_utils.h"
++
++namespace open_arc {
++
++// Like Dia's, a toolbar over a page takes on the color at the top of the
++// page, with its icons and text mixed from it toward white or black, in the
++// proportions measured in Dia.
++struct PageTint {
++  explicit PageTint(SkColor page) : background(page) {
++    const bool dark = color_utils::IsDark(page);
++    const SkColor ink = dark ? SK_ColorWHITE : SK_ColorBLACK;
++    auto mix = [&](float amount) {
++      return color_utils::AlphaBlend(ink, page, amount);
++    };
++    separator = mix(dark ? 0.1f : 0.05f);
++    icon = mix(0.8f);
++    icon_inactive = mix(0.4f);
++    text = mix(0.8f);
++    text_dimmed = mix(0.3f);
++  }
++
++  SkColor background;
++  SkColor separator;
++  SkColor icon;
++  SkColor icon_inactive;
++  SkColor text;
++  SkColor text_dimmed;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_COLOR_OPEN_ARC_PAGE_TINT_H_
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 149dd226d5..9803562983 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -51,9 +51,15 @@ void LocationBreadcrumb::SetWebContents(content::WebContents* contents) {
+   Refresh();
+ }
+ 
++void LocationBreadcrumb::SetTint(std::optional<PageTint> tint) {
++  tint_ = tint;
++  SchedulePaint();
++}
++
+ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+   const ui::ColorProvider* colors = GetColorProvider();
+-  canvas->DrawColor(colors->GetColor(kColorLocationBarBackground));
++  canvas->DrawColor(tint_ ? tint_->background
++                          : colors->GetColor(kColorLocationBarBackground));
+ 
+   const gfx::FontList font_list;
+   gfx::Rect bounds = GetContentsBounds();
+@@ -63,7 +69,9 @@ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+       gfx::ElideText(site_, font_list, bounds.width(), gfx::ELIDE_TAIL);
+   const int site_width =
+       std::min(gfx::GetStringWidth(site, font_list), bounds.width());
+-  canvas->DrawStringRect(site, font_list, colors->GetColor(kColorOmniboxText),
++  canvas->DrawStringRect(site, font_list,
++                         tint_ ? tint_->text
++                               : colors->GetColor(kColorOmniboxText),
+                          gfx::Rect(bounds.x(), bounds.y(), site_width,
+                                    bounds.height()));
+   if (title_.empty() || site_width >= bounds.width()) {
+@@ -75,8 +83,10 @@ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+   const std::u16string tail =
+       gfx::ElideText(kSeparator + title_, font_list, rest.width(),
+                      gfx::ELIDE_TAIL);
+-  canvas->DrawStringRect(tail, font_list,
+-                         colors->GetColor(kColorOmniboxTextDimmed), rest);
++  canvas->DrawStringRect(
++      tail, font_list,
++      tint_ ? tint_->text_dimmed : colors->GetColor(kColorOmniboxTextDimmed),
++      rest);
+ }
+ 
+ void LocationBreadcrumb::PrimaryPageChanged(content::Page& page) {
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index 5a84240057..f92e3f8646 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -5,8 +5,10 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_LOCATION_BREADCRUMB_H_
+ #define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_LOCATION_BREADCRUMB_H_
+ 
++#include <optional>
+ #include <string>
+ 
++#include "chrome/browser/ui/color/open_arc_page_tint.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/views/view.h"
+@@ -29,6 +31,9 @@ class LocationBreadcrumb : public views::View,
+   // Follows `contents`, which may be null, and refreshes the text.
+   void SetWebContents(content::WebContents* contents);
+ 
++  // Paints with `tint`'s colors rather than the toolbar's, if set.
++  void SetTint(std::optional<PageTint> tint);
++
+   // Whether to cover the idle omnibox: with "site / title", or with nothing
+   // on the new tab page, whose own search box stands in for it, as in Dia.
+   bool ShouldShow() const { return !site_.empty() || is_new_tab_page_; }
+@@ -46,6 +51,7 @@ class LocationBreadcrumb : public views::View,
+   std::u16string site_;
+   std::u16string title_;
+   bool is_new_tab_page_ = false;
++  std::optional<PageTint> tint_;
+ };
+ 
+ }  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/page_color_sampler.cc b/chrome/browser/ui/views/open_arc/page_color_sampler.cc
+index e726b26c59..87c1a9a739 100644
+--- a/chrome/browser/ui/views/open_arc/page_color_sampler.cc
++++ b/chrome/browser/ui/views/open_arc/page_color_sampler.cc
+@@ -81,12 +81,16 @@ std::optional<SkColor> GetDominantColor(const SkBitmap& copy) {
+ 
+ PageColorSampler::PageColorSampler(TabStripModel& tab_strip_model,
+                                    base::RepeatingClosure on_color_changed)
+-    : tab_strip_model_(tab_strip_model),
++    : tab_strip_model_(&tab_strip_model),
+       on_color_changed_(std::move(on_color_changed)) {
+   tab_strip_model.AddObserver(this);
+   ObserveActiveTab();
+ }
+ 
++PageColorSampler::PageColorSampler(base::RepeatingClosure on_color_changed)
++    : tab_strip_model_(nullptr),
++      on_color_changed_(std::move(on_color_changed)) {}
++
+ PageColorSampler::~PageColorSampler() = default;
+ 
+ void PageColorSampler::OnTabStripModelChanged(
+@@ -110,9 +114,18 @@ void PageColorSampler::PrimaryPageChanged(content::Page& page) {
+   SampleSoon();
+ }
+ 
++void PageColorSampler::SetWebContents(content::WebContents* contents) {
++  if (contents == web_contents()) {
++    return;
++  }
++  ObserveContents(contents);
++}
++
+ void PageColorSampler::ObserveActiveTab() {
+-  content::WebContents* const contents =
+-      tab_strip_model_->GetActiveWebContents();
++  ObserveContents(tab_strip_model_->GetActiveWebContents());
++}
++
++void PageColorSampler::ObserveContents(content::WebContents* contents) {
+   Observe(contents);
+   // A tab not read yet keeps the current color until it is, rather than
+   // flashing the default.
+diff --git a/chrome/browser/ui/views/open_arc/page_color_sampler.h b/chrome/browser/ui/views/open_arc/page_color_sampler.h
+index e7385ac503..76e5b4676e 100644
+--- a/chrome/browser/ui/views/open_arc/page_color_sampler.h
++++ b/chrome/browser/ui/views/open_arc/page_color_sampler.h
+@@ -8,7 +8,7 @@
+ #include <optional>
+ 
+ #include "base/functional/callback.h"
+-#include "base/memory/raw_ref.h"
++#include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/timer/timer.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+@@ -26,8 +26,11 @@ namespace open_arc {
+ class PageColorSampler : public TabStripModelObserver,
+                          public content::WebContentsObserver {
+  public:
++  // Follows the tab strip's active tab.
+   PageColorSampler(TabStripModel& tab_strip_model,
+                    base::RepeatingClosure on_color_changed);
++  // Follows whatever SetWebContents() is given, like a side of a split.
++  explicit PageColorSampler(base::RepeatingClosure on_color_changed);
+   PageColorSampler(const PageColorSampler&) = delete;
+   PageColorSampler& operator=(const PageColorSampler&) = delete;
+   ~PageColorSampler() override;
+@@ -35,6 +38,8 @@ class PageColorSampler : public TabStripModelObserver,
+   // The active page's color, if it's been read.
+   std::optional<SkColor> color() const { return color_; }
+ 
++  void SetWebContents(content::WebContents* contents);
++
+  private:
+   // TabStripModelObserver:
+   void OnTabStripModelChanged(
+@@ -48,6 +53,7 @@ class PageColorSampler : public TabStripModelObserver,
+   void PrimaryPageChanged(content::Page& page) override;
+ 
+   void ObserveActiveTab();
++  void ObserveContents(content::WebContents* contents);
+   // Reads the page now, and again shortly, once it's likely painted.
+   void SampleSoon();
+   void Sample();
+@@ -55,7 +61,7 @@ class PageColorSampler : public TabStripModelObserver,
+                  const content::CopyFromSurfaceResult& result);
+   void SetColor(std::optional<SkColor> color);
+ 
+-  const raw_ref<TabStripModel> tab_strip_model_;
++  const raw_ptr<TabStripModel> tab_strip_model_;
+   const base::RepeatingClosure on_color_changed_;
+   std::optional<SkColor> color_;
+   base::OneShotTimer resample_timer_;
+diff --git a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+index 6436aa6f97..766aaa0965 100644
+--- a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
++++ b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+@@ -8,6 +8,7 @@
+ #include <cmath>
+ 
+ #include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/browser.h"
+@@ -18,16 +19,21 @@
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/contents_web_view.h"
+ #include "chrome/browser/ui/views/open_arc/location_breadcrumb.h"
++#include "chrome/browser/ui/views/open_arc/page_color_sampler.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/reload_type.h"
+ #include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/actions/actions.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/base/models/image_model.h"
+ #include "ui/compositor/layer.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/controls/button/image_button.h"
+ #include "ui/views/controls/webview/webview.h"
+@@ -52,6 +58,9 @@ constexpr float kCloseCenterInset = 20.5f;
+ // LocationBreadcrumb draws its text this far in.
+ constexpr int kBreadcrumbPadding = 2;
+ 
++// The page card's corner radius, as in ShadowOverlayView.
++constexpr int kCardCornerRadius = 10;
++
+ }  // namespace
+ 
+ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+@@ -65,19 +74,15 @@ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+                            void (SplitPaneToolbar::*method)()) {
+     auto button = std::make_unique<views::ImageButton>(
+         base::BindRepeating(method, base::Unretained(this)));
+-    button->SetImageModel(
+-        views::Button::STATE_NORMAL,
+-        ui::ImageModel::FromVectorIcon(icon, kColorToolbarButtonIcon));
+-    button->SetImageModel(
+-        views::Button::STATE_DISABLED,
+-        ui::ImageModel::FromVectorIcon(icon, kColorToolbarButtonIconInactive));
+     button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
+     button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+     const std::u16string name = l10n_util::GetStringUTF16(tooltip_id);
+     button->SetTooltipText(name);
+     button->GetViewAccessibility().SetName(name);
+     ConfigureInkDrop(button.get());
+-    return AddChildView(std::move(button));
++    views::ImageButton* const added = AddChildView(std::move(button));
++    icons_.emplace_back(added, raw_ref(icon));
++    return added;
+   };
+   sidebar_button_ =
+       add_button(kOpenArcSidebarIcon, IDS_COLLAPSE_VERTICAL_TABS,
+@@ -100,6 +105,11 @@ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+   close_button_ = add_button(kOpenArcCloseIcon, IDS_SPLIT_TAB_CLOSE,
+                              &SplitPaneToolbar::Close);
+ 
++  page_color_sampler_ =
++      std::make_unique<PageColorSampler>(base::BindRepeating(
++          &SplitPaneToolbar::OnPageColorChanged, base::Unretained(this)));
++  OnPageColorChanged();
++
+   web_contents_attached_subscription_ =
+       web_view->AddWebContentsAttachedCallback(
+           base::BindRepeating(&SplitPaneToolbar::OnWebViewContentsChanged,
+@@ -170,9 +180,44 @@ void SplitPaneToolbar::DidStopLoading() {
+ void SplitPaneToolbar::OnWebViewContentsChanged(views::WebView* web_view) {
+   Observe(web_view->web_contents());
+   breadcrumb_->SetWebContents(web_contents());
++  page_color_sampler_->SetWebContents(web_contents());
+   UpdateButtons();
+ }
+ 
++void SplitPaneToolbar::OnPageColorChanged() {
++  const std::optional<SkColor> color = page_color_sampler_->color();
++  tint_ = color ? std::optional<PageTint>(PageTint(*color)) : std::nullopt;
++  for (auto& [button, icon] : icons_) {
++    button->SetImageModel(
++        views::Button::STATE_NORMAL,
++        tint_ ? ui::ImageModel::FromVectorIcon(*icon, tint_->icon)
++              : ui::ImageModel::FromVectorIcon(*icon, kColorToolbarButtonIcon));
++    button->SetImageModel(
++        views::Button::STATE_DISABLED,
++        tint_ ? ui::ImageModel::FromVectorIcon(*icon, tint_->icon_inactive)
++              : ui::ImageModel::FromVectorIcon(
++                    *icon, kColorToolbarButtonIconInactive));
++  }
++  breadcrumb_->SetTint(tint_);
++  SchedulePaint();
++}
++
++void SplitPaneToolbar::OnPaintBackground(gfx::Canvas* canvas) {
++  // Without a color of its own, the split's background shows through.
++  if (!tint_) {
++    return;
++  }
++  // The toolbar is the top of its side's card, so round its top corners.
++  const SkScalar radius = kCardCornerRadius;
++  const SkVector radii[4] = {{radius, radius}, {radius, radius}, {0, 0}, {0, 0}};
++  SkRRect rrect;
++  rrect.setRectRadii(gfx::RectToSkRect(GetLocalBounds()), radii);
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(tint_->background);
++  canvas->DrawPath(SkPath::RRect(rrect), flags);
++}
++
+ void SplitPaneToolbar::UpdateButtons() {
+   content::WebContents* const contents = web_contents();
+   back_button_->SetEnabled(contents &&
+diff --git a/chrome/browser/ui/views/open_arc/split_pane_toolbar.h b/chrome/browser/ui/views/open_arc/split_pane_toolbar.h
+index caed1e57b9..f9fe91fbe4 100644
+--- a/chrome/browser/ui/views/open_arc/split_pane_toolbar.h
++++ b/chrome/browser/ui/views/open_arc/split_pane_toolbar.h
+@@ -5,12 +5,23 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_PANE_TOOLBAR_H_
+ #define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SPLIT_PANE_TOOLBAR_H_
+ 
++#include <memory>
++#include <optional>
++#include <utility>
++#include <vector>
++
+ #include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/raw_ref.h"
++#include "chrome/browser/ui/color/open_arc_page_tint.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/views/view.h"
+ 
++namespace gfx {
++struct VectorIcon;
++}
++
+ class BrowserView;
+ class ContentsWebView;
+ 
+@@ -22,6 +33,7 @@ class WebView;
+ namespace open_arc {
+ 
+ class LocationBreadcrumb;
++class PageColorSampler;
+ 
+ // Dia gives each side of a split its own toolbar. The browser's toolbar sits
+ // atop the active side; this stands in for it atop the other side, with the
+@@ -44,6 +56,7 @@ class SplitPaneToolbar : public views::View,
+   // views::View:
+   void Layout(PassKey) override;
+   bool OnMousePressed(const ui::MouseEvent& event) override;
++  void OnPaintBackground(gfx::Canvas* canvas) override;
+ 
+  private:
+   // content::WebContentsObserver:
+@@ -54,6 +67,8 @@ class SplitPaneToolbar : public views::View,
+ 
+   void OnWebViewContentsChanged(views::WebView* web_view);
+   void UpdateButtons();
++  // Recolors this side for its own page, like Dia.
++  void OnPageColorChanged();
+ 
+   // Makes this side the active one.
+   void Activate();
+@@ -73,6 +88,13 @@ class SplitPaneToolbar : public views::View,
+   raw_ptr<LocationBreadcrumb> breadcrumb_ = nullptr;
+   raw_ptr<views::ImageButton> close_button_ = nullptr;
+ 
++  // Each button and its icon, to recolor them.
++  std::vector<std::pair<raw_ptr<views::ImageButton>,
++                        raw_ref<const gfx::VectorIcon>>>
++      icons_;
++  std::optional<PageTint> tint_;
++  std::unique_ptr<PageColorSampler> page_color_sampler_;
++
+   base::CallbackListSubscription web_contents_attached_subscription_;
+   base::CallbackListSubscription web_contents_detached_subscription_;
+ };
