@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 22:21:56 -0800
+Subject: [PATCH] Let the active tab's glow reach above the first tab
+
+Paint the glow from the sidebar region instead of the scrolled tab
+container so it isn't clipped at the container's top edge, like Dia.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../frame/vertical_tab_strip_region_view.cc   | 35 ++++++++++++++-----
+ .../frame/vertical_tab_strip_region_view.h    |  3 ++
+ .../common/unpinned_tab_container_view.cc     | 29 ++++++++++++---
+ .../tabs/common/unpinned_tab_container_view.h | 10 ++++++
+ 4 files changed, 64 insertions(+), 13 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index bcbf6ea93a..4e0a0ae49e 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -18,6 +18,8 @@
+ #include "base/numerics/safe_conversions.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
+ #include "chrome/browser/ui/actions/chrome_action_id.h"
+ #include "chrome/browser/ui/animation/browser_animation_controller.h"
+ #include "chrome/browser/ui/animation/browser_animation_types.h"
+@@ -25,8 +27,6 @@
+ #include "chrome/browser/ui/browser_element_identifiers.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+-#include "cc/paint/paint_flags.h"
+-#include "cc/paint/paint_shader.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/omnibox/omnibox_tab_helper.h"
+@@ -523,6 +523,23 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+ void VerticalTabStripRegionView::OnPaint(gfx::Canvas* canvas) {
+   views::View::OnPaint(canvas);
+ 
++  // Open Arc: Dia's glow around the active tab, over the sidebar but under
++  // the tabs, reaching above the first tab too.
++  if (UnpinnedTabContainerView* const tabs = GetUnpinnedTabsContainer()) {
++    if (tabs != glow_source_) {
++      glow_source_ = tabs;
++      tabs->SetGlowChangedCallback(base::BindRepeating(
++          &VerticalTabStripRegionView::SchedulePaint, base::Unretained(this)));
++      glow_scroll_subscription_ =
++          tab_strip_view()
++              ->unpinned_tabs_scroll_view()
++              ->AddContentsScrolledCallback(base::BindRepeating(
++                  &VerticalTabStripRegionView::SchedulePaint,
++                  base::Unretained(this)));
++    }
++    tabs->PaintActiveTabGlow(this, canvas);
++  }
++
+   // Open Arc: like Dia, the page card's shadow falls on the sidebar beside
+   // it, darkest at the card's edge.
+   constexpr int kCardMargin = 6;
+@@ -538,8 +555,8 @@ void VerticalTabStripRegionView::OnPaint(gfx::Canvas* canvas) {
+   const SkColor4f colors[] = {SkColors::kTransparent,
+                               SkColor4f::FromColor(kShadowColor)};
+   cc::PaintFlags flags;
+-  flags.setShader(cc::PaintShader::MakeLinearGradient(
+-      points, colors, nullptr, 2, SkTileMode::kClamp));
++  flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, nullptr,
++                                                      2, SkTileMode::kClamp));
+   canvas->DrawRect(bounds, flags);
+ }
+ 
+@@ -923,11 +940,11 @@ void VerticalTabStripRegionView::AddTabStripView(
+       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+                                views::MaximumFlexSizeRule::kPreferred));
+   // Open Arc: one less on top puts the first row where Dia's is.
+-  const int vertical_padding =
+-      GetLayoutConstant(LayoutConstant::kVerticalTabStripCollapsedVerticalPadding);
+-  view->SetProperty(views::kMarginsKey,
+-                    gfx::Insets::TLBR(vertical_padding - 1, 0,
+-                                      vertical_padding, 0));
++  const int vertical_padding = GetLayoutConstant(
++      LayoutConstant::kVerticalTabStripCollapsedVerticalPadding);
++  view->SetProperty(
++      views::kMarginsKey,
++      gfx::Insets::TLBR(vertical_padding - 1, 0, vertical_padding, 0));
+ 
+   views::View* const content_parent =
+       content_area_view_ ? content_area_view_.get() : this;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index 0b96d2aec5..a5fbc0c64d 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -294,6 +294,9 @@ class VerticalTabStripRegionView final
+   base::OneShotTimer mouse_exit_timer_;
+ 
+   base::CallbackListSubscription paint_as_active_subscription_;
++  // Open Arc: the tab list whose active tab's glow this paints.
++  raw_ptr<UnpinnedTabContainerView> glow_source_ = nullptr;
++  base::CallbackListSubscription glow_scroll_subscription_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_VERTICAL_TAB_STRIP_REGION_VIEW_H_
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index 2eb601c70f..a70b5b635a 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -25,8 +25,10 @@
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+-#include "ui/gfx/geometry/rect_f.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/rect_conversions.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/scoped_canvas.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/layout/normalized_geometry.h"
+@@ -503,6 +505,13 @@ END_METADATA
+ 
+ void UnpinnedTabContainerView::OnPaint(gfx::Canvas* canvas) {
+   TabCollectionZOrderManager::OnPaint(canvas);
++  if (orientation_ == TabStripOrientation::kVertical && glow_changed_) {
++    glow_changed_.Run();
++  }
++}
++
++void UnpinnedTabContainerView::PaintActiveTabGlow(const views::View* target,
++                                                  gfx::Canvas* canvas) {
+   if (orientation_ != TabStripOrientation::kVertical) {
+     return;
+   }
+@@ -520,15 +529,27 @@ void UnpinnedTabContainerView::OnPaint(gfx::Canvas* canvas) {
+   if (tab->split() && views::IsViewClass<SplitTabView>(tab->parent())) {
+     row = tab->parent();
+   }
++  // Only a row that shows in the list glows, and the glow reaches past the
++  // list by about three blurs, as far as Dia's.
++  gfx::RectF visible_f(parent()->GetLocalBounds());
++  views::View::ConvertRectToTarget(parent(), target, &visible_f);
++  const gfx::Rect visible = gfx::ToEnclosingRect(visible_f);
+   gfx::RectF bounds(row->GetLocalBounds());
+-  views::View::ConvertRectToTarget(row, this, &bounds);
++  views::View::ConvertRectToTarget(row, target, &bounds);
++  if (!gfx::RectF(visible).Intersects(bounds)) {
++    return;
++  }
++  gfx::Rect clip = visible;
++  clip.Outset(gfx::Outsets::VH(3 * kActiveTabGlowSigmaY, 0));
++  clip.Intersect(target->GetLocalBounds());
+ 
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->ClipRect(clip);
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+   flags.setColor(color);
+   flags.setImageFilter(sk_make_sp<cc::BlurPaintFilter>(
+-      kActiveTabGlowSigmaX, kActiveTabGlowSigmaY, SkTileMode::kDecal,
+-      nullptr));
++      kActiveTabGlowSigmaX, kActiveTabGlowSigmaY, SkTileMode::kDecal, nullptr));
+   canvas->DrawRoundRect(
+       bounds, GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
+       flags);
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+index 8b8d97c0ef..91cf725d21 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h
+@@ -8,6 +8,7 @@
+ #include <optional>
+ 
+ #include "base/callback_list.h"
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/views/frame/browser_root_view.h"
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+@@ -86,6 +87,14 @@ class UnpinnedTabContainerView
+   // tabs.
+   void OnPaint(gfx::Canvas* canvas) override;
+ 
++  // Open Arc: Dia's glow around the active tab spills past the tab list, which
++  // clips its contents, so an ancestor paints it. `callback` runs whenever the
++  // list repaints, and PaintActiveTabGlow() draws the glow in `target`.
++  void SetGlowChangedCallback(base::RepeatingClosure callback) {
++    glow_changed_ = std::move(callback);
++  }
++  void PaintActiveTabGlow(const views::View* target, gfx::Canvas* canvas);
++
+  private:
+   friend class UnpinnedTabContainerViewVerticalLayout;
+   friend class UnpinnedTabContainerViewHorizontalLayout;
+@@ -114,6 +123,7 @@ class UnpinnedTabContainerView
+ 
+   base::CallbackListSubscription node_destroyed_subscription_;
+   base::CallbackListSubscription collapsed_state_changed_subscription_;
++  base::RepeatingClosure glow_changed_;
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_UNPINNED_TAB_CONTAINER_VIEW_H_
