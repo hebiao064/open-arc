@@ -1,0 +1,504 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:26:28 -0800
+Subject: [PATCH] Add Dia's group colors
+
+The group menu gets Dia's row of eight swatches, drawn in the display's
+P3 like Dia's and left open after a pick. Each color tints the group's
+box as Dia does in dark and light mode, and new groups start neutral.
+Native menus can now take custom item views for this.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/tabs/tab_group_model.cc     |  25 +--
+ chrome/browser/ui/views/frame/BUILD.gn        |   2 +
+ .../views/open_arc/tab_group_color_row_mac.h  |  35 ++++
+ .../views/open_arc/tab_group_color_row_mac.mm | 165 ++++++++++++++++++
+ .../ui/views/open_arc/tab_group_menu.cc       |  21 +++
+ .../ui/views/tabs/common/tab_group_view.cc    |  48 ++++-
+ .../menu_controller_cocoa_delegate_impl.h     |  10 ++
+ .../menu_controller_cocoa_delegate_impl.mm    |  24 +++
+ 8 files changed, 305 insertions(+), 25 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm
+
+diff --git a/chrome/browser/ui/tabs/tab_group_model.cc b/chrome/browser/ui/tabs/tab_group_model.cc
+index 1351831c14..70089a34bd 100644
+--- a/chrome/browser/ui/tabs/tab_group_model.cc
++++ b/chrome/browser/ui/tabs/tab_group_model.cc
+@@ -77,29 +77,8 @@ void TabGroupModel::OnTabGroupActivated(const tab_groups::TabGroupId& id,
+ 
+ tab_groups::TabGroupColorId TabGroupModel::GetNextColor(
+     base::PassKey<TabStripModel>) const {
+-  // Count the number of times each color is used.
+-  std::map<tab_groups::TabGroupColorId, int> color_usage_counts;
+-  for (const auto& id_color_pair : tab_groups::GetTabGroupColorLabelMap()) {
+-    color_usage_counts[id_color_pair.first] = 0;
+-  }
+-
+-  for (const auto& id_group_pair : groups_) {
+-    ++color_usage_counts[id_group_pair.second->visual_data()->color()];
+-  }
+-
+-  // Compute the minimum number of usages across all colors.
+-  int min_usage_count = color_usage_counts.begin()->second;
+-  for (const auto& color_usage_pair : color_usage_counts) {
+-    min_usage_count = std::min(min_usage_count, color_usage_pair.second);
+-  }
+-
+-  // Get the first color in an order with minimum usage.
+-  for (tab_groups::TabGroupColorId color_id : GetColorOrdering()) {
+-    if (color_usage_counts[color_id] == min_usage_count) {
+-      return color_id;
+-    }
+-  }
+-  NOTREACHED();
++  // Open Arc: Dia starts every group in its neutral color.
++  return tab_groups::TabGroupColorId::kGrey;
+ }
+ 
+ // static
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 4c906631ba..bee57a38ae 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -767,6 +767,8 @@ source_set("browser_view") {
+       "../open_arc/emoji_data.inc",
+       "../open_arc/symbol_image_mac.h",
+       "../open_arc/symbol_image_mac.mm",
++      "../open_arc/tab_group_color_row_mac.h",
++      "../open_arc/tab_group_color_row_mac.mm",
+       "../open_arc/tab_group_menu.cc",
+       "../open_arc/tab_group_menu.h",
+       "../open_arc/tab_icon_picker.cc",
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h b/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h
+new file mode 100644
+index 0000000000..dbed4af270
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_GROUP_COLOR_ROW_MAC_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_GROUP_COLOR_ROW_MAC_H_
++
++#include <stddef.h>
++
++#include "base/functional/callback.h"
++#include "components/tab_groups/tab_group_color.h"
++
++namespace ui {
++class MenuModel;
++}  // namespace ui
++
++namespace open_arc {
++
++using GroupColorPicked =
++    base::RepeatingCallback<void(tab_groups::TabGroupColorId color)>;
++
++// Shows Dia's row of eight color swatches in place of item `index` of `model`
++// when the native menu is built. Picking one calls `on_pick` and leaves the
++// menu open, as Dia does.
++void InstallGroupColorRow(ui::MenuModel* model,
++                          size_t index,
++                          tab_groups::TabGroupColorId selected,
++                          GroupColorPicked on_pick);
++
++// Forgets the row for `model`, before the model goes away.
++void RemoveGroupColorRow(ui::MenuModel* model);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_GROUP_COLOR_ROW_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm b/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm
+new file mode 100644
+index 0000000000..307c46be2b
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm
+@@ -0,0 +1,165 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h"
++
++#import <AppKit/AppKit.h>
++
++#include <array>
++#include <map>
++
++#include "base/no_destructor.h"
++#import "components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h"
++#include "third_party/skia/include/core/SkColor.h"
++
++namespace {
++
++struct Swatch {
++  tab_groups::TabGroupColorId id;
++  SkColor color;
++};
++
++// Dia's swatches, left to right, in Display P3 as measured on screen.
++constexpr auto kSwatches = std::to_array<Swatch>({
++    {tab_groups::TabGroupColorId::kGrey, SkColorSetRGB(0x20, 0x28, 0x28)},
++    {tab_groups::TabGroupColorId::kGreen, SkColorSetRGB(0x00, 0x8B, 0x5D)},
++    {tab_groups::TabGroupColorId::kBlue, SkColorSetRGB(0x00, 0x7F, 0xBD)},
++    {tab_groups::TabGroupColorId::kPurple, SkColorSetRGB(0x62, 0x5D, 0xA5)},
++    {tab_groups::TabGroupColorId::kYellow, SkColorSetRGB(0xC9, 0x84, 0x00)},
++    {tab_groups::TabGroupColorId::kPink, SkColorSetRGB(0xBD, 0x55, 0x6B)},
++    {tab_groups::TabGroupColorId::kRed, SkColorSetRGB(0xCC, 0x4A, 0x55)},
++    {tab_groups::TabGroupColorId::kOrange, SkColorSetRGB(0xC9, 0x51, 0x25)},
++});
++
++// Dia's row: swatches 18 across, 27 apart, starting where item titles start.
++constexpr CGFloat kRowWidth = 261;
++constexpr CGFloat kRowHeight = 36;
++constexpr CGFloat kFirstLeft = 39;
++constexpr CGFloat kPitch = 27;
++constexpr CGFloat kDiameter = 18;
++// The ring around the picked swatch.
++constexpr CGFloat kRingDiameter = 24;
++constexpr CGFloat kRingWidth = 1.5;
++// The neutral swatch is ringed in the accent blue instead of its own color.
++constexpr SkColor kNeutralRing = SkColorSetRGB(0x34, 0x78, 0xF6);
++
++NSColor* DisplayColor(SkColor color) {
++  return [NSColor colorWithDisplayP3Red:SkColorGetR(color) / 255.0
++                                  green:SkColorGetG(color) / 255.0
++                                   blue:SkColorGetB(color) / 255.0
++                                  alpha:SkColorGetA(color) / 255.0];
++}
++
++struct Row {
++  size_t index;
++  tab_groups::TabGroupColorId selected;
++  open_arc::GroupColorPicked on_pick;
++};
++
++std::map<const ui::MenuModel*, Row>& Rows() {
++  static base::NoDestructor<std::map<const ui::MenuModel*, Row>> rows;
++  return *rows;
++}
++
++}  // namespace
++
++@interface OpenArcGroupColorRowView : NSView
++- (instancetype)initWithSelected:(tab_groups::TabGroupColorId)selected
++                          onPick:(open_arc::GroupColorPicked)onPick;
++@end
++
++@implementation OpenArcGroupColorRowView {
++  tab_groups::TabGroupColorId _selected;
++  open_arc::GroupColorPicked _onPick;
++}
++
++- (instancetype)initWithSelected:(tab_groups::TabGroupColorId)selected
++                          onPick:(open_arc::GroupColorPicked)onPick {
++  if ((self = [super initWithFrame:NSMakeRect(0, 0, kRowWidth, kRowHeight)])) {
++    _selected = selected;
++    _onPick = std::move(onPick);
++  }
++  return self;
++}
++
++- (NSRect)swatchRect:(size_t)i diameter:(CGFloat)diameter {
++  const CGFloat center_x = kFirstLeft + kDiameter / 2 + i * kPitch;
++  const CGFloat center_y = NSHeight(self.bounds) / 2;
++  return NSMakeRect(center_x - diameter / 2, center_y - diameter / 2, diameter,
++                    diameter);
++}
++
++- (void)drawRect:(NSRect)dirtyRect {
++  for (size_t i = 0; i < kSwatches.size(); ++i) {
++    const Swatch& swatch = kSwatches[i];
++    const bool neutral = swatch.id == tab_groups::TabGroupColorId::kGrey;
++    NSBezierPath* dot = [NSBezierPath
++        bezierPathWithOvalInRect:[self swatchRect:i diameter:kDiameter]];
++    [DisplayColor(swatch.color) setFill];
++    [dot fill];
++    if (neutral) {
++      // The near-black swatch has a faint edge so it reads on dark menus.
++      [[NSColor colorWithWhite:1 alpha:0.25] setStroke];
++      NSBezierPath* edge = [NSBezierPath
++          bezierPathWithOvalInRect:NSInsetRect([self swatchRect:i
++                                                       diameter:kDiameter],
++                                               0.5, 0.5)];
++      edge.lineWidth = 1;
++      [edge stroke];
++    }
++    if (swatch.id == _selected) {
++      NSBezierPath* ring = [NSBezierPath
++          bezierPathWithOvalInRect:NSInsetRect([self swatchRect:i
++                                                       diameter:kRingDiameter],
++                                               kRingWidth / 2, kRingWidth / 2)];
++      ring.lineWidth = kRingWidth;
++      [DisplayColor(neutral ? kNeutralRing : swatch.color) setStroke];
++      [ring stroke];
++    }
++  }
++}
++
++- (void)mouseUp:(NSEvent*)event {
++  const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
++  for (size_t i = 0; i < kSwatches.size(); ++i) {
++    if (NSPointInRect(point, [self swatchRect:i diameter:kPitch])) {
++      _selected = kSwatches[i].id;
++      [self setNeedsDisplay:YES];
++      _onPick.Run(_selected);
++      return;
++    }
++  }
++}
++
++@end
++
++namespace open_arc {
++
++void InstallGroupColorRow(ui::MenuModel* model,
++                          size_t index,
++                          tab_groups::TabGroupColorId selected,
++                          GroupColorPicked on_pick) {
++  Rows()[model] = {index, selected, std::move(on_pick)};
++  static bool installed = false;
++  if (installed) {
++    return;
++  }
++  installed = true;
++  remote_cocoa::SetMenuItemViewFactory(
++      ^NSView*(ui::MenuModel* menu_model, size_t item) {
++        const auto it = Rows().find(menu_model);
++        if (it == Rows().end() || it->second.index != item) {
++          return nil;
++        }
++        return [[OpenArcGroupColorRowView alloc]
++            initWithSelected:it->second.selected
++                      onPick:it->second.on_pick];
++      });
++}
++
++void RemoveGroupColorRow(ui::MenuModel* model) {
++  Rows().erase(model);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.cc b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+index 646e84affe..f7747c09a4 100644
+--- a/chrome/browser/ui/views/open_arc/tab_group_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+@@ -25,6 +25,7 @@
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+ #include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h"
+ #include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -57,6 +58,7 @@ enum Command {
+   kCopyLinks,
+   kMoveToBookmarkBar,
+   kClose,
++  kColors,
+   // Other windows follow, in the order the submenu lists them.
+   kFirstWindow = 1000,
+ };
+@@ -86,6 +88,12 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     };
+     add(kPin, IDS_OPEN_ARC_GROUP_PIN, "pin");
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    // Drawn as Dia's color swatches.
++    model_.AddItem(kColors, std::u16string());
++    InstallGroupColorRow(
++        &model_, model_.GetIndexOfCommandId(kColors).value(),
++        Group()->visual_data()->color(),
++        base::BindRepeating(&TabGroupMenu::SetColor, base::Unretained(this)));
+     add(kRename, IDS_OPEN_ARC_RENAME_TAB_MAC, "pencil");
+     add(kAddIcon, IDS_OPEN_ARC_GROUP_ADD_ICON, "photo");
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+@@ -138,6 +146,8 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     return true;
+   }
+ 
++  ~TabGroupMenu() override { RemoveGroupColorRow(&model_); }
++
+   void Run(views::Widget* widget,
+            const gfx::Point& point,
+            ui::mojom::MenuSourceType source_type) {
+@@ -229,6 +239,17 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+   }
+ 
+  private:
++  void SetColor(tab_groups::TabGroupColorId color) {
++    const TabGroup* const group = Group();
++    if (!group) {
++      return;
++    }
++    const tab_groups::TabGroupVisualData* const old = group->visual_data();
++    browser_->GetTabStripModel()->ChangeTabGroupVisuals(
++        group_, tab_groups::TabGroupVisualData(old->title(), color,
++                                               old->is_collapsed()));
++  }
++
+   static void StartRename(base::WeakPtr<BrowserWindowInterface> browser,
+                           tab_groups::TabGroupId group,
+                           base::WeakPtr<TabGroupHeaderView> header) {
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+index 3da15e8d82..b90afd7cd3 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ 
++#include <array>
++
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+@@ -42,6 +44,7 @@
+ #include "ui/base/models/list_selection_model.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/scroll_view.h"
+@@ -180,17 +183,56 @@ void TabGroupView::OnPaint(gfx::Canvas* canvas) {
+     return;
+   }
+   const ui::ColorProvider* const colors = GetColorProvider();
++  SkColor fill = colors->GetColor(kColorOpenArcPinnedTab);
++  SkColor outline = colors->GetColor(kColorOpenArcPinnedTabOutline);
++  // Dia's colored groups, measured on its dark and light sidebars and
++  // converted from the display's P3 to sRGB.
++  struct GroupBox {
++    tab_groups::TabGroupColorId id;
++    SkColor dark_fill, dark_outline, light_fill, light_outline;
++  };
++  static constexpr auto kGroupBoxes = std::to_array<GroupBox>({
++      {tab_groups::TabGroupColorId::kGreen, SkColorSetRGB(0x00, 0x6D, 0x5B),
++       SkColorSetRGB(0x0F, 0x7C, 0x6C), SkColorSetRGB(0x9C, 0xE2, 0xDC),
++       SkColorSetRGB(0x8E, 0xCC, 0xC7)},
++      {tab_groups::TabGroupColorId::kBlue, SkColorSetRGB(0x00, 0x5F, 0x75),
++       SkColorSetRGB(0x20, 0x6F, 0x83), SkColorSetRGB(0x94, 0xD6, 0xEE),
++       SkColorSetRGB(0x86, 0xC2, 0xD6)},
++      {tab_groups::TabGroupColorId::kPurple, SkColorSetRGB(0x56, 0x3A, 0x77),
++       SkColorSetRGB(0x67, 0x4E, 0x84), SkColorSetRGB(0xCE, 0xC8, 0xEE),
++       SkColorSetRGB(0xBA, 0xB5, 0xD7)},
++      {tab_groups::TabGroupColorId::kYellow, SkColorSetRGB(0x62, 0x5E, 0x2D),
++       SkColorSetRGB(0x72, 0x6E, 0x43), SkColorSetRGB(0xD5, 0xD5, 0xB5),
++       SkColorSetRGB(0xC0, 0xC1, 0xA3)},
++      {tab_groups::TabGroupColorId::kPink, SkColorSetRGB(0x58, 0x47, 0x50),
++       SkColorSetRGB(0x68, 0x59, 0x61), SkColorSetRGB(0xD9, 0xCD, 0xD9),
++       SkColorSetRGB(0xC4, 0xB9, 0xC4)},
++      {tab_groups::TabGroupColorId::kRed, SkColorSetRGB(0x69, 0x27, 0x36),
++       SkColorSetRGB(0x79, 0x3D, 0x4A), SkColorSetRGB(0xDB, 0xB6, 0xC5),
++       SkColorSetRGB(0xC5, 0xA5, 0xB0)},
++      {tab_groups::TabGroupColorId::kOrange, SkColorSetRGB(0x6D, 0x4F, 0x2D),
++       SkColorSetRGB(0x7B, 0x60, 0x42), SkColorSetRGB(0xD9, 0xBF, 0xB7),
++       SkColorSetRGB(0xC4, 0xAD, 0xA5)},
++  });
++  const bool dark =
++      color_utils::IsDark(colors->GetColor(kColorOpenArcSidebarTop));
++  for (const GroupBox& group_box : kGroupBoxes) {
++    if (group_box.id == tab_group_visual_data_.color()) {
++      fill = dark ? group_box.dark_fill : group_box.light_fill;
++      outline = dark ? group_box.dark_outline : group_box.light_outline;
++    }
++  }
+   const float radius =
+       GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius);
+   gfx::RectF box(GetLocalBounds());
+   box.Inset(gfx::InsetsF::TLBR(0, 0, kOpenArcBoxBottomMargin, 0));
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+-  flags.setColor(colors->GetColor(kColorOpenArcPinnedTab));
++  flags.setColor(fill);
+   canvas->DrawRoundRect(box, radius, flags);
+   flags.setStyle(cc::PaintFlags::kStroke_Style);
+   flags.setStrokeWidth(1);
+-  flags.setColor(colors->GetColor(kColorOpenArcPinnedTabOutline));
++  flags.setColor(outline);
+   box.Inset(0.5f);
+   canvas->DrawRoundRect(box, radius - 0.5f, flags);
+ }
+@@ -393,6 +435,8 @@ void TabGroupView::OnDataChanged() {
+       tab_group_visual_data_.is_collapsed() !=
+       tab_group_data.visual_data.is_collapsed();
+   tab_group_visual_data_ = tab_group_data.visual_data;
++  // Open Arc: the box follows the group's color.
++  SchedulePaint();
+   if (unfocus_header_) {
+     unfocus_header_->SetVisible(IsGroupFocused());
+     unfocus_header_->SetGroupColorData(tab_group_visual_data_.color(),
+diff --git a/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h b/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h
+index df2fa474e6..921a62aeb7 100644
+--- a/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h
++++ b/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h
+@@ -10,6 +10,16 @@
+ #include "third_party/skia/include/core/SkColor.h"
+ #import "ui/menus/cocoa/menu_controller.h"
+ 
++namespace remote_cocoa {
++
++// Open Arc: gives a menu item a custom view, such as the color swatches in
++// Dia's tab group menu. Returns nil for items it leaves alone.
++using MenuItemViewFactory = NSView* (^)(ui::MenuModel* model, size_t index);
++REMOTE_COCOA_APP_SHIM_EXPORT void SetMenuItemViewFactory(
++    MenuItemViewFactory factory);
++
++}  // namespace remote_cocoa
++
+ REMOTE_COCOA_APP_SHIM_EXPORT
+ @interface MenuControllerCocoaDelegateImpl
+     : NSObject <MenuControllerCocoaDelegate>
+diff --git a/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.mm b/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.mm
+index 5dd3ae5dff..a83e3a05cb 100644
+--- a/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.mm
++++ b/components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.mm
+@@ -8,6 +8,7 @@
+ #include "base/apple/foundation_util.h"
+ #include "base/logging.h"
+ #import "base/message_loop/message_pump_apple.h"
++#include "base/no_destructor.h"
+ #import "skia/ext/skia_utils_mac.h"
+ #import "ui/base/cocoa/cocoa_base_utils.h"
+ #include "ui/base/interaction/element_tracker_mac.h"
+@@ -124,6 +125,23 @@ - (CGRect)_boundsIfOpen;
+ 
+ // --- Private API end ---
+ 
++namespace {
++
++remote_cocoa::MenuItemViewFactory __strong& GetMenuItemViewFactory() {
++  static base::NoDestructor<remote_cocoa::MenuItemViewFactory> factory;
++  return *factory;
++}
++
++}  // namespace
++
++namespace remote_cocoa {
++
++void SetMenuItemViewFactory(MenuItemViewFactory factory) {
++  GetMenuItemViewFactory() = factory;
++}
++
++}  // namespace remote_cocoa
++
+ @implementation MenuControllerCocoaDelegateImpl {
+   NSMutableArray* __strong _menuObservers;
+   remote_cocoa::mojom::MenuControllerParamsPtr _params;
+@@ -147,6 +165,12 @@ - (void)dealloc {
+ - (void)controllerWillAddItem:(NSMenuItem*)menuItem
+                     fromModel:(ui::MenuModel*)model
+                       atIndex:(size_t)index {
++  if (remote_cocoa::MenuItemViewFactory factory = GetMenuItemViewFactory()) {
++    if (NSView* view = factory(model, index)) {
++      menuItem.view = view;
++    }
++  }
++
+   if (model->IsNewFeatureAt(index)) {
+     NSTextAttachment* attachment = [[NSTextAttachment alloc] initWithData:nil
+                                                                    ofType:nil];
