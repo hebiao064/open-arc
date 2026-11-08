@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:43:59 -0800
+Subject: [PATCH] Match Dia's dark green group box exactly
+
+Its P3 color is outside sRGB, so the fill goes to the compositor unclamped.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/tabs/common/tab_group_view.cc | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+index b90afd7cd3..b3104d8cae 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -229,6 +229,12 @@ void TabGroupView::OnPaint(gfx::Canvas* canvas) {
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+   flags.setColor(fill);
++  // Dia's dark green is outside sRGB; give the P3 compositor the unclamped
++  // value.
++  if (dark &&
++      tab_group_visual_data_.color() == tab_groups::TabGroupColorId::kGreen) {
++    flags.setColor(SkColor4f{-0.1203f, 0.4269f, 0.3586f, 1.f});
++  }
+   canvas->DrawRoundRect(box, radius, flags);
+   flags.setStyle(cc::PaintFlags::kStroke_Style);
+   flags.setStrokeWidth(1);
