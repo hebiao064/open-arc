@@ -1,0 +1,1113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:16:02 -0800
+Subject: [PATCH] Give sidebar groups Dia's context menu
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Right-clicking a group's row opens Dia's native menu instead of the
+group editor bubble: Pin, Rename… (in place), Add Icon…, New Tab in
+Group (⌥⌘T), Separate Tabs, Duplicate, Move to Window, Copy All Links,
+Move to Bookmark Bar and Close. The editor button no longer appears on
+hover. Context menus follow the system appearance, as Dia's do, rather
+than the page-tinted window's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  21 +
+ chrome/browser/ui/tab_ui_helper.cc            |  11 +-
+ chrome/browser/ui/tab_ui_helper.h             |   2 +
+ chrome/browser/ui/views/frame/BUILD.gn        |   2 +
+ chrome/browser/ui/views/frame/browser_view.cc |  10 +
+ chrome/browser/ui/views/frame/browser_view.h  |   6 +
+ .../ui/views/open_arc/symbol_image_mac.h      |   3 +
+ .../ui/views/open_arc/symbol_image_mac.mm     |   8 +
+ .../ui/views/open_arc/tab_group_menu.cc       | 362 ++++++++++++++++++
+ .../ui/views/open_arc/tab_group_menu.h        |  30 ++
+ .../ui/views/open_arc/tab_icon_picker.cc      |  36 +-
+ .../ui/views/open_arc/tab_icon_picker.h       |  13 +
+ .../tabs/common/tab_group_header_view.cc      | 151 +++++++-
+ .../views/tabs/common/tab_group_header_view.h |  31 +-
+ .../ui/views/tabs/common/tab_group_view.cc    |  10 +
+ .../ui/views/tabs/common/tab_group_view.h     |   2 +
+ .../common/tab_strip_collection_controller.cc |   8 +
+ .../common/tab_strip_collection_controller.h  |   7 +
+ ui/base/cocoa/menu_utils.mm                   |   4 +
+ 19 files changed, 697 insertions(+), 20 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_group_menu.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_group_menu.h
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 7d4952c026..2c321e908c 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10766,6 +10766,27 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_TAB_ICON_SEARCH" desc="Placeholder for the field that searches emoji in the tab icon picker.">
+         Search
+       </message>
++      <message name="IDS_OPEN_ARC_GROUP_PIN" desc="In Title Case: The tab group context menu item that pins the group's tabs.">
++        Pin
++      </message>
++      <message name="IDS_OPEN_ARC_GROUP_ADD_ICON" desc="In Title Case: The tab group context menu item that picks an icon for the group.">
++        Add Icon…
++      </message>
++      <message name="IDS_OPEN_ARC_GROUP_NEW_TAB" desc="In Title Case: The tab group context menu item that opens a new tab in the group.">
++        New Tab in Group
++      </message>
++      <message name="IDS_OPEN_ARC_GROUP_SEPARATE" desc="In Title Case: The tab group context menu item that ungroups the group's tabs.">
++        Separate Tabs
++      </message>
++      <message name="IDS_OPEN_ARC_GROUP_COPY_LINKS" desc="In Title Case: The tab group context menu item that copies the URLs of all the group's tabs.">
++        Copy All Links
++      </message>
++      <message name="IDS_OPEN_ARC_GROUP_MOVE_TO_BOOKMARK_BAR" desc="In Title Case: The tab group context menu item that saves the group as a bookmark bar folder and closes it.">
++        Move to Bookmark Bar
++      </message>
++      <message name="IDS_OPEN_ARC_GROUP_CLOSE" desc="In Title Case: The tab group context menu item that closes the group's tabs.">
++        Close
++      </message>
+       <message name="IDS_COPY_URL_MAC" desc="In Title Case: The Edit menu item that copies the active page's URL.">
+         Copy URL
+       </message>
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index 2b0cd75d6c..84abe1e684 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -152,6 +152,13 @@ void TabUIHelper::SetCustomIconFactory(CustomIconFactory factory) {
+   GetCustomIconFactory() = std::move(factory);
+ }
+ 
++// static
++ui::ImageModel TabUIHelper::MakeCustomIcon(const std::string& spec) {
++  return spec.empty() || GetCustomIconFactory().is_null()
++             ? ui::ImageModel()
++             : GetCustomIconFactory().Run(spec);
++}
++
+ void TabUIHelper::SetCustomTitle(std::u16string title) {
+   if (title == custom_title_) {
+     return;
+@@ -175,9 +182,7 @@ void TabUIHelper::RestoreCustomization() {
+ }
+ 
+ void TabUIHelper::ApplyCustomIcon(const std::string& spec) {
+-  custom_icon_ = spec.empty() || GetCustomIconFactory().is_null()
+-                     ? ui::ImageModel()
+-                     : GetCustomIconFactory().Run(spec);
++  custom_icon_ = MakeCustomIcon(spec);
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
+diff --git a/chrome/browser/ui/tab_ui_helper.h b/chrome/browser/ui/tab_ui_helper.h
+index 8d32c9e5d9..33764ec85f 100644
+--- a/chrome/browser/ui/tab_ui_helper.h
++++ b/chrome/browser/ui/tab_ui_helper.h
+@@ -75,6 +75,8 @@ class TabUIHelper : public tabs::ContentsObservingTabFeature {
+   using CustomIconFactory =
+       base::RepeatingCallback<ui::ImageModel(const std::string& spec)>;
+   static void SetCustomIconFactory(CustomIconFactory factory);
++  // Draws `spec` with that factory; empty when there's none.
++  static ui::ImageModel MakeCustomIcon(const std::string& spec);
+ 
+   // Open Arc: puts back the name and icon a restored tab had.
+   void RestoreCustomization();
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 0c563fafdf..4c906631ba 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -767,6 +767,8 @@ source_set("browser_view") {
+       "../open_arc/emoji_data.inc",
+       "../open_arc/symbol_image_mac.h",
+       "../open_arc/symbol_image_mac.mm",
++      "../open_arc/tab_group_menu.cc",
++      "../open_arc/tab_group_menu.h",
+       "../open_arc/tab_icon_picker.cc",
+       "../open_arc/tab_icon_picker.h",
+     ]
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 77ebeb2900..af137512d2 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -401,6 +401,7 @@
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #include "chrome/browser/ui/views/frame/immersive_mode_overlay_views_mac.h"
++#include "chrome/browser/ui/views/open_arc/tab_group_menu.h"
+ #include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
+ #include "components/remote_cocoa/app_shim/application_bridge.h"
+ #include "components/remote_cocoa/browser/application_host.h"
+@@ -6268,6 +6269,15 @@ void BrowserView::ChangeActiveTabIcon() {
+ #endif
+ }
+ 
++void BrowserView::ShowTabGroupMenu(const tab_groups::TabGroupId& group,
++                                   TabGroupHeaderView* header,
++                                   const gfx::Point& point,
++                                   ui::mojom::MenuSourceType source_type) {
++#if BUILDFLAG(IS_MAC)
++  open_arc::ShowTabGroupMenu(browser(), group, header, point, source_type);
++#endif
++}
++
+ BEGIN_METADATA(BrowserView)
+ ADD_READONLY_PROPERTY_METADATA(gfx::Rect, FindBarBoundingBox)
+ ADD_READONLY_PROPERTY_METADATA(bool, TabStripVisible)
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 68a46301c9..45eeabea6a 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -78,6 +78,7 @@ class BookmarkBarController;
+ class BookmarkBarView;
+ class BrowserWindowInterface;
+ class BrowserViewLayout;
++class TabGroupHeaderView;
+ class ContentsContainerView;
+ class ContentsWebView;
+ class CustomFloatingCorner;
+@@ -511,6 +512,11 @@ class BrowserView : public BrowserWindow,
+   // BrowserWindow:
+   void RenameActiveTab() override;
+   void ChangeActiveTabIcon() override;
++  // Open Arc: Dia's context menu for a sidebar group's row.
++  void ShowTabGroupMenu(const tab_groups::TabGroupId& group,
++                        TabGroupHeaderView* header,
++                        const gfx::Point& point,
++                        ui::mojom::MenuSourceType source_type);
+   void Show() override;
+   void ShowInactive() override;
+   void Hide() override;
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.h b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+index b3b8e1d217..d3b8d23147 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.h
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+@@ -18,6 +18,9 @@ gfx::ImageSkia SymbolImage(const std::string& name,
+                            float point_size,
+                            SkColor color);
+ 
++// Whether native menus draw dark, following the app's effective appearance.
++bool MenusAreDark();
++
+ }  // namespace open_arc
+ 
+ #endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SYMBOL_IMAGE_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+index bf6d3d0dcc..f216c7d7a2 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+@@ -44,4 +44,12 @@
+   return gfx::ImageSkiaFromResizedNSImage(image, image.size);
+ }
+ 
++bool MenusAreDark() {
++  NSAppearanceName name =
++      [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[
++        NSAppearanceNameAqua, NSAppearanceNameDarkAqua
++      ]];
++  return [name isEqualToString:NSAppearanceNameDarkAqua];
++}
++
+ }  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.cc b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+new file mode 100644
+index 0000000000..646e84affe
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+@@ -0,0 +1,362 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/tab_group_menu.h"
++
++#include <algorithm>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
++#include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_node.h"
++#include "components/tabs/public/tab_group.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/accelerators/accelerator.h"
++#include "ui/base/clipboard/scoped_clipboard_writer.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/models/image_model.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++namespace {
++
++enum Command {
++  kPin = 1,
++  kRename,
++  kAddIcon,
++  kNewTab,
++  kSeparate,
++  kDuplicate,
++  kNewWindow,
++  kCopyLinks,
++  kMoveToBookmarkBar,
++  kClose,
++  // Other windows follow, in the order the submenu lists them.
++  kFirstWindow = 1000,
++};
++
++// Dia's menu icons are SF Symbols about 13 high.
++constexpr float kIconSize = 13;
++
++// The context menu Dia opens on a group's row. Deletes itself once closed.
++class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
++ public:
++  TabGroupMenu(BrowserWindowInterface* browser,
++               const tab_groups::TabGroupId& group,
++               TabGroupHeaderView* header)
++      : browser_(browser->GetWeakPtr()),
++        group_(group),
++        header_(header->GetWeakPtr()),
++        model_(this),
++        windows_(this) {
++    const SkColor icon_color = MenusAreDark()
++                                   ? SkColorSetA(SK_ColorWHITE, 0xD9)
++                                   : SkColorSetA(SK_ColorBLACK, 0xD9);
++    auto add = [&](int command, int string_id, const char* symbol) {
++      model_.AddItemWithStringId(command, string_id);
++      model_.SetIcon(model_.GetIndexOfCommandId(command).value(),
++                     ui::ImageModel::FromImageSkia(
++                         SymbolImage(symbol, kIconSize, icon_color)));
++    };
++    add(kPin, IDS_OPEN_ARC_GROUP_PIN, "pin");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kRename, IDS_OPEN_ARC_RENAME_TAB_MAC, "pencil");
++    add(kAddIcon, IDS_OPEN_ARC_GROUP_ADD_ICON, "photo");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kNewTab, IDS_OPEN_ARC_GROUP_NEW_TAB, "plus.square");
++    model_.SetForceShowAcceleratorForItemAt(
++        model_.GetIndexOfCommandId(kNewTab).value(), true);
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kSeparate, IDS_OPEN_ARC_GROUP_SEPARATE, "rectangle.split.2x1");
++    add(kDuplicate, IDS_OPEN_ARC_DUPLICATE_MAC, "plus.square.on.square");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++
++    for (BrowserWindowInterface* const other :
++         GetAllBrowserWindowInterfaces()) {
++      if (other == browser || other->GetProfile() != browser->GetProfile() ||
++          other->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++        continue;
++      }
++      tabs::TabInterface* const active =
++          other->GetTabStripModel()->GetActiveTab();
++      windows_.AddItem(
++          kFirstWindow + windows_list_.size(),
++          active ? TabUIHelper::From(active)->GetTitle() : std::u16string());
++      windows_list_.push_back(other->GetWeakPtr());
++    }
++    if (!windows_list_.empty()) {
++      windows_.AddSeparator(ui::NORMAL_SEPARATOR);
++    }
++    windows_.AddItemWithStringId(kNewWindow, IDS_NEW_WINDOW_MAC);
++    model_.AddSubMenuWithStringIdAndIcon(
++        0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC, &windows_,
++        ui::ImageModel::FromImageSkia(
++            SymbolImage("macwindow", kIconSize, icon_color)));
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kCopyLinks, IDS_OPEN_ARC_GROUP_COPY_LINKS, "link");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kMoveToBookmarkBar, IDS_OPEN_ARC_GROUP_MOVE_TO_BOOKMARK_BAR,
++        "bookmark");
++    add(kClose, IDS_OPEN_ARC_GROUP_CLOSE, "xmark");
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  bool GetAcceleratorForCommandId(int command_id,
++                                  ui::Accelerator* accelerator) const override {
++    // The File menu's New Tab in Group key.
++    if (command_id != kNewTab) {
++      return false;
++    }
++    *accelerator =
++        ui::Accelerator(ui::VKEY_T, ui::EF_ALT_DOWN | ui::EF_COMMAND_DOWN);
++    return true;
++  }
++
++  void Run(views::Widget* widget,
++           const gfx::Point& point,
++           ui::mojom::MenuSourceType source_type) {
++    runner_ = std::make_unique<views::MenuRunner>(
++        &model_, views::MenuRunner::CONTEXT_MENU,
++        base::BindRepeating(&TabGroupMenu::OnMenuClosed,
++                            base::Unretained(this)));
++    runner_->RunMenuAt(widget, nullptr, gfx::Rect(point, gfx::Size()),
++                       views::MenuAnchorPosition::kTopLeft, source_type);
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  void ExecuteCommand(int command_id, int event_flags) override {
++    if (!browser_ || !Group()) {
++      return;
++    }
++    TabStripModel* const model = browser_->GetTabStripModel();
++    if (command_id >= kFirstWindow) {
++      const size_t index = command_id - kFirstWindow;
++      if (index < windows_list_.size() && windows_list_[index]) {
++        chrome::MoveGroupToExistingWindow(browser_.get(),
++                                          windows_list_[index].get(), group_);
++      }
++      return;
++    }
++    switch (command_id) {
++      case kPin:
++        for (const tabs::TabHandle& handle : Tabs()) {
++          if (tabs::TabInterface* const tab = handle.Get()) {
++            model->SetTabPinned(model->GetIndexOfTab(tab), true);
++          }
++        }
++        break;
++      case kRename:
++        // After the menu closes, so focus stays in the name field.
++        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++            FROM_HERE, base::BindOnce(&StartRename, browser_, group_, header_));
++        break;
++      case kAddIcon:
++        if (header_) {
++          ShowIconPicker(
++              header_.get(), nullptr,
++              base::BindOnce(
++                  [](base::WeakPtr<TabGroupHeaderView> header,
++                     tab_groups::TabGroupId group, const std::string& spec) {
++                    TabGroupHeaderView::SetOpenArcIcon(group, spec);
++                    if (header) {
++                      header->UpdateOpenArcIcon();
++                    }
++                  },
++                  header_, group_));
++        }
++        break;
++      case kNewTab:
++        model->delegate()->AddTabAt(GURL(), Group()->ListTabs().end(), true,
++                                    group_);
++        break;
++      case kSeparate:
++        model->RemoveFromGroup(Indices());
++        break;
++      case kDuplicate:
++        Duplicate();
++        break;
++      case kNewWindow:
++        chrome::MoveGroupToNewWindow(browser_.get(), group_);
++        break;
++      case kCopyLinks: {
++        std::u16string links;
++        for (const tabs::TabHandle& handle : Tabs()) {
++          if (tabs::TabInterface* const tab = handle.Get()) {
++            if (!links.empty()) {
++              links += u"\n";
++            }
++            links += base::UTF8ToUTF16(
++                tab->GetContents()->GetLastCommittedURL().spec());
++          }
++        }
++        ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
++            .WriteText(links);
++        break;
++      }
++      case kMoveToBookmarkBar:
++        MoveToBookmarkBar();
++        break;
++      case kClose:
++        model->CloseAllTabsInGroup(group_);
++        break;
++    }
++  }
++
++ private:
++  static void StartRename(base::WeakPtr<BrowserWindowInterface> browser,
++                          tab_groups::TabGroupId group,
++                          base::WeakPtr<TabGroupHeaderView> header) {
++    if (!header) {
++      return;
++    }
++    header->StartOpenArcRename(base::BindOnce(
++        [](base::WeakPtr<BrowserWindowInterface> browser,
++           tab_groups::TabGroupId group, std::u16string title) {
++          if (!browser) {
++            return;
++          }
++          TabStripModel* const model = browser->GetTabStripModel();
++          const TabGroup* const tab_group =
++              model->group_model()->GetTabGroup(group);
++          if (!tab_group) {
++            return;
++          }
++          const tab_groups::TabGroupVisualData* const old =
++              tab_group->visual_data();
++          model->ChangeTabGroupVisuals(
++              group, tab_groups::TabGroupVisualData(title, old->color(),
++                                                    old->is_collapsed()));
++        },
++        browser, group));
++  }
++
++  const TabGroup* Group() const {
++    return browser_ ? browser_->GetTabStripModel()->group_model()->GetTabGroup(
++                          group_)
++                    : nullptr;
++  }
++
++  std::vector<tabs::TabHandle> Tabs() const {
++    std::vector<tabs::TabHandle> handles;
++    TabStripModel* const model = browser_->GetTabStripModel();
++    const gfx::Range range = Group()->ListTabs();
++    for (size_t i = range.start(); i < range.end(); ++i) {
++      handles.push_back(model->GetTabAtIndex(i)->GetHandle());
++    }
++    return handles;
++  }
++
++  std::vector<int> Indices() const {
++    const gfx::Range range = Group()->ListTabs();
++    std::vector<int> indices;
++    for (size_t i = range.start(); i < range.end(); ++i) {
++      indices.push_back(i);
++    }
++    return indices;
++  }
++
++  // Copies the group's tabs into a new group just below it, as Dia does.
++  void Duplicate() {
++    TabStripModel* const model = browser_->GetTabStripModel();
++    const tab_groups::TabGroupVisualData visuals = *Group()->visual_data();
++    std::vector<tabs::TabHandle> copies;
++    for (const tabs::TabHandle& handle : Tabs()) {
++      tabs::TabInterface* const tab = handle.Get();
++      if (!tab) {
++        continue;
++      }
++      if (content::WebContents* const copy = chrome::DuplicateTabAt(
++              browser_.get(), model->GetIndexOfTab(tab))) {
++        copies.push_back(
++            tabs::TabInterface::GetFromContents(copy)->GetHandle());
++      }
++    }
++    std::vector<int> indices;
++    for (const tabs::TabHandle& handle : copies) {
++      if (tabs::TabInterface* const tab = handle.Get()) {
++        indices.push_back(model->GetIndexOfTab(tab));
++      }
++    }
++    if (indices.empty()) {
++      return;
++    }
++    std::sort(indices.begin(), indices.end());
++    const tab_groups::TabGroupId copy = model->AddToNewGroup(indices);
++    model->ChangeTabGroupVisuals(copy, visuals);
++    const std::string icon = TabGroupHeaderView::GetOpenArcIcon(group_);
++    if (!icon.empty()) {
++      TabGroupHeaderView::SetOpenArcIcon(copy, icon);
++    }
++  }
++
++  // Saves the group as a bookmark bar folder, then closes it.
++  void MoveToBookmarkBar() {
++    bookmarks::BookmarkModel* const bookmarks =
++        BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile());
++    if (!bookmarks || !bookmarks->loaded()) {
++      return;
++    }
++    const bookmarks::BookmarkNode* const bar = bookmarks->bookmark_bar_node();
++    const bookmarks::BookmarkNode* const folder = bookmarks->AddFolder(
++        bar, bar->children().size(), Group()->visual_data()->title());
++    for (const tabs::TabHandle& handle : Tabs()) {
++      if (tabs::TabInterface* const tab = handle.Get()) {
++        bookmarks->AddNewURL(folder, folder->children().size(),
++                             TabUIHelper::From(tab)->GetTitle(),
++                             tab->GetContents()->GetLastCommittedURL());
++      }
++    }
++    browser_->GetTabStripModel()->CloseAllTabsInGroup(group_);
++  }
++
++  void OnMenuClosed() {
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
++  }
++
++  const base::WeakPtr<BrowserWindowInterface> browser_;
++  const tab_groups::TabGroupId group_;
++  const base::WeakPtr<TabGroupHeaderView> header_;
++  ui::SimpleMenuModel model_;
++  ui::SimpleMenuModel windows_;
++  std::vector<base::WeakPtr<BrowserWindowInterface>> windows_list_;
++  std::unique_ptr<views::MenuRunner> runner_;
++};
++
++}  // namespace
++
++void ShowTabGroupMenu(BrowserWindowInterface* browser,
++                      const tab_groups::TabGroupId& group,
++                      TabGroupHeaderView* header,
++                      const gfx::Point& point,
++                      ui::mojom::MenuSourceType source_type) {
++  (new TabGroupMenu(browser, group, header))
++      ->Run(header->GetWidget(), point, source_type);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.h b/chrome/browser/ui/views/open_arc/tab_group_menu.h
+new file mode 100644
+index 0000000000..d90200ddcb
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.h
+@@ -0,0 +1,30 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_GROUP_MENU_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_GROUP_MENU_H_
++
++#include "components/tab_groups/tab_group_id.h"
++#include "ui/base/mojom/menu_source_type.mojom-forward.h"
++
++class BrowserWindowInterface;
++class TabGroupHeaderView;
++
++namespace gfx {
++class Point;
++}  // namespace gfx
++
++namespace open_arc {
++
++// Opens Dia's context menu for a sidebar tab group at `point`, in screen
++// coordinates, over the group's `header`.
++void ShowTabGroupMenu(BrowserWindowInterface* browser,
++                      const tab_groups::TabGroupId& group,
++                      TabGroupHeaderView* header,
++                      const gfx::Point& point,
++                      ui::mojom::MenuSourceType source_type);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_GROUP_MENU_H_
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+index 018afadd95..04d833b6af 100644
+--- a/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.cc
+@@ -391,18 +391,22 @@ class TabIconPicker : public views::BubbleDialogDelegateView,
+   METADATA_HEADER(TabIconPicker, views::BubbleDialogDelegateView)
+ 
+  public:
+-  TabIconPicker(views::View* anchor, tabs::TabInterface* tab)
++  TabIconPicker(views::View* anchor,
++                tabs::TabInterface* tab,
++                IconPickedCallback on_pick)
+       : views::BubbleDialogDelegateView(anchor,
+                                         views::BubbleBorder::LEFT_CENTER,
+                                         views::BubbleBorder::STANDARD_SHADOW),
+-        tab_(tab) {
++        on_pick_(std::move(on_pick)) {
+     SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+     SetShowCloseButton(false);
+     set_margins(gfx::Insets());
+     set_corner_radius(14);
+     SetBackgroundColor(kColorOpenArcPopover);
+-    detach_subscription_ = tab->RegisterWillDetach(base::BindRepeating(
+-        &TabIconPicker::OnTabWillDetach, base::Unretained(this)));
++    if (tab) {
++      detach_subscription_ = tab->RegisterWillDetach(base::BindRepeating(
++          &TabIconPicker::OnTabWillDetach, base::Unretained(this)));
++    }
+ 
+     segments_ = AddChildView(std::make_unique<SegmentedControl>(
+         base::BindRepeating(&TabIconPicker::ShowPage, base::Unretained(this))));
+@@ -600,20 +604,20 @@ class TabIconPicker : public views::BubbleDialogDelegateView,
+   }
+ 
+   void SetIcon(const std::string& spec) {
+-    if (tab_) {
+-      TabUIHelper::From(tab_)->SetCustomIcon(spec);
++    if (on_pick_) {
++      std::move(on_pick_).Run(spec);
+     }
+     GetWidget()->Close();
+   }
+ 
+   void OnTabWillDetach(tabs::TabInterface* tab,
+                        tabs::TabInterface::DetachReason reason) {
+-    tab_ = nullptr;
++    on_pick_.Reset();
+     detach_subscription_ = {};
+     GetWidget()->Close();
+   }
+ 
+-  raw_ptr<tabs::TabInterface> tab_;
++  IconPickedCallback on_pick_;
+   base::CallbackListSubscription detach_subscription_;
+   int page_ = 0;
+   raw_ptr<SegmentedControl> segments_ = nullptr;
+@@ -635,7 +639,21 @@ void RegisterTabIconFactory() {
+ }
+ 
+ void ShowTabIconPicker(views::View* anchor, tabs::TabInterface* tab) {
+-  auto picker = std::make_unique<TabIconPicker>(anchor, tab);
++  ShowIconPicker(anchor, tab,
++                 base::BindOnce(
++                     [](tabs::TabHandle handle, const std::string& spec) {
++                       if (tabs::TabInterface* const picked = handle.Get()) {
++                         TabUIHelper::From(picked)->SetCustomIcon(spec);
++                       }
++                     },
++                     tab->GetHandle()));
++}
++
++void ShowIconPicker(views::View* anchor,
++                    tabs::TabInterface* tab,
++                    IconPickedCallback on_pick) {
++  auto picker =
++      std::make_unique<TabIconPicker>(anchor, tab, std::move(on_pick));
+   TabIconPicker* const view = picker.get();
+   views::BubbleDialogDelegateView::CreateBubble(std::move(picker));
+   view->GetBubbleFrameView()->SetDisplayVisibleArrow(true);
+diff --git a/chrome/browser/ui/views/open_arc/tab_icon_picker.h b/chrome/browser/ui/views/open_arc/tab_icon_picker.h
+index 92ba99c8fa..18c4dcac91 100644
+--- a/chrome/browser/ui/views/open_arc/tab_icon_picker.h
++++ b/chrome/browser/ui/views/open_arc/tab_icon_picker.h
+@@ -5,6 +5,10 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_ICON_PICKER_H_
+ #define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_ICON_PICKER_H_
+ 
++#include <string>
++
++#include "base/functional/callback.h"
++
+ namespace tabs {
+ class TabInterface;
+ }  // namespace tabs
+@@ -19,6 +23,15 @@ namespace open_arc {
+ // the sidebar. Picking an emoji or icon makes it `tab`'s icon.
+ void ShowTabIconPicker(views::View* anchor, tabs::TabInterface* tab);
+ 
++// Gets "emoji:<text>" or "symbol:<name>" for the icon picked.
++using IconPickedCallback = base::OnceCallback<void(const std::string& spec)>;
++
++// The same popover for anything else, such as a tab group. Closes early if
++// `tab`, when given, goes away.
++void ShowIconPicker(views::View* anchor,
++                    tabs::TabInterface* tab,
++                    IconPickedCallback on_pick);
++
+ // Lets TabUIHelper draw the icons the picker stores, including ones restored
+ // from the last session.
+ void RegisterTabIconFactory();
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+index de93328e29..aba560b114 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -4,7 +4,11 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
+ 
++#include "base/containers/flat_map.h"
+ #include "base/i18n/rtl.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "build/build_config.h"
+ #include "build/buildflag.h"
+@@ -50,6 +54,8 @@
+ #include "ui/views/controls/image_view.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/controls/scroll_view.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
+ #include "ui/views/interaction/element_tracker_views.h"
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/view.h"
+@@ -388,6 +394,13 @@ bool TabGroupHeaderView::OnMouseDragged(const ui::MouseEvent& event) {
+ void TabGroupHeaderView::OnMouseReleased(const ui::MouseEvent& event) {
+   delegate_->CancelHeaderDrag();
+ 
++  if (event.IsRightMouseButton() && IsOpenArcRow()) {
++    gfx::Point point = event.location();
++    views::View::ConvertPointToScreen(this, &point);
++    delegate_->ShowOpenArcGroupMenu(point, ui::mojom::MenuSourceType::kMouse);
++    return;
++  }
++
+   bool open_editor_bubble =
+       event.IsRightMouseButton() && !editor_bubble_tracker_.is_open();
+   bool toggle_collapse =
+@@ -529,6 +542,10 @@ void TabGroupHeaderView::ShowContextMenuForViewImpl(
+     views::View* source,
+     const gfx::Point& point,
+     ui::mojom::MenuSourceType source_type) {
++  if (IsOpenArcRow()) {
++    delegate_->ShowOpenArcGroupMenu(point, source_type);
++    return;
++  }
+   // When the context menu is triggered via keyboard, the keyboard event
+   // propagates to the textfield inside the Editor Bubble. In those cases, we
+   // want to tell the Editor Bubble to stop the event by setting
+@@ -756,12 +773,128 @@ void TabGroupHeaderView::UpdateColors() {
+   }
+ }
+ 
++namespace {
++
++base::flat_map<tab_groups::TabGroupId, std::string>& OpenArcGroupIcons() {
++  static base::NoDestructor<base::flat_map<tab_groups::TabGroupId, std::string>>
++      icons;
++  return *icons;
++}
++
++// The name field Rename… puts over the group's title.
++class OpenArcRenameField : public views::Textfield,
++                           public views::TextfieldController {
++  METADATA_HEADER(OpenArcRenameField, views::Textfield)
++
++ public:
++  explicit OpenArcRenameField(base::OnceCallback<void(bool)> on_done)
++      : on_done_(std::move(on_done)) {
++    set_controller(this);
++    SetBorder(nullptr);
++    SetBackgroundEnabled(false);
++  }
++
++  // views::TextfieldController:
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& event) override {
++    if (event.type() != ui::EventType::kKeyPressed) {
++      return false;
++    }
++    if (event.key_code() == ui::VKEY_RETURN ||
++        event.key_code() == ui::VKEY_ESCAPE) {
++      Done(event.key_code() == ui::VKEY_RETURN);
++      return true;
++    }
++    return false;
++  }
++
++  // views::Textfield:
++  void OnBlur() override {
++    views::Textfield::OnBlur();
++    Done(true);
++  }
++
++ private:
++  void Done(bool keep) {
++    if (on_done_) {
++      std::move(on_done_).Run(keep);
++    }
++  }
++
++  base::OnceCallback<void(bool)> on_done_;
++};
++
++BEGIN_METADATA(OpenArcRenameField)
++END_METADATA
++
++}  // namespace
++
++// static
++void TabGroupHeaderView::SetOpenArcIcon(const tab_groups::TabGroupId& group,
++                                        const std::string& spec) {
++  OpenArcGroupIcons()[group] = spec;
++}
++
++// static
++std::string TabGroupHeaderView::GetOpenArcIcon(
++    const tab_groups::TabGroupId& group) {
++  const auto it = OpenArcGroupIcons().find(group);
++  return it == OpenArcGroupIcons().end() ? std::string() : it->second;
++}
++
++void TabGroupHeaderView::StartOpenArcRename(
++    base::OnceCallback<void(std::u16string)> on_done) {
++  if (open_arc_rename_field_) {
++    return;
++  }
++  auto field = std::make_unique<OpenArcRenameField>(base::BindOnce(
++      [](base::WeakPtr<TabGroupHeaderView> header,
++         base::OnceCallback<void(std::u16string)> on_done, bool keep) {
++        if (!header || !header->open_arc_rename_field_) {
++          return;
++        }
++        views::Textfield* const field = header->open_arc_rename_field_;
++        header->open_arc_rename_field_ = nullptr;
++        const std::u16string text(base::TrimWhitespace(
++            std::u16string(field->GetText()), base::TRIM_ALL));
++        // The field is still handling the event that ended renaming.
++        field->SetVisible(false);
++        base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++            FROM_HERE, header->RemoveChildViewT(field));
++        header->group_header_label_->SetVisible(true);
++        if (keep) {
++          std::move(on_done).Run(text);
++        }
++        // The name may be unchanged, so lay out again either way.
++        header->InvalidateLayout();
++        header->SchedulePaint();
++      },
++      weak_ptr_factory_.GetWeakPtr(), std::move(on_done)));
++  field->SetProperty(views::kViewIgnoredByLayoutKey, true);
++  field->SetFontList(group_header_label_->font_list());
++  field->SetTextColorId(kColorTabForegroundActiveFrameActive);
++  field->SetText(tab_group_visual_data_.title());
++  field->GetViewAccessibility().SetName(
++      l10n_util::GetStringUTF16(IDS_OPEN_ARC_RENAME_TAB_MAC));
++  open_arc_rename_field_ = AddChildView(std::move(field));
++  // An unnamed group's empty title has no width, so start after the icon.
++  constexpr int kOpenArcIconGap = 7;
++  const int x = open_arc_icon_ && open_arc_icon_->GetVisible()
++                    ? open_arc_icon_->bounds().right() + kOpenArcIconGap
++                    : group_header_label_->x();
++  open_arc_rename_field_->SetBounds(x, 0, std::max(0, width() - x - x),
++                                    height());
++  group_header_label_->SetVisible(false);
++  open_arc_rename_field_->RequestFocus();
++  open_arc_rename_field_->SelectAll(false);
++}
++
+ void TabGroupHeaderView::UpdateOpenArcIcon() {
+-  if (!open_arc_icon_ || !IsOpenArcRow() || !GetColorProvider()) {
++  if (!open_arc_icon_ || !IsOpenArcRow() || !GetColorProvider() ||
++      !delegate_->IsValid()) {
+     return;
+   }
+-  tabs::TabInterface* const first =
+-      delegate_->IsValid() ? delegate_->GetTabGroup().GetFirstTab() : nullptr;
++  tabs::TabInterface* const first = delegate_->GetTabGroup().GetFirstTab();
+   const tabs::TabHandle handle = first ? first->GetHandle() : tabs::TabHandle();
+   if (handle != open_arc_icon_tab_) {
+     open_arc_icon_tab_ = handle;
+@@ -771,8 +904,14 @@ void TabGroupHeaderView::UpdateOpenArcIcon() {
+                                         base::Unretained(this)))
+               : base::CallbackListSubscription();
+   }
+-  ui::ImageModel icon =
+-      first ? TabUIHelper::From(first)->GetFavicon() : ui::ImageModel();
++  ui::ImageModel icon;
++  const auto picked = OpenArcGroupIcons().find(group());
++  if (picked != OpenArcGroupIcons().end()) {
++    icon = TabUIHelper::MakeCustomIcon(picked->second);
++  }
++  if (icon.IsEmpty() && first) {
++    icon = TabUIHelper::From(first)->GetFavicon();
++  }
+   if (icon.IsEmpty()) {
+     icon = ui::ImageModel::FromVectorIcon(
+         kOpenArcTabGroupIcon,
+@@ -815,7 +954,7 @@ void TabGroupHeaderView::UpdateEditorBubbleButtonVisibility(
+   // bubble is open.
+   editor_bubble_button_->SetVisible(
+       is_focused ||
+-      (delegate_->CanShowEditorBubbleButton() &&
++      (!IsOpenArcRow() && delegate_->CanShowEditorBubbleButton() &&
+        (editor_bubble_tracker_.is_open() || is_hovered_or_focused)));
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.h b/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+index 74f21da6ff..ac568eeef3 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.h
+@@ -6,8 +6,10 @@
+ #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_GROUP_HEADER_VIEW_H_
+ 
+ #include <optional>
++#include <string>
+ 
+ #include "base/callback_list.h"
++#include "base/functional/callback.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+@@ -20,6 +22,7 @@
+ #include "components/tab_groups/tab_group_visual_data.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/mojom/menu_source_type.mojom-shared.h"
+ #include "ui/gfx/geometry/rounded_corners_f.h"
+ #include "ui/views/context_menu_controller.h"
+ #include "ui/views/focus/focus_manager.h"
+@@ -41,6 +44,10 @@ class Label;
+ 
+ // The view for the tab group header. It displays the tab group
+ // title, editor icon and the collapsed/expand icon.
++namespace views {
++class Textfield;
++}  // namespace views
++
+ class TabGroupHeaderView : public views::FlexLayoutView,
+                            public views::ContextMenuController,
+                            public views::FocusChangeListener,
+@@ -76,6 +83,11 @@ class TabGroupHeaderView : public views::FlexLayoutView,
+     virtual bool IsUnfocusButtonFocused() const = 0;
+     virtual bool CanShowEditorBubbleButton() const = 0;
+     virtual HorizontalTabClosingHelper* GetTabClosingHelper() const = 0;
++
++    // Open Arc: opens Dia's group context menu at `point` in screen
++    // coordinates.
++    virtual void ShowOpenArcGroupMenu(const gfx::Point& point,
++                                      ui::mojom::MenuSourceType source_type) {}
+   };
+ 
+   TabGroupHeaderView(
+@@ -125,10 +137,24 @@ class TabGroupHeaderView : public views::FlexLayoutView,
+   void OnDataChanged(const tabs::TabGroupData& tab_group_data);
+   void OnTabCountChanged();
+ 
+-  // Open Arc: shows the group's first tab's favicon as its icon, as Dia
+-  // does, and follows that tab's favicon.
++  // Open Arc: shows the icon Add Icon… gave the group, or else its first
++  // tab's favicon as Dia does, following that tab's favicon.
+   void UpdateOpenArcIcon();
+ 
++  // Open Arc: the icon Add Icon… gave `group`, as a TabUIHelper icon spec.
++  static void SetOpenArcIcon(const tab_groups::TabGroupId& group,
++                             const std::string& spec);
++  // Empty when the group has none.
++  static std::string GetOpenArcIcon(const tab_groups::TabGroupId& group);
++
++  base::WeakPtr<TabGroupHeaderView> GetWeakPtr() {
++    return weak_ptr_factory_.GetWeakPtr();
++  }
++
++  // Open Arc: edits the group's name in place, as Dia's Rename… does.
++  // `on_done` gets the new name unless the user cancels.
++  void StartOpenArcRename(base::OnceCallback<void(std::u16string)> on_done);
++
+   tab_groups::TabGroupId group() const;
+ 
+   views::LabelButton* editor_bubble_button() { return editor_bubble_button_; }
+@@ -170,6 +196,7 @@ class TabGroupHeaderView : public views::FlexLayoutView,
+   // Open Arc: the group icon leading Dia-style vertical group rows.
+   const raw_ptr<views::ImageView> open_arc_icon_ = nullptr;
+   tabs::TabHandle open_arc_icon_tab_;
++  raw_ptr<views::Textfield> open_arc_rename_field_ = nullptr;
+   base::CallbackListSubscription open_arc_icon_tab_subscription_;
+   // The sync icon that is displayed in the tab group header of saved groups in
+   // the tabstrip.
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+index 83ec1a644b..3da15e8d82 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -278,6 +278,16 @@ std::unique_ptr<views::Widget> TabGroupView::ShowGroupEditorBubble(
+       stop_context_menu_propagation);
+ }
+ 
++void TabGroupView::ShowOpenArcGroupMenu(const gfx::Point& point,
++                                        ui::mojom::MenuSourceType source_type) {
++  if (!collection_node_) {
++    return;
++  }
++  collection_node_->GetController()->ShowOpenArcGroupMenu(
++      GetTabGroupFromNode(collection_node_)->id(), group_header_, point,
++      source_type);
++}
++
+ bool TabGroupView::IsDragging() const {
+   if (!collection_node_ || !collection_node_->GetController()) {
+     return false;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.h b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+index 7d1bfb729a..7c2f8924cd 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+@@ -89,6 +89,8 @@ class TabGroupView : public TabCollectionZOrderManager,
+   bool IsUnfocusButtonFocused() const override;
+   bool CanShowEditorBubbleButton() const override;
+   HorizontalTabClosingHelper* GetTabClosingHelper() const override;
++  void ShowOpenArcGroupMenu(const gfx::Point& point,
++                            ui::mojom::MenuSourceType source_type) override;
+ 
+   // TabCollectionAnimatingLayoutManager::Delegate:
+   bool IsDragging() const override;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+index 997eab88b6..9afe7003aa 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+@@ -508,6 +508,14 @@ void TabStripCollectionController::ShowGroupEditorBubble(
+       group_header_view, gfx::Point(), ui::mojom::MenuSourceType::kNone);
+ }
+ 
++void TabStripCollectionController::ShowOpenArcGroupMenu(
++    const tab_groups::TabGroupId& group_id,
++    TabGroupHeaderView* header,
++    const gfx::Point& point,
++    ui::mojom::MenuSourceType source_type) {
++  browser_view_->ShowTabGroupMenu(group_id, header, point, source_type);
++}
++
+ std::unique_ptr<views::Widget>
+ TabStripCollectionController::ShowGroupEditorBubble(
+     const tab_groups::TabGroupId& group_id,
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
+index d241600d71..2003431133 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h
+@@ -18,6 +18,7 @@
+ #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "ui/base/models/list_selection_model.h"
++#include "ui/base/mojom/menu_source_type.mojom-forward.h"
+ 
+ class BrowserFrameView;
+ class BrowserView;
+@@ -26,6 +27,7 @@ class HorizontalTabClosingHelper;
+ class RootTabCollectionNode;
+ class TabCollectionNode;
+ class TabGroup;
++class TabGroupHeaderView;
+ class TabHoverCardController;
+ 
+ namespace tabs {
+@@ -91,6 +93,11 @@ class TabStripCollectionController : public TabContextMenuController::Delegate {
+                           const gfx::Point& point,
+                           ui::mojom::MenuSourceType source_type);
+   void ShowGroupEditorBubble(const TabCollectionNode* group_node);
++  // Open Arc: Dia's context menu for a group's row.
++  void ShowOpenArcGroupMenu(const tab_groups::TabGroupId& group_id,
++                            TabGroupHeaderView* header,
++                            const gfx::Point& point,
++                            ui::mojom::MenuSourceType source_type);
+   std::unique_ptr<views::Widget> ShowGroupEditorBubble(
+       const tab_groups::TabGroupId& group_id,
+       views::View* anchor_view,
+diff --git a/ui/base/cocoa/menu_utils.mm b/ui/base/cocoa/menu_utils.mm
+index 8636a7912b..f32eb7513e 100644
+--- a/ui/base/cocoa/menu_utils.mm
++++ b/ui/base/cocoa/menu_utils.mm
+@@ -88,6 +88,10 @@ void ShowContextMenu(NSMenu* menu,
+     ui::ElementTrackerMac::GetInstance()->NotifyMenuWillShow(menu, context);
+   }
+ 
++  // Open Arc: like Dia, context menus follow the system appearance rather
++  // than the window's, which follows the page's colors.
++  menu.appearance = NSApp.effectiveAppearance;
++
+   // Show the menu.
+   [NSMenu popUpContextMenu:menu withEvent:event forView:view];
+   g_active_menu_location.reset();
