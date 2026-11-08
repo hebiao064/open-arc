@@ -1,0 +1,664 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sat, 7 Nov 2026 23:38:51 -0800
+Subject: [PATCH] Add Move to Profile to the group menu
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Opens the group's tabs in the chosen profile's window, or a new one, as one
+group with the same name, color and icon, then closes them here. New
+Profile… moves them into the profile the picker makes. The Tabs menu's Move
+to Profile now uses the same code.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/cocoa/tabs_menu_bridge.mm   | 125 +---------
+ chrome/browser/ui/views/frame/BUILD.gn        |   2 +
+ .../browser/ui/views/open_arc/profile_move.cc | 236 ++++++++++++++++++
+ .../browser/ui/views/open_arc/profile_move.h  |  34 +++
+ .../ui/views/open_arc/tab_group_menu.cc       |  98 +++++++-
+ 5 files changed, 381 insertions(+), 114 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/profile_move.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/profile_move.h
+
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+index 8df077e539..927e91885e 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+@@ -33,6 +33,7 @@
+ #include "chrome/browser/ui/profiles/profile_picker.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/open_arc/profile_move.h"
+ #include "chrome/browser/ui/views/tabs/groups/tab_group_accessibility.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -83,85 +84,6 @@
+   return entries;
+ }
+ 
+-// Moves a tab into the profile New Profile… makes, once the picker opens
+-// that profile's first window. Lives until then or the next New Profile….
+-class NewProfileTabMover : public ProfileAttributesStorage::Observer,
+-                           public BrowserCollectionObserver {
+- public:
+-  static void Start(tabs::TabInterface* tab) {
+-    Get() = base::WrapUnique(new NewProfileTabMover(tab));
+-  }
+-
+-  // ProfileAttributesStorage::Observer:
+-  void OnProfileAdded(const base::FilePath& profile_path) override {
+-    new_profile_ = profile_path;
+-  }
+-
+-  // BrowserCollectionObserver:
+-  void OnBrowserCreated(BrowserWindowInterface* browser) override {
+-    if (new_profile_.empty() ||
+-        browser->GetProfile()->GetOriginalProfile()->GetPath() !=
+-            new_profile_) {
+-      return;
+-    }
+-    // The picker fills the window with a New Tab page after this; the moved
+-    // tab replaces it once that's done.
+-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+-        FROM_HERE,
+-        base::BindOnce(&MoveInto, browser->GetWeakPtr(), url_, tab_));
+-    Get().reset();
+-  }
+-
+- private:
+-  static void MoveInto(base::WeakPtr<BrowserWindowInterface> browser,
+-                       GURL url,
+-                       tabs::TabHandle tab) {
+-    if (!browser) {
+-      return;
+-    }
+-    TabStripModel* const model = browser->GetTabStripModel();
+-    std::vector<tabs::TabInterface*> new_tab_pages;
+-    for (tabs::TabInterface* const page : *model) {
+-      if (page->GetContents()->GetVisibleURL() ==
+-          GURL(chrome::kChromeUINewTabURL)) {
+-        new_tab_pages.push_back(page);
+-      }
+-    }
+-    NavigateParams params(browser.get(), url,
+-                          ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+-    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+-    Navigate(&params);
+-    for (tabs::TabInterface* const page : new_tab_pages) {
+-      page->Close();
+-    }
+-    if (tabs::TabInterface* const old = tab.Get()) {
+-      old->Close();
+-    }
+-  }
+-
+-  explicit NewProfileTabMover(tabs::TabInterface* tab)
+-      : url_(tab->GetContents()->GetLastCommittedURL()),
+-        tab_(tab->GetHandle()) {
+-    storage_observation_.Observe(
+-        &g_browser_process->profile_manager()->GetProfileAttributesStorage());
+-    browser_observation_.Observe(GlobalBrowserCollection::GetInstance());
+-  }
+-
+-  static std::unique_ptr<NewProfileTabMover>& Get() {
+-    static base::NoDestructor<std::unique_ptr<NewProfileTabMover>> mover;
+-    return *mover;
+-  }
+-
+-  const GURL url_;
+-  const tabs::TabHandle tab_;
+-  base::FilePath new_profile_;
+-  base::ScopedObservation<ProfileAttributesStorage,
+-                          ProfileAttributesStorage::Observer>
+-      storage_observation_{this};
+-  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
+-      browser_observation_{this};
+-};
+-
+ }  // namespace
+ 
+ @interface TabsMenuSubmenu : NSObject <NSMenuDelegate>
+@@ -315,45 +237,22 @@ - (void)fillMoveToProfile:(NSMenu*)menu {
+ 
+ - (void)moveToProfile:(id)sender {
+   BrowserWindowInterface* const browser = GetBrowser();
+-  tabs::TabInterface* const tab =
+-      browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
+-  if (!tab) {
+-    return;
+-  }
+-  const base::FilePath path(
+-      base::SysNSStringToUTF8([sender representedObject]));
+-  if (path == browser->GetProfile()->GetOriginalProfile()->GetPath()) {
+-    return;
++  if (tabs::TabInterface* const tab =
++          browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr) {
++    open_arc::MoveTabsToProfile(
++        {tab},
++        base::FilePath(base::SysNSStringToUTF8([sender representedObject])),
++        /*as_group=*/false);
+   }
+-  // Open the page in the other profile, then close it here.
+-  const GURL url = tab->GetContents()->GetLastCommittedURL();
+-  profiles::LoadProfileAsync(
+-      path, base::BindOnce(
+-                [](GURL url, tabs::TabHandle handle, Profile* profile) {
+-                  if (!profile) {
+-                    return;
+-                  }
+-                  NavigateParams params(profile, url,
+-                                        ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+-                  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+-                  params.window_action =
+-                      NavigateParams::WindowAction::kShowWindow;
+-                  Navigate(&params);
+-                  if (tabs::TabInterface* const old = handle.Get()) {
+-                    old->Close();
+-                  }
+-                },
+-                url, tab->GetHandle()));
+ }
+ 
+ - (void)moveToNewProfile:(id)sender {
+   BrowserWindowInterface* const browser = GetBrowser();
+-  if (tabs::TabInterface* const tab =
+-          browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr) {
+-    NewProfileTabMover::Start(tab);
+-  }
+-  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+-      ProfilePicker::EntryPoint::kProfileMenuAddNewProfile));
++  tabs::TabInterface* const tab =
++      browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
++  open_arc::MoveTabsToNewProfile(tab ? std::vector<tabs::TabInterface*>{tab}
++                                     : std::vector<tabs::TabInterface*>(),
++                                 /*as_group=*/false);
+ }
+ 
+ // Move to Window.
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index bee57a38ae..a16efa0086 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -765,6 +765,8 @@ source_set("browser_view") {
+   if (is_mac) {
+     sources += [
+       "../open_arc/emoji_data.inc",
++      "../open_arc/profile_move.cc",
++      "../open_arc/profile_move.h",
+       "../open_arc/symbol_image_mac.h",
+       "../open_arc/symbol_image_mac.mm",
+       "../open_arc/tab_group_color_row_mac.h",
+diff --git a/chrome/browser/ui/views/open_arc/profile_move.cc b/chrome/browser/ui/views/open_arc/profile_move.cc
+new file mode 100644
+index 0000000000..7c5d42187e
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/profile_move.cc
+@@ -0,0 +1,236 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/profile_move.h"
++
++#include <algorithm>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/memory/ptr_util.h"
++#include "base/no_destructor.h"
++#include "base/scoped_observation.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
++#include "chrome/browser/sessions/open_arc_tab_extra_data.h"
++#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
++#include "chrome/browser/ui/navigator/browser_navigator.h"
++#include "chrome/browser/ui/navigator/browser_navigator_params.h"
++#include "chrome/browser/ui/profiles/profile_picker.h"
++#include "chrome/browser/ui/tabs/tab_group_model.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/tabs/common/tab_group_header_view.h"
++#include "chrome/common/webui_url_constants.h"
++#include "components/tab_groups/tab_group_id.h"
++#include "components/tab_groups/tab_group_visual_data.h"
++#include "components/tabs/public/tab_group.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/base_window.h"
++#include "url/gurl.h"
++
++namespace open_arc {
++
++namespace {
++
++// What moves: the pages, the tabs to close once they're open elsewhere, and
++// the group to rebuild there.
++struct Move {
++  std::vector<GURL> urls;
++  std::vector<tabs::TabHandle> tabs;
++  std::optional<tab_groups::TabGroupVisualData> group;
++  std::string group_icon;
++};
++
++Move MakeMove(const std::vector<tabs::TabInterface*>& tabs, bool as_group) {
++  Move move;
++  for (tabs::TabInterface* const tab : tabs) {
++    move.urls.push_back(tab->GetContents()->GetLastCommittedURL());
++    move.tabs.push_back(tab->GetHandle());
++  }
++  if (as_group && !tabs.empty() && tabs.front()->GetGroup()) {
++    const tab_groups::TabGroupId id = *tabs.front()->GetGroup();
++    if (const TabGroup* const group = tabs.front()
++                                          ->GetBrowserWindowInterface()
++                                          ->GetTabStripModel()
++                                          ->group_model()
++                                          ->GetTabGroup(id)) {
++      move.group = *group->visual_data();
++      move.group_icon = TabGroupHeaderView::GetOpenArcIcon(id);
++    }
++  }
++  return move;
++}
++
++// Opens the pages as tabs in `browser`, the first one active, and groups them
++// as they were.
++void OpenIn(BrowserWindowInterface* browser, const Move& move) {
++  std::vector<content::WebContents*> opened;
++  for (const GURL& url : move.urls) {
++    NavigateParams params(browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++    params.disposition = opened.empty()
++                             ? WindowOpenDisposition::kNewForegroundTab
++                             : WindowOpenDisposition::kNewBackgroundTab;
++    Navigate(&params);
++    if (params.navigated_or_inserted_contents) {
++      opened.push_back(params.navigated_or_inserted_contents);
++    }
++  }
++  if (!move.group || opened.empty()) {
++    return;
++  }
++  TabStripModel* const model = browser->GetTabStripModel();
++  std::vector<int> indices;
++  for (content::WebContents* const contents : opened) {
++    // The new group's row picks the icon up from its first tab.
++    if (!move.group_icon.empty()) {
++      SetTabExtraData(contents, kTabGroupIconKey, move.group_icon);
++    }
++    const int index = model->GetIndexOfWebContents(contents);
++    if (index != TabStripModel::kNoTab) {
++      indices.push_back(index);
++    }
++  }
++  std::sort(indices.begin(), indices.end());
++  const tab_groups::TabGroupId group = model->AddToNewGroup(indices);
++  model->ChangeTabGroupVisuals(group, *move.group);
++}
++
++void CloseMoved(const Move& move) {
++  for (const tabs::TabHandle& handle : move.tabs) {
++    if (tabs::TabInterface* const tab = handle.Get()) {
++      tab->Close();
++    }
++  }
++}
++
++// Waits for the profile New Profile… makes to open its first window. Lives
++// until then or the next New Profile….
++class NewProfileMover : public ProfileAttributesStorage::Observer,
++                        public BrowserCollectionObserver {
++ public:
++  static void Start(Move move) {
++    Get() = base::WrapUnique(new NewProfileMover(std::move(move)));
++  }
++
++  // ProfileAttributesStorage::Observer:
++  void OnProfileAdded(const base::FilePath& profile_path) override {
++    new_profile_ = profile_path;
++  }
++
++  // BrowserCollectionObserver:
++  void OnBrowserCreated(BrowserWindowInterface* browser) override {
++    if (new_profile_.empty() ||
++        browser->GetProfile()->GetOriginalProfile()->GetPath() !=
++            new_profile_) {
++      return;
++    }
++    // The picker fills the window with a New Tab page after this; the moved
++    // tabs replace it once that's done.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&MoveInto, browser->GetWeakPtr(), std::move(move_)));
++    Get().reset();
++  }
++
++ private:
++  static void MoveInto(base::WeakPtr<BrowserWindowInterface> browser,
++                       Move move) {
++    if (!browser) {
++      return;
++    }
++    std::vector<tabs::TabInterface*> new_tab_pages;
++    for (tabs::TabInterface* const page : *browser->GetTabStripModel()) {
++      if (page->GetContents()->GetVisibleURL() ==
++          GURL(chrome::kChromeUINewTabURL)) {
++        new_tab_pages.push_back(page);
++      }
++    }
++    OpenIn(browser.get(), move);
++    for (tabs::TabInterface* const page : new_tab_pages) {
++      page->Close();
++    }
++    CloseMoved(move);
++  }
++
++  explicit NewProfileMover(Move move) : move_(std::move(move)) {
++    storage_observation_.Observe(
++        &g_browser_process->profile_manager()->GetProfileAttributesStorage());
++    browser_observation_.Observe(GlobalBrowserCollection::GetInstance());
++  }
++
++  static std::unique_ptr<NewProfileMover>& Get() {
++    static base::NoDestructor<std::unique_ptr<NewProfileMover>> mover;
++    return *mover;
++  }
++
++  Move move_;
++  base::FilePath new_profile_;
++  base::ScopedObservation<ProfileAttributesStorage,
++                          ProfileAttributesStorage::Observer>
++      storage_observation_{this};
++  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>
++      browser_observation_{this};
++};
++
++}  // namespace
++
++void MoveTabsToProfile(const std::vector<tabs::TabInterface*>& tabs,
++                       const base::FilePath& path,
++                       bool as_group) {
++  if (tabs.empty() ||
++      path == tabs.front()->GetContents()->GetBrowserContext()->GetPath()) {
++    return;
++  }
++  profiles::LoadProfileAsync(
++      path, base::BindOnce(
++                [](Move move, Profile* profile) {
++                  if (!profile) {
++                    return;
++                  }
++                  auto open = [](Move move, BrowserWindowInterface* browser) {
++                    if (!browser) {
++                      return;
++                    }
++                    OpenIn(browser, move);
++                    browser->GetWindow()->Show();
++                    CloseMoved(move);
++                  };
++                  // Into the profile's last window, or a new one.
++                  if (BrowserWindowInterface* const browser =
++                          ProfileBrowserCollection::GetForProfile(profile)
++                              ->FindTabbedBrowser()) {
++                    open(std::move(move), browser);
++                    return;
++                  }
++                  CreateBrowserWindow(
++                      BrowserWindowCreateParams(*profile,
++                                                /*from_user_gesture=*/true),
++                      base::BindOnce(open, std::move(move)));
++                },
++                MakeMove(tabs, as_group)));
++}
++
++void MoveTabsToNewProfile(const std::vector<tabs::TabInterface*>& tabs,
++                          bool as_group) {
++  if (!tabs.empty()) {
++    NewProfileMover::Start(MakeMove(tabs, as_group));
++  }
++  ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
++      ProfilePicker::EntryPoint::kProfileMenuAddNewProfile));
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/profile_move.h b/chrome/browser/ui/views/open_arc/profile_move.h
+new file mode 100644
+index 0000000000..8d8d919057
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/profile_move.h
+@@ -0,0 +1,34 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PROFILE_MOVE_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PROFILE_MOVE_H_
++
++#include <vector>
++
++namespace base {
++class FilePath;
++}  // namespace base
++
++namespace tabs {
++class TabInterface;
++}  // namespace tabs
++
++namespace open_arc {
++
++// Dia's Move to Profile: opens `tabs` in the profile at `path`, then closes
++// them here. With `as_group`, they arrive as one group with the name, color
++// and icon of the group the first of them is in.
++void MoveTabsToProfile(const std::vector<tabs::TabInterface*>& tabs,
++                       const base::FilePath& path,
++                       bool as_group);
++
++// Move to Profile > New Profile…: opens the profile picker, and moves `tabs`
++// into the profile it makes once that profile's first window opens.
++void MoveTabsToNewProfile(const std::vector<tabs::TabInterface*>& tabs,
++                          bool as_group);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PROFILE_MOVE_H_
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.cc b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+index 7558e4f3a0..f899cd8d54 100644
+--- a/chrome/browser/ui/views/open_arc/tab_group_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+@@ -10,21 +10,29 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "cc/paint/paint_flags.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/sessions/open_arc_tab_extra_data.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/profiles/profile_colors_util.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
+ #include "chrome/browser/ui/tabs/tab_group_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
++#include "chrome/browser/ui/views/open_arc/profile_move.h"
+ #include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+ #include "chrome/browser/ui/views/open_arc/tab_group_color_row_mac.h"
+ #include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
+@@ -39,7 +47,10 @@
+ #include "ui/base/clipboard/scoped_clipboard_writer.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/models/image_model.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/image/canvas_image_source.h"
+ #include "ui/menus/simple_menu_model.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/widget/widget.h"
+@@ -60,8 +71,29 @@ enum Command {
+   kMoveToBookmarkBar,
+   kClose,
+   kColors,
++  kNewProfile,
+   // Other windows follow, in the order the submenu lists them.
+   kFirstWindow = 1000,
++  // Then profiles, in the order the profile menu lists them.
++  kFirstProfile = 2000,
++};
++
++// Move to Profile marks each profile with a dot of its color, 9 across.
++class ProfileDot : public gfx::CanvasImageSource {
++ public:
++  explicit ProfileDot(SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(kDotBox, kDotBox)), color_(color) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color_);
++    canvas->DrawCircle(gfx::PointF(kDotBox / 2.f, kDotBox / 2.f), 4.5f, flags);
++  }
++
++ private:
++  static constexpr int kDotBox = 13;
++  const SkColor color_;
+ };
+ 
+ // Dia's menu icons are SF Symbols about 13 high.
+@@ -77,7 +109,8 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+         group_(group),
+         header_(header->GetWeakPtr()),
+         model_(this),
+-        windows_(this) {
++        windows_(this),
++        profiles_(this) {
+     const SkColor icon_color = MenusAreDark()
+                                    ? SkColorSetA(SK_ColorWHITE, 0xD9)
+                                    : SkColorSetA(SK_ColorBLACK, 0xD9);
+@@ -127,6 +160,41 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+         0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC, &windows_,
+         ui::ImageModel::FromImageSkia(
+             SymbolImage("macwindow", kIconSize, icon_color)));
++
++    const base::FilePath current =
++        browser->GetProfile()->GetOriginalProfile()->GetPath();
++    if (ProfileManager* const manager = g_browser_process->profile_manager()) {
++      for (ProfileAttributesEntry* const entry :
++           manager->GetProfileAttributesStorage()
++               .GetAllProfilesAttributesSortedForDisplay()) {
++        if (entry->IsOmitted()) {
++          continue;
++        }
++        const int command = kFirstProfile + profiles_list_.size();
++        profiles_.AddCheckItem(command, entry->GetName());
++        // Profiles without a color of their own get a gray dot.
++        const std::optional<ProfileThemeColors> colors =
++            entry->GetProfileThemeColorsIfSet();
++        profiles_.SetIcon(profiles_.GetIndexOfCommandId(command).value(),
++                          ui::ImageModel::FromImageSkia(
++                              gfx::CanvasImageSource::MakeImageSkia<ProfileDot>(
++                                  colors ? colors->profile_highlight_color
++                                         : SkColorSetRGB(0x5E, 0x63, 0x68))));
++        profiles_list_.push_back(entry->GetPath());
++        if (entry->GetPath() == current) {
++          current_profile_ = command;
++        }
++      }
++    }
++    profiles_.AddSeparator(ui::NORMAL_SEPARATOR);
++    profiles_.AddItemWithStringId(kNewProfile, IDS_OPEN_ARC_NEW_PROFILE_MAC);
++    profiles_.SetIcon(profiles_.GetIndexOfCommandId(kNewProfile).value(),
++                      ui::ImageModel::FromImageSkia(
++                          SymbolImage("plus", kIconSize, icon_color)));
++    model_.AddSubMenuWithStringIdAndIcon(
++        0, IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC, &profiles_,
++        ui::ImageModel::FromImageSkia(
++            SymbolImage("person", kIconSize, icon_color)));
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+     add(kCopyLinks, IDS_OPEN_ARC_GROUP_COPY_LINKS, "link");
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+@@ -147,6 +215,10 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     return true;
+   }
+ 
++  bool IsCommandIdChecked(int command_id) const override {
++    return command_id == current_profile_;
++  }
++
+   ~TabGroupMenu() override { RemoveGroupColorRow(&model_); }
+ 
+   void Run(views::Widget* widget,
+@@ -166,6 +238,14 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+       return;
+     }
+     TabStripModel* const model = browser_->GetTabStripModel();
++    if (command_id >= kFirstProfile) {
++      const size_t index = command_id - kFirstProfile;
++      if (index < profiles_list_.size()) {
++        MoveTabsToProfile(TabPointers(), profiles_list_[index],
++                          /*as_group=*/true);
++      }
++      return;
++    }
+     if (command_id >= kFirstWindow) {
+       const size_t index = command_id - kFirstWindow;
+       if (index < windows_list_.size() && windows_list_[index]) {
+@@ -214,6 +294,9 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+       case kDuplicate:
+         Duplicate();
+         break;
++      case kNewProfile:
++        MoveTabsToNewProfile(TabPointers(), /*as_group=*/true);
++        break;
+       case kNewWindow:
+         chrome::MoveGroupToNewWindow(browser_.get(), group_);
+         break;
+@@ -315,6 +398,16 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     return handles;
+   }
+ 
++  std::vector<tabs::TabInterface*> TabPointers() const {
++    std::vector<tabs::TabInterface*> tabs;
++    for (const tabs::TabHandle& handle : Tabs()) {
++      if (tabs::TabInterface* const tab = handle.Get()) {
++        tabs.push_back(tab);
++      }
++    }
++    return tabs;
++  }
++
+   std::vector<int> Indices() const {
+     const gfx::Range range = Group()->ListTabs();
+     std::vector<int> indices;
+@@ -389,6 +482,9 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+   ui::SimpleMenuModel model_;
+   ui::SimpleMenuModel windows_;
+   std::vector<base::WeakPtr<BrowserWindowInterface>> windows_list_;
++  ui::SimpleMenuModel profiles_;
++  std::vector<base::FilePath> profiles_list_;
++  int current_profile_ = -1;
+   std::unique_ptr<views::MenuRunner> runner_;
+ };
+ 
