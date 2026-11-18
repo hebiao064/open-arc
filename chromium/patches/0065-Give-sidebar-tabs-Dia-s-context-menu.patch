@@ -1,0 +1,664 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:59:48 -0800
+Subject: [PATCH] Give sidebar tabs Dia's context menu
+
+Dia's native menu, item for item and in its order: Pin/Unpin, Chat With This
+Tab (the command bar, as Open Arc has no AI), Open as Split, Duplicate, New
+Group with Tab, Move to Profile and Window, Add to Bookmarks and to a folder,
+Copy Link, Rename, Change Icon, Mute Site, and the Close items, with Dia's
+icons and keys. Items act on the tab clicked. Measured side by side: 260 by
+460 against Dia's 261 by 460, text 1 from Dia's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  18 +
+ chrome/browser/ui/views/frame/BUILD.gn        |   2 +
+ chrome/browser/ui/views/frame/browser_view.cc |  13 +
+ chrome/browser/ui/views/frame/browser_view.h  |   6 +
+ chrome/browser/ui/views/open_arc/tab_menu.cc  | 483 ++++++++++++++++++
+ chrome/browser/ui/views/open_arc/tab_menu.h   |  36 ++
+ .../common/tab_strip_collection_controller.cc |   7 +
+ 7 files changed, 565 insertions(+)
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_menu.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/tab_menu.h
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index c9859f36d5..bdb15db38a 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10775,6 +10775,24 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_RENAME_TAB_MAC" desc="In Title Case: The Tabs menu item that edits the active tab's name in the sidebar.">
+         Rename…
+       </message>
++      <message name="IDS_OPEN_ARC_CHAT_WITH_TAB" desc="In Title Case: The sidebar tab context menu item that opens the command bar for the tab.">
++        Chat With This Tab
++      </message>
++      <message name="IDS_OPEN_ARC_OPEN_AS_SPLIT" desc="In Title Case: The sidebar tab context menu item that shows the tab in a split view with the active tab.">
++        Open as Split
++      </message>
++      <message name="IDS_OPEN_ARC_COPY_LINK" desc="In Title Case: The sidebar tab context menu item that copies the tab's address.">
++        Copy Link
++      </message>
++      <message name="IDS_OPEN_ARC_UNMUTE_SITE" desc="In Title Case: The sidebar tab context menu item that unmutes the tab's site.">
++        Unmute Site
++      </message>
++      <message name="IDS_OPEN_ARC_CLOSE_OTHER_TABS" desc="In Title Case: The sidebar tab context menu item that closes every other tab.">
++        Close Other Tabs
++      </message>
++      <message name="IDS_OPEN_ARC_CLOSE_TABS_BELOW" desc="In Title Case: The sidebar tab context menu item that closes the tabs below this one.">
++        Close Tabs Below
++      </message>
+       <message name="IDS_OPEN_ARC_CHANGE_TAB_ICON_MAC" desc="In Title Case: The Tabs menu item that picks an emoji or icon for the active tab.">
+         Change Icon…
+       </message>
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 370326f683..143ac84415 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -771,6 +771,8 @@ source_set("browser_view") {
+       "../open_arc/tab_group_color_row_mac.mm",
+       "../open_arc/tab_group_menu.cc",
+       "../open_arc/tab_group_menu.h",
++      "../open_arc/tab_menu.cc",
++      "../open_arc/tab_menu.h",
+       "../open_arc/tab_icon_picker.cc",
+       "../open_arc/tab_icon_picker.h",
+     ]
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index af137512d2..2a8162c28b 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -403,6 +403,7 @@
+ #include "chrome/browser/ui/views/frame/immersive_mode_overlay_views_mac.h"
+ #include "chrome/browser/ui/views/open_arc/tab_group_menu.h"
+ #include "chrome/browser/ui/views/open_arc/tab_icon_picker.h"
++#include "chrome/browser/ui/views/open_arc/tab_menu.h"
+ #include "components/remote_cocoa/app_shim/application_bridge.h"
+ #include "components/remote_cocoa/browser/application_host.h"
+ #endif
+@@ -6269,6 +6270,18 @@ void BrowserView::ChangeActiveTabIcon() {
+ #endif
+ }
+ 
++bool BrowserView::ShowTabMenu(tabs::TabInterface* tab,
++                              views::Widget* widget,
++                              const gfx::Point& point,
++                              ui::mojom::MenuSourceType source_type) {
++#if BUILDFLAG(IS_MAC)
++  open_arc::ShowTabMenu(browser(), tab, widget, point, source_type);
++  return true;
++#else
++  return false;
++#endif
++}
++
+ void BrowserView::ShowTabGroupMenu(const tab_groups::TabGroupId& group,
+                                    TabGroupHeaderView* header,
+                                    const gfx::Point& point,
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 45eeabea6a..9a01165030 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -512,6 +512,12 @@ class BrowserView : public BrowserWindow,
+   // BrowserWindow:
+   void RenameActiveTab() override;
+   void ChangeActiveTabIcon() override;
++  // Open Arc: Dia's context menu for a sidebar tab's row. Returns false where
++  // there's none, for Chromium's to open instead.
++  bool ShowTabMenu(tabs::TabInterface* tab,
++                   views::Widget* widget,
++                   const gfx::Point& point,
++                   ui::mojom::MenuSourceType source_type);
+   // Open Arc: Dia's context menu for a sidebar group's row.
+   void ShowTabGroupMenu(const tab_groups::TabGroupId& group,
+                         TabGroupHeaderView* header,
+diff --git a/chrome/browser/ui/views/open_arc/tab_menu.cc b/chrome/browser/ui/views/open_arc/tab_menu.cc
+new file mode 100644
+index 0000000000..08ad32f234
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_menu.cc
+@@ -0,0 +1,483 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/tab_menu.h"
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/bookmarks/bookmark_editor.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/profiles/profile_colors_util.h"
++#include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/tabs/tab_utils.h"
++#include "chrome/browser/ui/views/open_arc/profile_move.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_node.h"
++#include "components/bookmarks/browser/bookmark_utils.h"
++#include "components/tabs/public/tab_context_menu_command.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/accelerators/accelerator.h"
++#include "ui/base/base_window.h"
++#include "ui/base/models/image_model.h"
++#include "ui/base/window_open_disposition.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/point_f.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/image/canvas_image_source.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/menu/menu_runner.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++namespace {
++
++enum Command {
++  kPin = 1,
++  kChat,
++  kSplit,
++  kDuplicate,
++  kNewGroup,
++  kNewProfile,
++  kNewWindow,
++  kBookmark,
++  kNewFolder,
++  kCopyLink,
++  kRename,
++  kChangeIcon,
++  kMute,
++  kClose,
++  kCloseOthers,
++  kCloseBelow,
++  // Other windows follow, in the order the submenu lists them.
++  kFirstWindow = 1000,
++  // Then profiles, in the order the profile menu lists them.
++  kFirstProfile = 2000,
++  // Then bookmark folders.
++  kFirstFolder = 3000,
++};
++
++// Dia's menu icons are SF Symbols about 13 high.
++constexpr float kIconSize = 13;
++
++// Dia lines its items' text up: every icon sits centered in the same box, and
++// items without one get an empty box.
++// Wider icons are scaled down to fit.
++constexpr int kIconBoxWidth = 15;
++
++class IconBox : public gfx::CanvasImageSource {
++ public:
++  explicit IconBox(gfx::ImageSkia icon)
++      : gfx::CanvasImageSource(
++            gfx::Size(kIconBoxWidth, std::max<int>(kIconSize, icon.height()))),
++        icon_(std::move(icon)) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    if (icon_.isNull()) {
++      return;
++    }
++    const float scale =
++        std::min(1.f, static_cast<float>(kIconBoxWidth) / icon_.width());
++    const int width = std::round(icon_.width() * scale);
++    const int height = std::round(icon_.height() * scale);
++    canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(),
++                         (size().width() - width) / 2,
++                         (size().height() - height) / 2, width, height,
++                         /*filter=*/true);
++  }
++
++ private:
++  const gfx::ImageSkia icon_;
++};
++
++// Move to Profile marks each profile with a dot of its color, 9 across.
++class ProfileDot : public gfx::CanvasImageSource {
++ public:
++  explicit ProfileDot(SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(kDotBox, kDotBox)), color_(color) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color_);
++    canvas->DrawCircle(gfx::PointF(kDotBox / 2.f, kDotBox / 2.f), 4.5f, flags);
++  }
++
++ private:
++  static constexpr int kDotBox = 13;
++  const SkColor color_;
++};
++
++// The context menu Dia opens on a tab's row. Deletes itself once closed.
++class TabMenu : public ui::SimpleMenuModel::Delegate {
++ public:
++  TabMenu(BrowserWindowInterface* browser, tabs::TabInterface* tab)
++      : browser_(browser->GetWeakPtr()),
++        tab_(tab->GetHandle()),
++        model_(this),
++        windows_(this),
++        profiles_(this),
++        folders_(this) {
++    const SkColor icon_color = MenusAreDark()
++                                   ? SkColorSetA(SK_ColorWHITE, 0xD9)
++                                   : SkColorSetA(SK_ColorBLACK, 0xD9);
++    auto icon = [&](const char* symbol) {
++      return ui::ImageModel::FromImageSkia(
++          gfx::CanvasImageSource::MakeImageSkia<IconBox>(
++              symbol ? SymbolImage(symbol, kIconSize, icon_color)
++                     : gfx::ImageSkia()));
++    };
++    auto add = [&](int command, int string_id, const char* symbol) {
++      model_.AddItemWithStringId(command, string_id);
++      const size_t index = model_.GetIndexOfCommandId(command).value();
++      model_.SetIcon(index, icon(symbol));
++      ui::Accelerator accelerator;
++      if (GetAcceleratorForCommandId(command, &accelerator)) {
++        model_.SetForceShowAcceleratorForItemAt(index, true);
++      }
++    };
++
++    add(kPin,
++        tab->IsPinned() ? IDS_OPEN_ARC_UNPIN_TAB_MAC : IDS_OPEN_ARC_PIN_TAB_MAC,
++        "pin");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kChat, IDS_OPEN_ARC_CHAT_WITH_TAB, "message");
++    add(kSplit, IDS_OPEN_ARC_OPEN_AS_SPLIT, "rectangle.split.2x1");
++    add(kDuplicate, IDS_OPEN_ARC_DUPLICATE_MAC, "plus.square.on.square");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kNewGroup, IDS_OPEN_ARC_NEW_GROUP_WITH_TAB_MAC, "folder.badge.plus");
++
++    const base::FilePath current =
++        browser->GetProfile()->GetOriginalProfile()->GetPath();
++    if (ProfileManager* const manager = g_browser_process->profile_manager()) {
++      for (ProfileAttributesEntry* const entry :
++           manager->GetProfileAttributesStorage()
++               .GetAllProfilesAttributesSortedForDisplay()) {
++        if (entry->IsOmitted()) {
++          continue;
++        }
++        const int command = kFirstProfile + profiles_list_.size();
++        profiles_.AddCheckItem(command, entry->GetName());
++        // Profiles without a color of their own get a gray dot.
++        const std::optional<ProfileThemeColors> colors =
++            entry->GetProfileThemeColorsIfSet();
++        profiles_.SetIcon(profiles_.GetIndexOfCommandId(command).value(),
++                          ui::ImageModel::FromImageSkia(
++                              gfx::CanvasImageSource::MakeImageSkia<ProfileDot>(
++                                  colors ? colors->profile_highlight_color
++                                         : SkColorSetRGB(0x5E, 0x63, 0x68))));
++        profiles_list_.push_back(entry->GetPath());
++        if (entry->GetPath() == current) {
++          current_profile_ = command;
++        }
++      }
++    }
++    profiles_.AddSeparator(ui::NORMAL_SEPARATOR);
++    profiles_.AddItemWithStringId(kNewProfile, IDS_OPEN_ARC_NEW_PROFILE_MAC);
++    profiles_.SetIcon(profiles_.GetIndexOfCommandId(kNewProfile).value(),
++                      icon("plus"));
++    model_.AddSubMenuWithStringIdAndIcon(0, IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC,
++                                         &profiles_, icon("person"));
++
++    for (BrowserWindowInterface* const other :
++         GetAllBrowserWindowInterfaces()) {
++      if (other == browser || other->GetProfile() != browser->GetProfile() ||
++          other->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++        continue;
++      }
++      tabs::TabInterface* const active =
++          other->GetTabStripModel()->GetActiveTab();
++      windows_.AddItem(
++          kFirstWindow + windows_list_.size(),
++          active ? TabUIHelper::From(active)->GetTitle() : std::u16string());
++      windows_list_.push_back(other->GetWeakPtr());
++    }
++    if (!windows_list_.empty()) {
++      windows_.AddSeparator(ui::NORMAL_SEPARATOR);
++    }
++    windows_.AddItemWithStringId(kNewWindow, IDS_NEW_WINDOW_MAC);
++    model_.AddSubMenuWithStringIdAndIcon(0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC,
++                                         &windows_, icon("macwindow"));
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++
++    add(kBookmark, IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC, "bookmark");
++    // The same folders as the Tabs menu's Add Bookmark to Folder.
++    if (bookmarks::BookmarkModel* const bookmarks = Bookmarks();
++        bookmarks && bookmarks->loaded()) {
++      auto add_folder = [&](const bookmarks::BookmarkNode* folder) {
++        folders_.AddItem(kFirstFolder + folders_list_.size(),
++                         folder->GetTitle());
++        folders_list_.push_back(folder->id());
++      };
++      add_folder(bookmarks->bookmark_bar_node());
++      for (const auto& child : bookmarks->bookmark_bar_node()->children()) {
++        if (child->is_folder()) {
++          add_folder(child.get());
++        }
++      }
++      add_folder(bookmarks->other_node());
++      folders_.AddSeparator(ui::NORMAL_SEPARATOR);
++    }
++    folders_.AddItemWithStringId(kNewFolder, IDS_OPEN_ARC_NEW_FOLDER_MAC);
++    model_.AddSubMenuWithStringIdAndIcon(
++        0, IDS_OPEN_ARC_ADD_BOOKMARK_TO_FOLDER_MAC, &folders_, icon(nullptr));
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++
++    add(kCopyLink, IDS_OPEN_ARC_COPY_LINK, "link");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kRename, IDS_OPEN_ARC_RENAME_TAB_MAC, "pencil");
++    add(kChangeIcon, IDS_OPEN_ARC_CHANGE_TAB_ICON_MAC, "photo");
++    const bool muted = AreAllSitesMuted({tab_});
++    add(kMute, muted ? IDS_OPEN_ARC_UNMUTE_SITE : IDS_MUTE_SITE_MAC,
++        muted ? "speaker.wave.2" : "speaker.slash");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kClose, IDS_TAB_CXMENU_CLOSETAB, "xmark");
++    add(kCloseOthers, IDS_OPEN_ARC_CLOSE_OTHER_TABS, nullptr);
++    add(kCloseBelow, IDS_OPEN_ARC_CLOSE_TABS_BELOW, nullptr);
++  }
++
++  void Run(views::Widget* widget,
++           const gfx::Point& point,
++           ui::mojom::MenuSourceType source_type) {
++    runner_ = std::make_unique<views::MenuRunner>(
++        &model_, views::MenuRunner::CONTEXT_MENU,
++        base::BindRepeating(&TabMenu::OnMenuClosed, base::Unretained(this)));
++    runner_->RunMenuAt(widget, nullptr, gfx::Rect(point, gfx::Size()),
++                       views::MenuAnchorPosition::kTopLeft, source_type);
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  bool GetAcceleratorForCommandId(int command_id,
++                                  ui::Accelerator* accelerator) const override {
++    // The keys Dia shows, which act on the active tab.
++    constexpr int kCommand = ui::EF_COMMAND_DOWN;
++    switch (command_id) {
++      case kPin:
++        *accelerator =
++            ui::Accelerator(ui::VKEY_D, ui::EF_SHIFT_DOWN | kCommand);
++        return true;
++      case kChat:
++        *accelerator = ui::Accelerator(ui::VKEY_E, kCommand);
++        return true;
++      case kNewGroup:
++        *accelerator =
++            ui::Accelerator(ui::VKEY_N, ui::EF_CONTROL_DOWN | kCommand);
++        return true;
++      case kBookmark:
++        *accelerator = ui::Accelerator(ui::VKEY_D, kCommand);
++        return true;
++      case kCopyLink:
++        *accelerator =
++            ui::Accelerator(ui::VKEY_C, ui::EF_SHIFT_DOWN | kCommand);
++        return true;
++      case kClose:
++        *accelerator = ui::Accelerator(ui::VKEY_W, kCommand);
++        return true;
++    }
++    return false;
++  }
++
++  bool IsCommandIdChecked(int command_id) const override {
++    return command_id == current_profile_;
++  }
++
++  bool IsCommandIdEnabled(int command_id) const override {
++    if (!browser_ || !tab_.Get()) {
++      return false;
++    }
++    TabStripModel* const model = browser_->GetTabStripModel();
++    switch (command_id) {
++      case kSplit:
++        return model->IsContextMenuCommandEnabled(Index(),
++                                                  tabs::CommandAddToSplit);
++      case kCloseOthers:
++        return model->IsContextMenuCommandEnabled(Index(),
++                                                  tabs::CommandCloseOtherTabs);
++      case kCloseBelow:
++        return model->IsContextMenuCommandEnabled(
++            Index(), tabs::CommandCloseTabsToRight);
++    }
++    return true;
++  }
++
++  void ExecuteCommand(int command_id, int event_flags) override {
++    tabs::TabInterface* const tab = tab_.Get();
++    if (!browser_ || !tab) {
++      return;
++    }
++    TabStripModel* const model = browser_->GetTabStripModel();
++    if (command_id >= kFirstFolder) {
++      AddToFolder(folders_list_[command_id - kFirstFolder]);
++      return;
++    }
++    if (command_id >= kFirstProfile) {
++      MoveTabsToProfile({tab}, profiles_list_[command_id - kFirstProfile],
++                        /*as_group=*/false);
++      return;
++    }
++    if (command_id >= kFirstWindow) {
++      if (BrowserWindowInterface* const target =
++              windows_list_[command_id - kFirstWindow].get()) {
++        chrome::MoveTabsToExistingWindow(browser_.get(), target, {Index()});
++      }
++      return;
++    }
++    switch (command_id) {
++      case kPin:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandTogglePinned);
++        break;
++      case kChat:
++        // Open Arc has no AI: like File > Chat…, open the command bar.
++        RunOnTab(IDC_FOCUS_LOCATION);
++        break;
++      case kSplit:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandAddToSplit);
++        break;
++      case kDuplicate:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandDuplicate);
++        break;
++      case kNewGroup:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandAddToNewGroup);
++        break;
++      case kNewProfile:
++        MoveTabsToNewProfile({tab}, /*as_group=*/false);
++        break;
++      case kNewWindow:
++        model->ExecuteContextMenuCommand(Index(),
++                                         tabs::CommandMoveTabsToNewWindow);
++        break;
++      case kBookmark:
++        RunOnTab(IDC_BOOKMARK_THIS_TAB);
++        break;
++      case kNewFolder: {
++        bookmarks::BookmarkModel* const bookmarks = Bookmarks();
++        if (!bookmarks) {
++          break;
++        }
++        // The editor's folder tree has a New Folder button.
++        const bookmarks::BookmarkNode* const parent = bookmarks->other_node();
++        BookmarkEditor::Show(browser_->GetWindow()->GetNativeWindow(),
++                             browser_->GetProfile(),
++                             BookmarkEditor::EditDetails::AddNodeInFolder(
++                                 parent, parent->children().size(),
++                                 tab->GetContents()->GetLastCommittedURL(),
++                                 tab->GetContents()->GetTitle()),
++                             BookmarkEditor::SHOW_TREE);
++        break;
++      }
++      case kCopyLink:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandCopyURL);
++        break;
++      case kRename:
++        RunOnTab(IDC_RENAME_TAB);
++        break;
++      case kChangeIcon:
++        RunOnTab(IDC_CHANGE_TAB_ICON);
++        break;
++      case kMute:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandToggleSiteMuted);
++        break;
++      case kClose:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandCloseTab);
++        break;
++      case kCloseOthers:
++        model->ExecuteContextMenuCommand(Index(), tabs::CommandCloseOtherTabs);
++        break;
++      case kCloseBelow:
++        model->ExecuteContextMenuCommand(Index(),
++                                         tabs::CommandCloseTabsToRight);
++        break;
++    }
++  }
++
++ private:
++  int Index() const {
++    return browser_->GetTabStripModel()->GetIndexOfTab(tab_.Get());
++  }
++
++  bookmarks::BookmarkModel* Bookmarks() const {
++    return BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile());
++  }
++
++  // Runs a window command that acts on the active tab, after making the tab
++  // active and once the menu is gone, so focus lands where the command puts
++  // it.
++  void RunOnTab(int command) {
++    browser_->GetTabStripModel()->ActivateTabAt(Index());
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(
++            [](base::WeakPtr<BrowserWindowInterface> browser, int command) {
++              if (browser) {
++                chrome::ExecuteCommand(browser.get(), command);
++              }
++            },
++            browser_, command));
++  }
++
++  void AddToFolder(int64_t id) {
++    bookmarks::BookmarkModel* const bookmarks = Bookmarks();
++    const bookmarks::BookmarkNode* const folder =
++        bookmarks ? bookmarks::GetBookmarkNodeByID(bookmarks, id) : nullptr;
++    if (!folder || !folder->is_folder()) {
++      return;
++    }
++    content::WebContents* const contents = tab_.Get()->GetContents();
++    bookmarks->AddNewURL(folder, folder->children().size(),
++                         contents->GetTitle(), contents->GetLastCommittedURL());
++  }
++
++  void OnMenuClosed() {
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
++  }
++
++  const base::WeakPtr<BrowserWindowInterface> browser_;
++  const tabs::TabHandle tab_;
++  ui::SimpleMenuModel model_;
++  ui::SimpleMenuModel windows_;
++  std::vector<base::WeakPtr<BrowserWindowInterface>> windows_list_;
++  ui::SimpleMenuModel profiles_;
++  std::vector<base::FilePath> profiles_list_;
++  int current_profile_ = -1;
++  ui::SimpleMenuModel folders_;
++  std::vector<int64_t> folders_list_;
++  std::unique_ptr<views::MenuRunner> runner_;
++};
++
++}  // namespace
++
++void ShowTabMenu(BrowserWindowInterface* browser,
++                 tabs::TabInterface* tab,
++                 views::Widget* widget,
++                 const gfx::Point& point,
++                 ui::mojom::MenuSourceType source_type) {
++  (new TabMenu(browser, tab))->Run(widget, point, source_type);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/tab_menu.h b/chrome/browser/ui/views/open_arc/tab_menu.h
+new file mode 100644
+index 0000000000..6ed4228613
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/tab_menu.h
+@@ -0,0 +1,36 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_MENU_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_MENU_H_
++
++#include "ui/base/mojom/menu_source_type.mojom-forward.h"
++
++class BrowserWindowInterface;
++
++namespace gfx {
++class Point;
++}  // namespace gfx
++
++namespace tabs {
++class TabInterface;
++}  // namespace tabs
++
++namespace views {
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// Opens Dia's context menu for a sidebar tab at `point`, in screen
++// coordinates. Its items act on `tab`.
++void ShowTabMenu(BrowserWindowInterface* browser,
++                 tabs::TabInterface* tab,
++                 views::Widget* widget,
++                 const gfx::Point& point,
++                 ui::mojom::MenuSourceType source_type);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TAB_MENU_H_
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+index 9afe7003aa..8641509230 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+@@ -474,6 +474,13 @@ void TabStripCollectionController::ShowTabContextMenu(
+     return;
+   }
+ 
++  // Open Arc: Dia's own menu.
++  if (browser_view_->ShowTabMenu(const_cast<tabs::TabInterface*>(tab),
++                                 collection_node->view()->GetWidget(), point,
++                                 source_type)) {
++    return;
++  }
++
+   context_menu_controller_ =
+       std::make_unique<TabContextMenuController>(tab->GetHandle(), this);
+ 
