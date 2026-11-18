@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 23:14:29 -0800
+Subject: [PATCH] Leave reading mode out of every context menu, as Dia does
+
+Compared side by side: Dia's text field menu has no Open in Reading Mode
+either; the link and selection menus already matched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../render_view_context_menu.cc               | 39 ++++++++-----------
+ 1 file changed, 17 insertions(+), 22 deletions(-)
+
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+index 4088e2be7d..d38d13a57d 100644
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -1654,29 +1654,24 @@ void RenderViewContextMenu::InitMenu() {
+     }
+   }
+ 
+-  // Open Arc: Dia's menu for a page leaves out Google Lens, reading mode and
+-  // QR codes.
+-  if (params_.link_url.is_empty() &&
+-      params_.media_type == blink::mojom::ContextMenuDataMediaType::kNone &&
+-      params_.selection_text.empty() && !params_.is_editable) {
+-    for (const int id : {IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH,
+-                         IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE,
+-                         IDC_CONTENT_CONTEXT_LISTEN_TO_THIS_PAGE,
+-                         IDC_CONTENT_CONTEXT_GENERATE_QR_CODE}) {
+-      if (const std::optional<size_t> index =
+-              menu_model_.GetIndexOfCommandId(id)) {
+-        menu_model_.RemoveItemAt(*index);
+-      }
++  // Open Arc: Dia's menus leave out Google Lens, reading mode and QR codes.
++  for (const int id : {IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH,
++                       IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE,
++                       IDC_CONTENT_CONTEXT_LISTEN_TO_THIS_PAGE,
++                       IDC_CONTENT_CONTEXT_GENERATE_QR_CODE}) {
++    if (const std::optional<size_t> index =
++            menu_model_.GetIndexOfCommandId(id)) {
++      menu_model_.RemoveItemAt(*index);
+     }
+-    // Then no separator may lead, trail or follow another.
+-    for (size_t i = menu_model_.GetItemCount(); i-- > 0;) {
+-      const bool separator =
+-          menu_model_.GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR;
+-      if (separator &&
+-          (i == 0 || i + 1 == menu_model_.GetItemCount() ||
+-           menu_model_.GetTypeAt(i + 1) == ui::MenuModel::TYPE_SEPARATOR)) {
+-        menu_model_.RemoveItemAt(i);
+-      }
++  }
++  // Then no separator may lead, trail or follow another.
++  for (size_t i = menu_model_.GetItemCount(); i-- > 0;) {
++    const bool separator =
++        menu_model_.GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR;
++    if (separator &&
++        (i == 0 || i + 1 == menu_model_.GetItemCount() ||
++         menu_model_.GetTypeAt(i + 1) == ui::MenuModel::TYPE_SEPARATOR)) {
++      menu_model_.RemoveItemAt(i);
+     }
+   }
+ }
