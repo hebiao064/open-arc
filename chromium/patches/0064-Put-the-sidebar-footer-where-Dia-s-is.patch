@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:40:25 -0800
+Subject: [PATCH] Put the sidebar footer where Dia's is
+
+The tab strip's 12 of bottom padding pushed the footer up; Dia's profile
+dots and chevron sit 22.5 above the window's bottom, which the footer
+keeps itself. Measured side by side with two profiles.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../browser/ui/views/frame/vertical_tab_strip_region_view.cc  | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 4e0a0ae49e..0a51da4d9c 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -478,8 +478,8 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+           vertical_padding));
+   gfx::Rect available(layout.host_size);
+ 
+-  // There's a bit of padding at the bottom of the tabstrip.
+-  available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
++  // Open Arc: no padding under the tabstrip; Dia's footer, which ends the
++  // sidebar, keeps its own distance from the window's bottom.
+ 
+   // Lay out the top button container.
+   layout.child_layouts.push_back(
