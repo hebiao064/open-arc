@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:08:37 -0800
+Subject: [PATCH] =?UTF-8?q?Add=20Dia's=20File=20>=20Chat=E2=80=A6=20(?=
+ =?UTF-8?q?=E2=8C=98E),=20opening=20the=20command=20bar?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Open Arc has no AI, so like the Chat pill it opens the command bar, which
+searches Google. ⌘E moves off Use Selection for Find, as in Dia.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd           |  3 +++
+ chrome/browser/ui/cocoa/main_menu_builder.mm | 10 ++++++++--
+ chrome/browser/ui/cocoa/tabs_menu_bridge.h   |  3 +++
+ chrome/browser/ui/cocoa/tabs_menu_bridge.mm  |  8 ++++++++
+ 4 files changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 2c321e908c..9bc6625e5e 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10679,6 +10679,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_MANAGE_BOOKMARKS_MAC" desc="In Title Case: The Bookmarks menu item that opens the bookmarks manager.">
+         Manage Bookmarks
+       </message>
++      <message name="IDS_OPEN_ARC_CHAT_MAC" desc="In Title Case: The File menu item, as in Dia, that opens the command bar to search Google.">
++        Chat…
++      </message>
+       <message name="IDS_OPEN_ARC_OPEN_COMMAND_BAR_MAC" desc="In Title Case: The File menu item that focuses the command bar, where a URL or search is typed.">
+         Open Command Bar
+       </message>
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index d5fe0d8fbd..7c577b113a 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -133,6 +133,13 @@
+                   .remove_if(is_pwa),
+               Item().is_separator()
+                   .remove_if(is_pwa),
++              // Dia's Chat…; Open Arc has no AI, so it opens the command
++              // bar, which searches Google.
++              Item(IDS_OPEN_ARC_CHAT_MAC)
++                  .target([TabsMenuBridge sharedBridge])
++                  .action(@selector(openChat:))
++                  .key_equivalent(@"e", NSEventModifierFlagCommand)
++                  .remove_if(is_pwa),
+               Item(IDS_OPEN_ARC_OPEN_COMMAND_BAR_MAC)
+                   .command_id(IDC_FOCUS_LOCATION)
+                   .remove_if(is_pwa),
+@@ -216,8 +223,7 @@
+                       Item(IDS_EDIT_FIND_PREVIOUS_MAC)
+                           .command_id(IDC_FIND_PREVIOUS),
+                       Item(IDS_EDIT_USE_SELECTION_MAC)
+-                          .action(@selector(copyToFindPboard:))
+-                          .key_equivalent(@"e", NSEventModifierFlagCommand),
++                          .action(@selector(copyToFindPboard:)),
+                       Item(IDS_EDIT_JUMP_TO_SELECTION_MAC)
+                           .action(@selector(centerSelectionInVisibleArea:))
+                           .key_equivalent(@"j", NSEventModifierFlagCommand),
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.h b/chrome/browser/ui/cocoa/tabs_menu_bridge.h
+index eb34ccc5a8..8012a5291c 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.h
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.h
+@@ -25,6 +25,9 @@
+ - (id<NSMenuDelegate>)moveToWindowDelegate;
+ - (id<NSMenuDelegate>)bookmarkFolderDelegate;
+ 
++// File > Chat…: opens the active window's command bar.
++- (void)openChat:(id)sender;
++
+ @end
+ 
+ #endif  // CHROME_BROWSER_UI_COCOA_TABS_MENU_BRIDGE_H_
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+index 927e91885e..76e3a09c29 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+@@ -209,6 +209,14 @@ - (void)moveToGroup:(id)sender {
+   }
+ }
+ 
++// Chat.
++
++- (void)openChat:(id)sender {
++  if (BrowserWindowInterface* const browser = GetBrowser()) {
++    chrome::ExecuteCommand(browser, IDC_FOCUS_LOCATION);
++  }
++}
++
+ // Move to Profile.
+ 
+ - (void)fillMoveToProfile:(NSMenu*)menu {

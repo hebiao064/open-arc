@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:22:46 -0800
+Subject: [PATCH] =?UTF-8?q?Make=20File=20>=20Share=E2=80=A6=20open=20the?=
+ =?UTF-8?q?=20system=20share=20picker,=20as=20in=20Dia?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+It hangs from the top middle of the window, the page's title over its
+address, at Dia's size and place.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/app_controller_mac.mm          |  6 ++--
+ .../browser/ui/cocoa/share_menu_controller.h  |  5 +++
+ .../browser/ui/cocoa/share_menu_controller.mm | 32 +++++++++++++++++++
+ 3 files changed, 40 insertions(+), 3 deletions(-)
+
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 2302339d49..958297fd87 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -1979,9 +1979,9 @@ - (void)initShareMenu {
+   NSMenu* fileMenu = [self fileMenu];
+   NSString* shareMenuTitle = l10n_util::GetNSString(IDS_OPEN_ARC_SHARE_MAC);
+   NSMenuItem* shareMenuItem = [fileMenu itemWithTitle:shareMenuTitle];
+-  NSMenu* shareSubmenu = [[NSMenu alloc] initWithTitle:shareMenuTitle];
+-  shareSubmenu.delegate = _shareMenuController;
+-  shareMenuItem.submenu = shareSubmenu;
++  // Open Arc: like Dia, Share… opens the system share picker.
++  shareMenuItem.target = _shareMenuController;
++  shareMenuItem.action = @selector(showSharePicker:);
+ }
+ 
+ // The Confirm to Quit preference is atypical in that the preference lives in
+diff --git a/chrome/browser/ui/cocoa/share_menu_controller.h b/chrome/browser/ui/cocoa/share_menu_controller.h
+index a62662c468..26fa49e7af 100644
+--- a/chrome/browser/ui/cocoa/share_menu_controller.h
++++ b/chrome/browser/ui/cocoa/share_menu_controller.h
+@@ -12,6 +12,11 @@
+ // sharing service pref pane so that the user can enable or disable services.
+ @interface ShareMenuController
+     : NSObject <NSMenuDelegate, NSMenuItemValidation, NSSharingServiceDelegate>
++
++// File > Share…, as in Dia: the system share picker for the active page,
++// hanging from the top middle of its window.
++- (void)showSharePicker:(id)sender;
++
+ @end
+ 
+ #endif  // CHROME_BROWSER_UI_COCOA_SHARE_MENU_CONTROLLER_H_
+diff --git a/chrome/browser/ui/cocoa/share_menu_controller.mm b/chrome/browser/ui/cocoa/share_menu_controller.mm
+index db185bf404..629107ffcc 100644
+--- a/chrome/browser/ui/cocoa/share_menu_controller.mm
++++ b/chrome/browser/ui/cocoa/share_menu_controller.mm
+@@ -73,6 +73,9 @@ @implementation ShareMenuController {
+   // The Reminders share extension reads title/URL from the currently active
+   // activity.
+   NSUserActivity* __strong _activity;
++
++  // The picker Share… shows, kept while it's open.
++  NSSharingServicePicker* __strong _picker;
+ }
+ 
+ // NSMenuDelegate
+@@ -283,6 +286,35 @@ - (void)performShare:(NSMenuItem*)sender {
+   run_loop.Run();
+ }
+ 
++- (void)showSharePicker:(id)sender {
++  if (!CanShare()) {
++    return;
++  }
++  BrowserWindowInterface* const browser =
++      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
++  content::WebContents* const contents =
++      browser->GetTabStripModel()->GetActiveWebContents();
++  NSURL* const url = net::NSURLWithGURL(contents->GetLastCommittedURL());
++  // The picker's header shows the page's title over its address.
++  id item = url;
++  if (@available(macOS 13.0, *)) {
++    item = [[NSPreviewRepresentingActivityItem alloc]
++        initWithItem:url
++               title:base::SysUTF16ToNSString(contents->GetTitle())
++               image:nil
++                icon:nil];
++  }
++  NSView* const view =
++      browser->GetWindow()->GetNativeWindow().GetNativeNSWindow().contentView;
++  const NSRect bounds = view.bounds;
++  const CGFloat top = view.isFlipped ? NSMinY(bounds) : NSMaxY(bounds) - 1;
++  _picker = [[NSSharingServicePicker alloc] initWithItems:@[ item ]];
++  [_picker showRelativeToRect:NSMakeRect(NSMidX(bounds) - 1, top, 2, 1)
++                       ofView:view
++                preferredEdge:view.isFlipped ? NSRectEdgeMaxY
++                                             : NSRectEdgeMinY];
++}
++
+ // Opens the "Sharing" subpane of the "Extensions" macOS preference pane.
+ - (void)openSharingPrefs:(NSMenuItem*)sender {
+   base::mac::OpenSystemSettingsPane(

@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:22:45 -0800
+Subject: [PATCH] Match Dia's Edit, Tabs and Window menus item for item
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Edit drops Search the Web and Jump to Selection, and gains Correct Spelling
+Automatically, Smart Copy/Paste, Smart Links and Data Detectors, with Dia's
+Make Upper/Lower Case. Tabs says Pin or Unpin and hides Move to Group without
+groups. Window gains Downloads (⇧⌘J), Task Manager and Merge All Windows.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd           | 26 ++++++++++--
+ chrome/browser/ui/cocoa/main_menu_builder.mm | 33 +++++++++++----
+ chrome/browser/ui/cocoa/tabs_menu_bridge.h   |  4 ++
+ chrome/browser/ui/cocoa/tabs_menu_bridge.mm  | 43 ++++++++++++++++++++
+ 4 files changed, 95 insertions(+), 11 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 9bc6625e5e..c9859f36d5 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10649,8 +10649,26 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_SEARCH_TABS_MAC" desc="In Title Case: The Tabs menu item that opens tab search.">
+         Search Tabs…
+       </message>
+-      <message name="IDS_OPEN_ARC_PIN_UNPIN_TAB_MAC" desc="In Title Case: The Tabs menu item that pins or unpins the active tab.">
+-        Pin/Unpin Tab
++      <message name="IDS_OPEN_ARC_PIN_TAB_MAC" desc="In Title Case: The Tabs menu item that pins the active tab.">
++        Pin
++      </message>
++      <message name="IDS_OPEN_ARC_UNPIN_TAB_MAC" desc="In Title Case: The Tabs menu item that unpins the active tab, when it's pinned.">
++        Unpin
++      </message>
++      <message name="IDS_OPEN_ARC_CORRECT_SPELLING_MAC" desc="In Title Case: The Edit > Spelling and Grammar item that toggles automatic spelling correction.">
++        Correct Spelling Automatically
++      </message>
++      <message name="IDS_OPEN_ARC_SMART_COPY_PASTE_MAC" desc="In Title Case: The Edit > Substitutions item that toggles smart copy and paste.">
++        Smart Copy/Paste
++      </message>
++      <message name="IDS_OPEN_ARC_SMART_LINKS_MAC" desc="In Title Case: The Edit > Substitutions item that toggles automatic link detection.">
++        Smart Links
++      </message>
++      <message name="IDS_OPEN_ARC_DATA_DETECTORS_MAC" desc="In Title Case: The Edit > Substitutions item that toggles data detectors.">
++        Data Detectors
++      </message>
++      <message name="IDS_OPEN_ARC_MERGE_ALL_WINDOWS_MAC" desc="In Title Case: The Window menu item that moves every window's tabs into the active window.">
++        Merge All Windows
+       </message>
+       <message name="IDS_OPEN_ARC_DUPLICATE_MAC" desc="In Title Case: The Tabs menu item that duplicates the active tab.">
+         Duplicate
+@@ -16502,10 +16520,10 @@ Please help our engineers fix this problem. Tell us what happened right before y
+           Transformations
+         </message>
+         <message name="IDS_EDIT_MAKE_UPPERCASE_MAC" desc="In Title Case: The Mac menu item for making the selected text uppercase in the edit menu.">
+-          Make Uppercase
++          Make Upper Case
+         </message>
+         <message name="IDS_EDIT_MAKE_LOWERCASE_MAC" desc="In Title Case: The Mac menu item for making the selected text lowercase in the edit menu.">
+-          Make Lowercase
++          Make Lower Case
+         </message>
+         <message name="IDS_EDIT_CAPITALIZE_MAC" desc="In Title Case: The Mac menu item for capitalizing the selected text in the edit menu.">
+           Capitalize
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index 7c577b113a..a6bf9b2e13 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -213,9 +213,6 @@
+               Item(IDS_EDIT_FIND_SUBMENU_MAC)
+                   .tag(IDC_FIND_MENU)
+                   .submenu({
+-                      Item(IDS_EDIT_SEARCH_WEB_MAC)
+-                          .command_id(IDC_FOCUS_SEARCH),
+-                      Item().is_separator(),
+                       Item(IDS_EDIT_FIND_MAC)
+                           .command_id(IDC_FIND),
+                       Item(IDS_EDIT_FIND_NEXT_MAC)
+@@ -224,9 +221,6 @@
+                           .command_id(IDC_FIND_PREVIOUS),
+                       Item(IDS_EDIT_USE_SELECTION_MAC)
+                           .action(@selector(copyToFindPboard:)),
+-                      Item(IDS_EDIT_JUMP_TO_SELECTION_MAC)
+-                          .action(@selector(centerSelectionInVisibleArea:))
+-                          .key_equivalent(@"j", NSEventModifierFlagCommand),
+               }),
+               Item(IDS_EDIT_SPELLING_GRAMMAR_MAC)
+                   .tag(IDC_SPELLCHECK_MENU)
+@@ -237,21 +231,31 @@
+                       Item(IDS_EDIT_CHECK_DOCUMENT_MAC)
+                           .action(@selector(checkSpelling:))
+                           .key_equivalent(@";", NSEventModifierFlagCommand),
++                      Item().is_separator(),
+                       Item(IDS_EDIT_CHECK_SPELLING_TYPING_MAC)
+                           .action(@selector
+                                   (toggleContinuousSpellChecking:)),
+                       Item(IDS_EDIT_CHECK_GRAMMAR_MAC)
+                           .action(@selector(toggleGrammarChecking:)),
++                      Item(IDS_OPEN_ARC_CORRECT_SPELLING_MAC)
++                          .action(@selector
++                                  (toggleAutomaticSpellingCorrection:)),
+                   }),
+               Item(IDS_EDIT_SUBSTITUTIONS_MAC)
+                   .submenu({
+                       Item(IDS_EDIT_SHOW_SUBSTITUTIONS_MAC)
+                           .action(@selector(orderFrontSubstitutionsPanel:)),
+                       Item().is_separator(),
++                      Item(IDS_OPEN_ARC_SMART_COPY_PASTE_MAC)
++                          .action(@selector(toggleSmartInsertDelete:)),
+                       Item(IDS_EDIT_SMART_QUOTES_MAC)
+                           .action(@selector(toggleAutomaticQuoteSubstitution:)),
+                       Item(IDS_EDIT_SMART_DASHES_MAC)
+                           .action(@selector(toggleAutomaticDashSubstitution:)),
++                      Item(IDS_OPEN_ARC_SMART_LINKS_MAC)
++                          .action(@selector(toggleAutomaticLinkDetection:)),
++                      Item(IDS_OPEN_ARC_DATA_DETECTORS_MAC)
++                          .action(@selector(toggleAutomaticDataDetection:)),
+                       Item(IDS_EDIT_TEXT_REPLACEMENT_MAC)
+                           .action(@selector(toggleAutomaticTextReplacement:)),
+               }),
+@@ -497,6 +501,19 @@
+                   .action(@selector(performZoom:))
+                   .set_hidden(true),
+               Item().is_separator(),
++              // Dia's own window items, after macOS's.
++              Item(IDS_SHOW_DOWNLOADS_MAC)
++                  .command_id(IDC_SHOW_DOWNLOADS)
++                  .remove_if(is_pwa),
++              Item(IDS_TASK_MANAGER_MAC)
++                  .command_id(IDC_TASK_MANAGER)
++                  .remove_if(is_pwa),
++              Item(IDS_OPEN_ARC_MERGE_ALL_WINDOWS_MAC)
++                  .target([TabsMenuBridge sharedBridge])
++                  .action(@selector(mergeAllWindows:))
++                  .remove_if(is_pwa),
++              Item().is_separator()
++                  .remove_if(is_pwa),
+           })
+           .Build();
+   // clang-format on
+@@ -531,7 +548,7 @@
+               Item().is_separator(),
+               Item(IDS_OPEN_ARC_SEARCH_TABS_MAC)
+                   .command_id(IDC_TAB_SEARCH),
+-              Item(IDS_OPEN_ARC_PIN_UNPIN_TAB_MAC)
++              Item(IDS_OPEN_ARC_PIN_TAB_MAC)
+                   .command_id(IDC_WINDOW_PIN_TAB),
+               Item().is_separator(),
+               Item(IDS_OPEN_ARC_DUPLICATE_MAC)
+@@ -565,6 +582,8 @@
+           .Build();
+   // clang-format on
+   TabsMenuBridge* const bridge = [TabsMenuBridge sharedBridge];
++  // Retitles Pin and hides Move to Group when there are no groups.
++  item.submenu.delegate = bridge;
+   [item.submenu itemWithTag:IDC_OPEN_ARC_MOVE_TO_GROUP_MENU].submenu.delegate =
+       bridge.moveToGroupDelegate;
+   [item.submenu itemWithTag:IDC_OPEN_ARC_MOVE_TO_PROFILE_MENU]
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.h b/chrome/browser/ui/cocoa/tabs_menu_bridge.h
+index 8012a5291c..7e82ddd176 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.h
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.h
+@@ -28,6 +28,10 @@
+ // File > Chat…: opens the active window's command bar.
+ - (void)openChat:(id)sender;
+ 
++// Window > Merge All Windows: moves the profile's other windows' tabs and
++// groups into the active window.
++- (void)mergeAllWindows:(id)sender;
++
+ @end
+ 
+ #endif  // CHROME_BROWSER_UI_COCOA_TABS_MENU_BRIDGE_H_
+diff --git a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+index 76e3a09c29..a961af37f1 100644
+--- a/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/tabs_menu_bridge.mm
+@@ -209,6 +209,49 @@ - (void)moveToGroup:(id)sender {
+   }
+ }
+ 
++// The Tabs menu itself.
++
++- (void)menuNeedsUpdate:(NSMenu*)menu {
++  BrowserWindowInterface* const browser = GetBrowser();
++  tabs::TabInterface* const tab =
++      browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
++  [menu itemWithTag:IDC_WINDOW_PIN_TAB].title = l10n_util::GetNSStringWithFixup(
++      tab && tab->IsPinned() ? IDS_OPEN_ARC_UNPIN_TAB_MAC
++                             : IDS_OPEN_ARC_PIN_TAB_MAC);
++  TabGroupModel* const groups =
++      browser ? browser->GetTabStripModel()->group_model() : nullptr;
++  [menu itemWithTag:IDC_OPEN_ARC_MOVE_TO_GROUP_MENU].hidden =
++      !groups || groups->ListTabGroups().empty();
++}
++
++// Merge All Windows.
++
++- (void)mergeAllWindows:(id)sender {
++  BrowserWindowInterface* const target = GetBrowser();
++  if (!target) {
++    return;
++  }
++  for (BrowserWindowInterface* const source : GetAllBrowserWindowInterfaces()) {
++    if (source == target || source->GetProfile() != target->GetProfile() ||
++        source->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
++      continue;
++    }
++    TabStripModel* const model = source->GetTabStripModel();
++    // Groups move whole, then the rest of the tabs.
++    for (const tab_groups::TabGroupId& group :
++         model->group_model()->ListTabGroups()) {
++      chrome::MoveGroupToExistingWindow(source, target, group);
++    }
++    std::vector<int> indices;
++    for (int i = 0; i < model->count(); ++i) {
++      indices.push_back(i);
++    }
++    if (!indices.empty()) {
++      chrome::MoveTabsToExistingWindow(source, target, indices);
++    }
++  }
++}
++
+ // Chat.
+ 
+ - (void)openChat:(id)sender {
