@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 21:41:30 -0800
+Subject: [PATCH] Give the Chat pill Dia's light colors
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/open_arc/chat_button.cc | 15 ++++++++-------
+ 1 file changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/chat_button.cc b/chrome/browser/ui/views/open_arc/chat_button.cc
+index 490fb57655..7fe239a444 100644
+--- a/chrome/browser/ui/views/open_arc/chat_button.cc
++++ b/chrome/browser/ui/views/open_arc/chat_button.cc
+@@ -30,8 +30,9 @@ constexpr int kIconLeft = 9;
+ constexpr float kIconSize = 13;
+ constexpr int kTextLeft = 32;
+ constexpr int kFontSize = 13;
+-// Dia's P3 blue #479FEA, in sRGB.
+-constexpr SkColor kIconColor = SkColorSetRGB(0x00, 0xA2, 0xF1);
++// Dia's P3 blues #479FEA and #3A88C4, in sRGB.
++constexpr SkColor kDarkIconColor = SkColorSetRGB(0x00, 0xA2, 0xF1);
++constexpr SkColor kLightIconColor = SkColorSetRGB(0x00, 0x8A, 0xC9);
+ 
+ constexpr char16_t kLabel[] = u"Chat";
+ 
+@@ -58,19 +59,19 @@ void ChatButton::PaintButtonContents(gfx::Canvas* canvas) {
+       GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+-  flags.setColor(
+-      SkColorSetA(dark ? SK_ColorWHITE : SK_ColorBLACK, hovered ? 0x1A : 0x0F));
++  flags.setColor(dark ? SkColorSetA(SK_ColorWHITE, hovered ? 0x1A : 0x0F)
++                      : SkColorSetA(SK_ColorBLACK, hovered ? 0x18 : 0x0E));
+   canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRadius, flags);
+ 
+-  const gfx::ImageSkia icon =
+-      SymbolImage("message.fill", kIconSize, kIconColor);
++  const gfx::ImageSkia icon = SymbolImage(
++      "message.fill", kIconSize, dark ? kDarkIconColor : kLightIconColor);
+   canvas->DrawImageInt(icon, kIconLeft, (height() - icon.height()) / 2);
+ 
+   const gfx::FontList font({}, gfx::Font::NORMAL, kFontSize,
+                            gfx::Font::Weight::NORMAL);
+   canvas->DrawStringRect(
+       kLabel, font,
+-      dark ? SkColorSetRGB(0xBE, 0xBE, 0xBE) : SkColorSetRGB(0x55, 0x55, 0x55),
++      dark ? SkColorSetRGB(0xBE, 0xBE, 0xBE) : SkColorSetRGB(0x52, 0x52, 0x52),
+       gfx::Rect(kTextLeft, 0, width() - kTextLeft, height()));
+ }
+ 

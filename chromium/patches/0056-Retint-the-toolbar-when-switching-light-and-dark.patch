@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 21:41:28 -0800
+Subject: [PATCH] Retint the toolbar when switching light and dark
+
+The page repaints in the new scheme, so read its color again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../ui/views/open_arc/page_color_sampler.cc   | 37 ++++++++++++-------
+ .../ui/views/open_arc/page_color_sampler.h    |  3 ++
+ 2 files changed, 26 insertions(+), 14 deletions(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/page_color_sampler.cc b/chrome/browser/ui/views/open_arc/page_color_sampler.cc
+index 87c1a9a739..60c8d8a113 100644
+--- a/chrome/browser/ui/views/open_arc/page_color_sampler.cc
++++ b/chrome/browser/ui/views/open_arc/page_color_sampler.cc
+@@ -54,11 +54,10 @@ std::optional<SkColor> GetDominantColor(const SkBitmap& copy) {
+     return std::nullopt;
+   }
+   SkBitmap bitmap;
+-  if (!bitmap.tryAllocPixels(
+-          copy.info()
+-              .makeColorType(kN32_SkColorType)
+-              .makeAlphaType(kPremul_SkAlphaType)
+-              .makeColorSpace(SkColorSpace::MakeSRGB())) ||
++  if (!bitmap.tryAllocPixels(copy.info()
++                                 .makeColorType(kN32_SkColorType)
++                                 .makeAlphaType(kPremul_SkAlphaType)
++                                 .makeColorSpace(SkColorSpace::MakeSRGB())) ||
+       !copy.readPixels(bitmap.pixmap())) {
+     return std::nullopt;
+   }
+@@ -71,7 +70,8 @@ std::optional<SkColor> GetDominantColor(const SkBitmap& copy) {
+   const auto best = std::ranges::max_element(
+       counts, [](const auto& a, const auto& b) { return a.second < b.second; });
+   const int total = bitmap.width() * bitmap.height();
+-  if (best == counts.end() || best->second * 100 < total * kMinCoveragePercent) {
++  if (best == counts.end() ||
++      best->second * 100 < total * kMinCoveragePercent) {
+     return std::nullopt;
+   }
+   return best->first;
+@@ -114,6 +114,16 @@ void PageColorSampler::PrimaryPageChanged(content::Page& page) {
+   SampleSoon();
+ }
+ 
++// Switching between light and dark repaints pages that follow it.
++void PageColorSampler::OnColorProviderChanged() {
++  SampleSoon();
++}
++
++void PageColorSampler::InferredColorSchemeUpdated(
++    std::optional<blink::mojom::PreferredColorScheme> color_scheme) {
++  SampleSoon();
++}
++
+ void PageColorSampler::SetWebContents(content::WebContents* contents) {
+   if (contents == web_contents()) {
+     return;
+@@ -155,16 +165,15 @@ void PageColorSampler::Sample() {
+   if (width <= 0) {
+     return;
+   }
+-  view->CopyFromSurface(
+-      gfx::Rect(0, 0, width, 1), gfx::Size(), base::TimeDelta(),
+-      base::BindOnce(&PageColorSampler::OnSampled,
+-                     weak_ptr_factory_.GetWeakPtr(),
+-                     web_contents()->GetWeakPtr()));
++  view->CopyFromSurface(gfx::Rect(0, 0, width, 1), gfx::Size(),
++                        base::TimeDelta(),
++                        base::BindOnce(&PageColorSampler::OnSampled,
++                                       weak_ptr_factory_.GetWeakPtr(),
++                                       web_contents()->GetWeakPtr()));
+ }
+ 
+-void PageColorSampler::OnSampled(
+-    base::WeakPtr<content::WebContents> contents,
+-    const content::CopyFromSurfaceResult& result) {
++void PageColorSampler::OnSampled(base::WeakPtr<content::WebContents> contents,
++                                 const content::CopyFromSurfaceResult& result) {
+   if (!contents || !result.has_value()) {
+     return;
+   }
+diff --git a/chrome/browser/ui/views/open_arc/page_color_sampler.h b/chrome/browser/ui/views/open_arc/page_color_sampler.h
+index 76e5b4676e..988f1b9bee 100644
+--- a/chrome/browser/ui/views/open_arc/page_color_sampler.h
++++ b/chrome/browser/ui/views/open_arc/page_color_sampler.h
+@@ -51,6 +51,9 @@ class PageColorSampler : public TabStripModelObserver,
+   void DidFirstVisuallyNonEmptyPaint() override;
+   void DidStopLoading() override;
+   void PrimaryPageChanged(content::Page& page) override;
++  void OnColorProviderChanged() override;
++  void InferredColorSchemeUpdated(
++      std::optional<blink::mojom::PreferredColorScheme> color_scheme) override;
+ 
+   void ObserveActiveTab();
+   void ObserveContents(content::WebContents* contents);
