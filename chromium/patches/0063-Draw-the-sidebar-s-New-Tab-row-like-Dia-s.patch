@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:37:05 -0800
+Subject: [PATCH] Draw the sidebar's + New Tab row like Dia's
+
+A thin plus (10.5 long, 1.5 thick, the label's color at 47%), "New Tab" in
+title case at 13, both 2 further in, measured side by side.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../tabs/shared/tab_strip_flat_edge_button.cc | 88 +++++++++++++++++--
+ .../tabs/shared/tab_strip_flat_edge_button.h  |  5 ++
+ .../vertical_tab_strip_bottom_container.cc    |  1 +
+ 3 files changed, 89 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+index d53de82715..7ac247f305 100644
+--- a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
++++ b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+@@ -4,16 +4,25 @@
+ 
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h"
+ 
++#include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_ink_drop_util.h"
++#include "chrome/grit/generated_resources.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/actions/actions.h"
++#include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
++#include "ui/color/color_provider.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/rect_f.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/image/canvas_image_source.h"
+ #include "ui/views/actions/action_view_interface.h"
+ #include "ui/views/animation/ink_drop.h"
+ #include "ui/views/background.h"
+@@ -25,6 +34,39 @@
+ namespace {
+ constexpr int kButtonWithLabelPadding = 5;
+ 
++// Dia's sidebar plus, measured: 10.5 long, 1.5 thick, the label's color at 47%.
++constexpr float kDiaPlusLength = 10.5f;
++constexpr float kDiaPlusStroke = 1.5f;
++constexpr float kDiaPlusOpacity = 0.47f;
++// Dia's plus and label sit 2 further in than Chromium's.
++constexpr int kDiaNewTabExtraInset = 2;
++constexpr int kDiaNewTabFontSize = 13;
++
++class DiaPlus : public gfx::CanvasImageSource {
++ public:
++  DiaPlus(int size, SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(size, size)), color_(color) {}
++
++  // gfx::CanvasImageSource:
++  void Draw(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(SkColorSetA(color_, SkColorGetA(color_) * kDiaPlusOpacity));
++    const gfx::PointF center = gfx::RectF(gfx::SizeF(size())).CenterPoint();
++    canvas->DrawRect(gfx::RectF(center.x() - kDiaPlusLength / 2,
++                                center.y() - kDiaPlusStroke / 2, kDiaPlusLength,
++                                kDiaPlusStroke),
++                     flags);
++    canvas->DrawRect(gfx::RectF(center.x() - kDiaPlusStroke / 2,
++                                center.y() - kDiaPlusLength / 2, kDiaPlusStroke,
++                                kDiaPlusLength),
++                     flags);
++  }
++
++ private:
++  const SkColor color_;
++};
++
+ class TabStripFlatEdgeButtonActionViewInterface
+     : public views::LabelButtonActionViewInterface {
+  public:
+@@ -66,9 +108,9 @@ class TabStripFlatEdgeButtonActionViewInterface
+ }  // namespace
+ 
+ TabStripFlatEdgeButton::TabStripFlatEdgeButton() {
+-  ConfigureInkDrop(
+-      this, std::make_unique<views::RoundRectHighlightPathGenerator>(
+-                gfx::Insets(), GetButtonCornerRadii()));
++  ConfigureInkDrop(this,
++                   std::make_unique<views::RoundRectHighlightPathGenerator>(
++                       gfx::Insets(), GetButtonCornerRadii()));
+   ConfigureToolbarInkdropForRefresh2023(
+       this, kColorTabStripControlButtonInkDrop,
+       kColorTabStripControlButtonInkDropRipple);
+@@ -102,6 +144,24 @@ TabStripFlatEdgeButton::GetActionViewInterface() {
+ void TabStripFlatEdgeButton::UpdateIcon(const ui::ImageModel& icon_image) {
+   CHECK(icon_image.IsVectorIcon());
+ 
++  if (dia_new_tab_style_) {
++    // Resolved when drawn, so it follows theme changes.
++    const ui::ImageModel plus = ui::ImageModel::FromImageGenerator(
++        base::BindRepeating(
++            [](ui::ColorId color_id, int size,
++               const ui::ColorProvider* provider) {
++              return gfx::CanvasImageSource::MakeImageSkia<DiaPlus>(
++                  size, provider->GetColor(color_id));
++            },
++            GetForegroundColor(), icon_size_),
++        gfx::Size(icon_size_, icon_size_));
++    SetImageModel(views::Button::STATE_NORMAL, plus);
++    SetImageModel(views::Button::STATE_HOVERED, plus);
++    SetImageModel(views::Button::STATE_PRESSED, plus);
++    SetImageModel(views::Button::STATE_DISABLED, plus);
++    return;
++  }
++
+   const ui::ImageModel image_model =
+       ui::ImageModel::FromVectorIcon(*icon_image.GetVectorIcon().vector_icon(),
+                                      GetForegroundColor(), icon_size_);
+@@ -162,6 +222,18 @@ void TabStripFlatEdgeButton::SetShouldShowLabel(bool show_label) {
+   }
+ }
+ 
++void TabStripFlatEdgeButton::SetDiaNewTabStyle() {
++  dia_new_tab_style_ = true;
++  label()->SetFontList(gfx::FontList({}, gfx::Font::NORMAL, kDiaNewTabFontSize,
++                                     gfx::Font::Weight::NORMAL));
++  label_text_ = l10n_util::GetStringUTF16(IDS_NEW_TAB_MAC);
++  const std::optional<ui::ImageModel>& model =
++      GetImageModel(views::Button::STATE_NORMAL);
++  if (model && model->IsVectorIcon()) {
++    UpdateIcon(*model);
++  }
++}
++
+ base::CallbackListSubscription
+ TabStripFlatEdgeButton::RegisterWillInvokeActionCallback(
+     base::RepeatingClosure callback) {
+@@ -263,6 +335,9 @@ void TabStripFlatEdgeButton::SetIconSize(int icon_size) {
+ }
+ 
+ void TabStripFlatEdgeButton::SetLabelText(const std::u16string& text) {
++  if (dia_new_tab_style_) {
++    return;
++  }
+   if (label_text_ == text) {
+     return;
+   }
+@@ -331,8 +406,11 @@ void TabStripFlatEdgeButton::UpdateLabel(bool should_show) {
+   }
+   if (should_show == GetText().empty()) {
+     SetHorizontalAlignment(should_show ? gfx::ALIGN_LEFT : gfx::ALIGN_CENTER);
+-    SetInsets(should_show ? gfx::Insets::VH(0, kButtonWithLabelPadding)
+-                          : gfx::Insets());
++    const int extra = dia_new_tab_style_ ? kDiaNewTabExtraInset : 0;
++    SetInsets(should_show
++                  ? gfx::Insets::TLBR(0, kButtonWithLabelPadding + extra, 0,
++                                      kButtonWithLabelPadding)
++                  : gfx::Insets());
+   }
+   auto label = should_show ? label_text_ : std::u16string();
+   if (label != GetText()) {
+diff --git a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
+index c2271152f4..cb52cde90c 100644
+--- a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
++++ b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
+@@ -54,6 +54,10 @@ class TabStripFlatEdgeButton : public views::LabelButton,
+ 
+   void SetShouldShowLabel(bool show_label);
+ 
++  // Open Arc: draws the button as Dia's sidebar "+ New Tab" row: a thin, dim
++  // plus, the title-case label at 13, both 2 further in.
++  void SetDiaNewTabStyle();
++
+   // Sets the text that will be displayed when the label is shown.
+   void SetLabelText(const std::u16string& text);
+ 
+@@ -86,6 +90,7 @@ class TabStripFlatEdgeButton : public views::LabelButton,
+ 
+   // Whether the label should be shown, if there is space.
+   bool should_show_label_ = false;
++  bool dia_new_tab_style_ = false;
+   std::u16string label_text_;
+   int icon_size_ = 0;
+   float expansion_factor_ = 1.0f;
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+index 2ebb040619..bcf2a59ed3 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+@@ -41,6 +41,7 @@ VerticalTabStripBottomContainer::VerticalTabStripBottomContainer(
+ 
+   // Open Arc: show the button's label when there's room for it.
+   new_tab_button->SetShouldShowLabel(true);
++  new_tab_button->SetDiaNewTabStyle();
+ 
+   new_tab_button_ = AddChildView(std::move(new_tab_button));
+ 
