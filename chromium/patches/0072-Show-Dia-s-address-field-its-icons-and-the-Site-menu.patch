@@ -1,0 +1,2111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Wed, 18 Nov 2026 00:58:42 -0800
+Subject: [PATCH] Show Dia's address field, its icons and the Site menu on
+ hover
+
+Hovered, the idle address turns into Dia's 30-point field: the text reads
+as the URL (on a results page, the engine in a chip and then the search),
+and Bookmark this page, Split tabs and Site menu icons appear at its right
+with Dia's own tooltips. The Site menu has Share, Copy Link, per-site ad
+blocking and automatic picture-in-picture, Site Settings (Clear Cache,
+Clear Cookies, Advanced Settings) and the connection's security. The
+address text takes Dia's fainter colors on dark toolbars.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  36 +++
+ chrome/browser/ui/color/BUILD.gn              |   1 +
+ .../browser/ui/color/open_arc_color_mixer.cc  |   5 +-
+ chrome/browser/ui/color/open_arc_page_tint.cc |  70 +++++
+ chrome/browser/ui/color/open_arc_page_tint.h  |  29 +-
+ chrome/browser/ui/layout_constants.cc         |   4 +-
+ chrome/browser/ui/views/location_bar/BUILD.gn |  12 +
+ .../views/location_bar/location_bar_view.cc   |  61 +++-
+ .../ui/views/location_bar/location_bar_view.h |   7 +-
+ .../ui/views/open_arc/address_actions.cc      | 221 +++++++++++++++
+ .../ui/views/open_arc/address_actions.h       |  80 ++++++
+ .../ui/views/open_arc/location_breadcrumb.cc  | 120 +++++++-
+ .../ui/views/open_arc/location_breadcrumb.h   |  20 ++
+ chrome/browser/ui/views/open_arc/menu_icon.cc |  63 +++++
+ chrome/browser/ui/views/open_arc/menu_icon.h  |  26 ++
+ .../ui/views/open_arc/menu_popup_mac.h        |  32 +++
+ .../ui/views/open_arc/menu_popup_mac.mm       |  38 +++
+ .../ui/views/open_arc/share_services_mac.h    |  31 +++
+ .../ui/views/open_arc/share_services_mac.mm   |  51 ++++
+ chrome/browser/ui/views/open_arc/site_menu.cc | 260 ++++++++++++++++++
+ chrome/browser/ui/views/open_arc/site_menu.h  |  33 +++
+ .../ui/views/open_arc/split_pane_toolbar.cc   |  40 ++-
+ .../ui/views/open_arc/symbol_image_mac.h      |   9 +-
+ .../ui/views/open_arc/symbol_image_mac.mm     |   6 +-
+ chrome/browser/ui/views/open_arc/tab_menu.cc  |  47 +---
+ .../ui/views/open_arc/toolbar_tooltip.cc      | 172 ++++++++++++
+ .../ui/views/open_arc/toolbar_tooltip.h       |  51 ++++
+ .../browser/ui/views/toolbar/toolbar_view.cc  |  16 +-
+ 28 files changed, 1432 insertions(+), 109 deletions(-)
+ create mode 100644 chrome/browser/ui/color/open_arc_page_tint.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/address_actions.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/address_actions.h
+ create mode 100644 chrome/browser/ui/views/open_arc/menu_icon.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/menu_icon.h
+ create mode 100644 chrome/browser/ui/views/open_arc/menu_popup_mac.h
+ create mode 100644 chrome/browser/ui/views/open_arc/menu_popup_mac.mm
+ create mode 100644 chrome/browser/ui/views/open_arc/share_services_mac.h
+ create mode 100644 chrome/browser/ui/views/open_arc/share_services_mac.mm
+ create mode 100644 chrome/browser/ui/views/open_arc/site_menu.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/site_menu.h
+ create mode 100644 chrome/browser/ui/views/open_arc/toolbar_tooltip.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/toolbar_tooltip.h
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index bdb15db38a..3afb9d8e03 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10784,6 +10784,42 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_COPY_LINK" desc="In Title Case: The sidebar tab context menu item that copies the tab's address.">
+         Copy Link
+       </message>
++      <message name="IDS_OPEN_ARC_BOOKMARK_THIS_PAGE" desc="Tooltip of the bookmark icon in the hovered address field.">
++        Bookmark this page
++      </message>
++      <message name="IDS_OPEN_ARC_SPLIT_TABS" desc="Tooltip of the split view icon in the hovered address field.">
++        Split tabs
++      </message>
++      <message name="IDS_OPEN_ARC_SITE_MENU" desc="Tooltip of the icon in the hovered address field that opens the Site menu.">
++        Site menu
++      </message>
++      <message name="IDS_OPEN_ARC_SITE_SHARE_MAC" desc="In Title Case: The Site menu item listing the system's sharing services.">
++        Share
++      </message>
++      <message name="IDS_OPEN_ARC_BLOCK_ADS_MAC" desc="In Title Case: The Site menu item that turns ad blocking on or off for the site.">
++        Block Ads &amp;&amp; Trackers
++      </message>
++      <message name="IDS_OPEN_ARC_AUTO_PIP_MAC" desc="In Title Case: The Site menu item that turns automatic picture-in-picture on or off for the site.">
++        Automatic Picture-In-Picture
++      </message>
++      <message name="IDS_OPEN_ARC_SITE_SETTINGS_MAC" desc="In Title Case: The Site menu submenu with the site's settings.">
++        Site Settings
++      </message>
++      <message name="IDS_OPEN_ARC_CLEAR_CACHE_MAC" desc="In Title Case: The Site Settings menu item that clears the site's cache.">
++        Clear Cache
++      </message>
++      <message name="IDS_OPEN_ARC_CLEAR_COOKIES_MAC" desc="In Title Case: The Site Settings menu item that clears the site's cookies.">
++        Clear Cookies
++      </message>
++      <message name="IDS_OPEN_ARC_ADVANCED_SETTINGS_MAC" desc="In Title Case: The Site Settings menu item that opens all of the site's settings.">
++        Advanced Settings
++      </message>
++      <message name="IDS_OPEN_ARC_CONNECTION_SECURE_MAC" desc="The Site menu's last line, stating that the connection to the site is secure.">
++        Connection is secure
++      </message>
++      <message name="IDS_OPEN_ARC_CONNECTION_NOT_SECURE_MAC" desc="The Site menu's last line, stating that the connection to the site is not secure.">
++        Connection is not secure
++      </message>
+       <message name="IDS_OPEN_ARC_UNMUTE_SITE" desc="In Title Case: The sidebar tab context menu item that unmutes the tab's site.">
+         Unmute Site
+       </message>
+diff --git a/chrome/browser/ui/color/BUILD.gn b/chrome/browser/ui/color/BUILD.gn
+index 5701ff3b6f..6db150871a 100644
+--- a/chrome/browser/ui/color/BUILD.gn
++++ b/chrome/browser/ui/color/BUILD.gn
+@@ -43,6 +43,7 @@ source_set("mixers") {
+     "omnibox_color_mixer.h",
+     "open_arc_color_mixer.cc",
+     "open_arc_color_mixer.h",
++    "open_arc_page_tint.cc",
+     "open_arc_page_tint.h",
+     "product_specifications_color_mixer.cc",
+     "product_specifications_color_mixer.h",
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 047c938331..decdd0fa5b 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -222,7 +222,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+ 
+   // The location bar reads as "site / title" text on the toolbar.
+   mixer[kColorLocationBarBackground] = {p.page};
+-  mixer[kColorLocationBarBackgroundHovered] = {p.page};
++  mixer[kColorLocationBarBackgroundHovered] = {
++      open_arc::PageTint(p.page).field};
+   mixer[kColorOmniboxText] = {p.tab_text};
+   mixer[kColorOmniboxTextDimmed] = {p.text_dimmed};
+ 
+@@ -231,7 +232,7 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+     const open_arc::PageTint tint(*key.open_arc_page_color);
+     mixer[kColorToolbar] = {tint.background};
+     mixer[kColorLocationBarBackground] = {tint.background};
+-    mixer[kColorLocationBarBackgroundHovered] = {tint.background};
++    mixer[kColorLocationBarBackgroundHovered] = {tint.field};
+     mixer[kColorToolbarContentAreaSeparator] = {tint.separator};
+     mixer[kColorToolbarButtonIcon] = {tint.icon};
+     mixer[kColorToolbarButtonIconHovered] = {tint.icon};
+diff --git a/chrome/browser/ui/color/open_arc_page_tint.cc b/chrome/browser/ui/color/open_arc_page_tint.cc
+new file mode 100644
+index 0000000000..4f261a6e57
+--- /dev/null
++++ b/chrome/browser/ui/color/open_arc_page_tint.cc
+@@ -0,0 +1,70 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/color/open_arc_page_tint.h"
++
++#include <algorithm>
++
++#include "ui/gfx/color_utils.h"
++
++namespace open_arc {
++
++namespace {
++
++SkColor Mix(SkColor background, float amount) {
++  return color_utils::AlphaBlend(
++      color_utils::IsDark(background) ? SK_ColorWHITE : SK_ColorBLACK,
++      background, amount);
++}
++
++// `color` with `delta` added to each channel.
++SkColor Shade(SkColor color, int delta) {
++  auto channel = [&](U8CPU value) {
++    return static_cast<U8CPU>(std::clamp<int>(value + delta, 0, 255));
++  };
++  return SkColorSetRGB(channel(SkColorGetR(color)),
++                       channel(SkColorGetG(color)),
++                       channel(SkColorGetB(color)));
++}
++
++}  // namespace
++
++PageTint::PageTint(SkColor page) : background(page) {
++  separator = Mix(page, 0.035f);
++  icon = Mix(page, 0.8f);
++  icon_inactive = Mix(page, 0.4f);
++  text = Mix(page, 0.8f);
++  text_dimmed = Mix(page, 0.3f);
++  // A shade deeper than a dark toolbar, white on a light one, or a shade
++  // grayer on a white one.
++  const bool dark = color_utils::IsDark(page);
++  if (dark) {
++    field = Shade(page, -13);
++  } else if (std::min({SkColorGetR(page), SkColorGetG(page),
++                       SkColorGetB(page)}) >= 0xF8) {
++    field = Shade(page, -10);
++  } else {
++    field = SK_ColorWHITE;
++  }
++  field_icon = color_utils::AlphaBlend(dark ? SK_ColorWHITE : SK_ColorBLACK,
++                                       field, dark ? 0.55f : 0.585f);
++  field_hover = Mix(field, 0.075f);
++  field_rim = Mix(field, 0.15f);
++}
++
++PageTint::PageTint(const PageTint&) = default;
++PageTint& PageTint::operator=(const PageTint&) = default;
++PageTint::~PageTint() = default;
++
++// static
++SkColor PageTint::AddressText(SkColor background) {
++  return Mix(background, color_utils::IsDark(background) ? 0.605f : 0.8f);
++}
++
++// static
++SkColor PageTint::AddressTextDimmed(SkColor background) {
++  return Mix(background, color_utils::IsDark(background) ? 0.21f : 0.3f);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/color/open_arc_page_tint.h b/chrome/browser/ui/color/open_arc_page_tint.h
+index fcedb1d515..8f8318d46c 100644
+--- a/chrome/browser/ui/color/open_arc_page_tint.h
++++ b/chrome/browser/ui/color/open_arc_page_tint.h
+@@ -6,7 +6,6 @@
+ #define CHROME_BROWSER_UI_COLOR_OPEN_ARC_PAGE_TINT_H_
+ 
+ #include "third_party/skia/include/core/SkColor.h"
+-#include "ui/gfx/color_utils.h"
+ 
+ namespace open_arc {
+ 
+@@ -14,18 +13,10 @@ namespace open_arc {
+ // page, with its icons and text mixed from it toward white or black, in the
+ // proportions measured in Dia.
+ struct PageTint {
+-  explicit PageTint(SkColor page) : background(page) {
+-    const bool dark = color_utils::IsDark(page);
+-    const SkColor ink = dark ? SK_ColorWHITE : SK_ColorBLACK;
+-    auto mix = [&](float amount) {
+-      return color_utils::AlphaBlend(ink, page, amount);
+-    };
+-    separator = mix(0.035f);
+-    icon = mix(0.8f);
+-    icon_inactive = mix(0.4f);
+-    text = mix(0.8f);
+-    text_dimmed = mix(0.3f);
+-  }
++  explicit PageTint(SkColor page);
++  PageTint(const PageTint&);
++  PageTint& operator=(const PageTint&);
++  ~PageTint();
+ 
+   SkColor background;
+   SkColor separator;
+@@ -33,6 +24,18 @@ struct PageTint {
+   SkColor icon_inactive;
+   SkColor text;
+   SkColor text_dimmed;
++  // Hovered, Dia's address turns into a field, with its icons, their hover
++  // squares and the search engine chip's rim mixed from it.
++  SkColor field;
++  SkColor field_icon;
++  SkColor field_hover;
++  SkColor field_rim;
++
++  // The address's text over `background`, the toolbar or the hovered field,
++  // and its dimmed text after the site. Dia draws them fainter on a dark
++  // toolbar than its other text.
++  static SkColor AddressText(SkColor background);
++  static SkColor AddressTextDimmed(SkColor background);
+ };
+ 
+ }  // namespace open_arc
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+index 7a58c85288..c790a0b35a 100644
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -70,7 +70,9 @@ int GetLayoutConstant(LayoutConstant constant) {
+     case LayoutConstant::kLocationBarPageInfoIconDangerousTrailingPadding:
+       return 10;
+     case LayoutConstant::kLocationBarLeadingDecorationEdgePadding:
+-      return 5;
++      // Open Arc: 6 more for the location bar's earlier start; see
++      // OpenArcLocationBarMargins().
++      return 11;
+     case LayoutConstant::kLocationBarLeadingDecorationInnerPadding:
+       return 8;
+     case LayoutConstant::kLocationBarInputIconIndent:
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index d9e8757043..5451f52498 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -107,8 +107,20 @@ source_set("impl") {
+     ]
+     if (is_mac) {
+       sources += [
++        "../open_arc/address_actions.cc",
++        "../open_arc/address_actions.h",
++        "../open_arc/menu_icon.cc",
++        "../open_arc/menu_icon.h",
++        "../open_arc/menu_popup_mac.h",
++        "../open_arc/menu_popup_mac.mm",
++        "../open_arc/share_services_mac.h",
++        "../open_arc/share_services_mac.mm",
++        "../open_arc/site_menu.cc",
++        "../open_arc/site_menu.h",
+         "../open_arc/symbol_image_mac.h",
+         "../open_arc/symbol_image_mac.mm",
++        "../open_arc/toolbar_tooltip.cc",
++        "../open_arc/toolbar_tooltip.h",
+       ]
+     }
+ 
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index b776e0685a..7d868967d4 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -166,6 +166,7 @@
+ #include "ui/views/widget/widget.h"
+ 
+ #if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/views/open_arc/address_actions.h"
+ #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
+ #include "chrome/browser/web_applications/web_app_tab_helper.h"
+ #endif
+@@ -508,6 +509,16 @@ void LocationBarView::Init() {
+ 
+   // Added last so it paints over the omnibox.
+   breadcrumb_ = AddChildView(std::make_unique<open_arc::LocationBreadcrumb>());
++#if BUILDFLAG(IS_MAC)
++  if (!is_popup_mode_) {
++    address_actions_ = AddChildView(std::make_unique<open_arc::AddressActions>(
++        browser_, base::BindRepeating(&LocationBarView::UpdateOpenArcField,
++                                      base::Unretained(this))));
++    address_actions_->SetVisible(false);
++    // Keep hovering while the pointer is over the field's icons.
++    SetNotifyEnterExitOnChild(true);
++  }
++#endif
+ 
+   // Initialize the location entry. We do this to avoid a black flash which is
+   // visible when the location entry has just been initialized.
+@@ -1013,6 +1024,11 @@ void LocationBarView::Layout(PassKey) {
+   if (breadcrumb_->GetVisible()) {
+     breadcrumb_->SetBounds(0, 0, omnibox_view_->bounds().right(), height());
+   }
++  if (address_actions_ && address_actions_->GetVisible()) {
++    const int actions_width = address_actions_->GetPreferredSize().width();
++    address_actions_->SetBounds(width() - actions_width, 0, actions_width,
++                                height());
++  }
+ 
+   LayoutSuperclass<View>(this);
+ }
+@@ -1439,8 +1455,25 @@ void LocationBarView::RefreshBackground() {
+     border_color = color_provider->GetColor(kColorLocationBarBorderOnMismatch);
+   }
+ 
++  // Open Arc: Dia's idle address hovers as a 30-point field with corners of
++  // 7, which the breadcrumb continues behind its text.
++  constexpr int kOpenArcFieldHeight = 30;
++  constexpr float kOpenArcFieldRadius = 7;
++  const bool open_arc_field = address_actions_ && !is_caret_visible &&
++                              !input_in_progress && !high_contrast;
++  if (breadcrumb_) {
++    breadcrumb_->SetField(open_arc_field && opacity > 0
++                              ? std::optional<SkColor>(background_color_)
++                              : std::nullopt,
++                          kOpenArcFieldHeight, kOpenArcFieldRadius);
++  }
++
+   if (is_popup_mode_) {
+     SetBackground(views::CreateSolidBackground(background_color_));
++  } else if (open_arc_field) {
++    SetBackground(views::CreateRoundedRectBackground(
++        background_color_, gfx::RoundedCornersF(kOpenArcFieldRadius),
++        gfx::Insets::VH((height() - kOpenArcFieldHeight) / 2, 0)));
+   } else {
+     SetBackground(CreateRoundRectBackground(
+         background_color_, border_color, size(),
+@@ -2195,6 +2228,26 @@ void LocationBarView::UpdateOpenArcBreadcrumb() {
+       !omnibox_view_->HasFocus() &&
+       !GetOmniboxController()->edit_model()->user_input_in_progress();
+   breadcrumb_->SetVisible(idle && breadcrumb_->ShouldShow());
++  UpdateOpenArcField();
++}
++
++void LocationBarView::UpdateOpenArcField() {
++  if (!address_actions_) {
++    return;
++  }
++  const bool menu_showing = address_actions_->IsMenuShowing();
++  const bool show =
++      breadcrumb_->GetVisible() && (open_arc_hovered_ || menu_showing);
++  if (show) {
++    hover_animation_.Show();
++    address_actions_->Refresh(std::nullopt);
++  } else if (!open_arc_hovered_) {
++    hover_animation_.Hide();
++  }
++  if (address_actions_->GetVisible() != show) {
++    address_actions_->SetVisible(show);
++    InvalidateLayout();
++  }
+ }
+ 
+ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+@@ -2203,6 +2256,13 @@ bool LocationBarView::IsFullWebUiOmniboxReady() const {
+ }
+ 
+ void LocationBarView::OnOmniboxHovered(bool is_hovering) {
++  if (address_actions_) {
++    // The omnibox reports leaving as the pointer moves on to the field's
++    // icons, so go by the whole location bar.
++    open_arc_hovered_ = is_hovering || IsMouseHovered();
++    UpdateOpenArcField();
++    return;
++  }
+   if (is_hovering) {
+     // Only show the hover animation when omnibox is in unfocused steady state.
+     if (!omnibox_view_->HasFocus()) {
+@@ -2532,7 +2592,6 @@ void LocationBarView::OnAppShimChanged(const webapps::AppId& app_id) {
+ }
+ #endif
+ 
+-
+ BEGIN_METADATA(LocationBarView)
+ ADD_READONLY_PROPERTY_METADATA(int, BorderRadius)
+ ADD_READONLY_PROPERTY_METADATA(gfx::Point, OmniboxViewOrigin)
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index 3163e51f8a..b3ece9893b 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -69,6 +69,7 @@ class SelectedKeywordView;
+ class PrefChangeRegistrar;
+ 
+ namespace open_arc {
++class AddressActions;
+ class LocationBreadcrumb;
+ }  // namespace open_arc
+ 
+@@ -283,6 +284,9 @@ class LocationBarView
+   void OnOmniboxBlurred();
+   // Open Arc: shows "site / title" over the omnibox while it's idle.
+   void UpdateOpenArcBreadcrumb();
++  // Open Arc: shows Dia's address field, with its icons, while the idle
++  // location bar is hovered or its Site menu is open.
++  void UpdateOpenArcField();
+   // Returns true if Full WebUI Omnibox is enabled and ready to handle focus.
+   bool IsFullWebUiOmniboxReady() const;
+   // Returns whether the toolbar containing this location bar is visible.
+@@ -584,6 +588,8 @@ class LocationBarView
+   // search icon, EV HTTPS bubble, etc.
+   raw_ptr<LocationIconView> location_icon_view_ = nullptr;
+   raw_ptr<open_arc::LocationBreadcrumb> breadcrumb_ = nullptr;
++  raw_ptr<open_arc::AddressActions> address_actions_ = nullptr;
++  bool open_arc_hovered_ = false;
+ 
+   // Views to show inline autocompletion when an IME is active.  In this case,
+   // we shouldn't change the text or selection inside the OmniboxView itself,
+@@ -605,7 +611,6 @@ class LocationBarView
+   // Shown if the user has selected a keyword.
+   raw_ptr<SelectedKeywordView> selected_keyword_view_ = nullptr;
+ 
+-
+   // The content setting views.
+   ContentSettingViews content_setting_views_;
+ 
+diff --git a/chrome/browser/ui/views/open_arc/address_actions.cc b/chrome/browser/ui/views/open_arc/address_actions.cc
+new file mode 100644
+index 0000000000..9165c57960
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/address_actions.cc
+@@ -0,0 +1,221 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/address_actions.h"
++
++#include <cmath>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/containers/adapters.h"
++#include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/open_arc/site_menu.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/browser/ui/views/open_arc/toolbar_tooltip.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's address field, in points: icons 26.25 apart, the last
++// centered 15.25 in from the field's right edge, each with a 22-point hover
++// square of radius 6.
++constexpr float kIconSpacing = 26.25f;
++constexpr float kLastIconInset = 15.25f;
++constexpr int kHoverSquare = 22;
++constexpr float kHoverRadius = 6;
++constexpr float kIconSize = 13;
++
++}  // namespace
++
++// One icon. Paints a rounded square behind it while hovered.
++// Its tooltip is Dia's, not the system's.
++class AddressActionButton : public views::Button {
++  METADATA_HEADER(AddressActionButton, views::Button)
++
++ public:
++  AddressActionButton(PressedCallback callback,
++                      int tooltip_id,
++                      ToolbarTooltip* tooltip,
++                      std::vector<std::u16string> keys = {})
++      : views::Button(std::move(callback)),
++        tooltip_text_(l10n_util::GetStringUTF16(tooltip_id)),
++        keys_(std::move(keys)),
++        tooltip_(tooltip) {
++    GetViewAccessibility().SetName(tooltip_text_);
++  }
++
++  void SetSymbol(const char* symbol, SkColor color, SkColor hover) {
++    image_ = SymbolImage(symbol, kIconSize, color);
++    hover_color_ = hover;
++    SchedulePaint();
++  }
++
++  // views::Button:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(kHoverSquare, kHoverSquare);
++  }
++
++  void OnMouseEntered(const ui::MouseEvent& event) override {
++    views::Button::OnMouseEntered(event);
++    tooltip_->ShowSoon(this, tooltip_text_, keys_);
++  }
++
++  void OnMouseExited(const ui::MouseEvent& event) override {
++    views::Button::OnMouseExited(event);
++    tooltip_->Hide();
++  }
++
++  bool OnMousePressed(const ui::MouseEvent& event) override {
++    tooltip_->Hide();
++    return views::Button::OnMousePressed(event);
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setColor(hover_color_);
++      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kHoverRadius, flags);
++    }
++    canvas->DrawImageInt(image_, (width() - image_.width()) / 2,
++                         (height() - image_.height()) / 2);
++  }
++
++ private:
++  const std::u16string tooltip_text_;
++  const std::vector<std::u16string> keys_;
++  const raw_ptr<ToolbarTooltip> tooltip_;
++  gfx::ImageSkia image_;
++  SkColor hover_color_ = SK_ColorTRANSPARENT;
++};
++
++BEGIN_METADATA(AddressActionButton)
++END_METADATA
++
++AddressActions::AddressActions(BrowserWindowInterface* browser,
++                               base::RepeatingClosure on_menu_closed)
++    : browser_(browser), on_menu_closed_(std::move(on_menu_closed)) {
++  bookmark_ = AddChildView(std::make_unique<AddressActionButton>(
++      base::BindRepeating(&AddressActions::Bookmark, base::Unretained(this)),
++      IDS_OPEN_ARC_BOOKMARK_THIS_PAGE, &tooltip_,
++      std::vector<std::u16string>{u"\u2318", u"D"}));
++  split_ = AddChildView(std::make_unique<AddressActionButton>(
++      base::BindRepeating(&AddressActions::Split, base::Unretained(this)),
++      IDS_OPEN_ARC_SPLIT_TABS, &tooltip_));
++  site_menu_ = AddChildView(std::make_unique<AddressActionButton>(
++      base::BindRepeating(&AddressActions::ShowSiteMenu,
++                          base::Unretained(this)),
++      IDS_OPEN_ARC_SITE_MENU, &tooltip_));
++  // Fill the bookmark icon as soon as the page is bookmarked.
++  if (bookmarks::BookmarkModel* const model =
++          BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile())) {
++    bookmarks_observation_.Observe(model);
++  }
++}
++
++AddressActions::~AddressActions() {
++  // The buttons point to the tooltip, so go before it.
++  bookmark_ = split_ = site_menu_ = nullptr;
++  RemoveAllChildViews();
++}
++
++void AddressActions::Refresh(std::optional<PageTint> tint) {
++  tint_ = tint;
++  if (!GetColorProvider()) {
++    return;
++  }
++  const PageTint colors =
++      tint_.value_or(PageTint(GetColorProvider()->GetColor(kColorToolbar)));
++  bool bookmarked = false;
++  if (content::WebContents* const contents =
++          browser_->GetTabStripModel()->GetActiveWebContents()) {
++    bookmarks::BookmarkModel* const model =
++        BookmarkModelFactory::GetForBrowserContext(
++            contents->GetBrowserContext());
++    bookmarked = model && model->IsBookmarked(contents->GetLastCommittedURL());
++  }
++  bookmark_->SetSymbol(bookmarked ? "bookmark.fill" : "bookmark",
++                       colors.field_icon, colors.field_hover);
++  split_->SetSymbol("rectangle.split.2x1", colors.field_icon,
++                    colors.field_hover);
++  site_menu_->SetSymbol("slider.horizontal.3", colors.field_icon,
++                        colors.field_hover);
++}
++
++gfx::Size AddressActions::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  const int count = children().size();
++  return gfx::Size(std::ceil(kLastIconInset + kHoverSquare / 2.f +
++                             kIconSpacing * (count - 1)),
++                   kHoverSquare);
++}
++
++void AddressActions::Layout(PassKey) {
++  // Right to left, each centered on its measured spot.
++  float center = width() - kLastIconInset;
++  for (views::View* child : base::Reversed(children())) {
++    child->SetBounds(std::round(center - kHoverSquare / 2.f),
++                     (height() - kHoverSquare) / 2, kHoverSquare, kHoverSquare);
++    center -= kIconSpacing;
++  }
++}
++
++void AddressActions::OnThemeChanged() {
++  views::View::OnThemeChanged();
++  Refresh(tint_);
++}
++
++void AddressActions::BookmarkModelChanged() {
++  Refresh(tint_);
++}
++
++void AddressActions::Bookmark() {
++  chrome::ExecuteCommand(browser_, IDC_BOOKMARK_THIS_TAB);
++}
++
++void AddressActions::Split() {
++  chrome::ExecuteCommand(browser_, IDC_NEW_SPLIT_TAB);
++}
++
++void AddressActions::ShowSiteMenu() {
++  menu_showing_ = true;
++  // Like Dia's, the menu hangs from the hover square's bottom left corner.
++  // (The system places it a point to the right of where it's asked to.)
++  const gfx::Rect square = site_menu_->GetBoundsInScreen();
++  open_arc::ShowSiteMenu(browser_, GetWidget(),
++                         square.bottom_left() - gfx::Vector2d(1, 0),
++                         base::BindOnce(&AddressActions::OnSiteMenuClosed,
++                                        weak_factory_.GetWeakPtr()));
++}
++
++void AddressActions::OnSiteMenuClosed() {
++  menu_showing_ = false;
++  on_menu_closed_.Run();
++}
++
++BEGIN_METADATA(AddressActions)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/address_actions.h b/chrome/browser/ui/views/open_arc/address_actions.h
+new file mode 100644
+index 0000000000..e041ec0c0e
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/address_actions.h
+@@ -0,0 +1,80 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_ADDRESS_ACTIONS_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_ADDRESS_ACTIONS_H_
++
++#include <optional>
++
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/ui/color/open_arc_page_tint.h"
++#include "chrome/browser/ui/views/open_arc/toolbar_tooltip.h"
++#include "components/bookmarks/browser/base_bookmark_model_observer.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/view.h"
++
++class BrowserWindowInterface;
++
++namespace open_arc {
++
++class AddressActionButton;
++
++// The icons Dia shows at the right of the address field while it's hovered:
++// Bookmark this page, Split tabs and the Site menu. (Dia's fourth, for its AI
++// history search, is left out.)
++class AddressActions : public views::View,
++                       public bookmarks::BaseBookmarkModelObserver {
++  METADATA_HEADER(AddressActions, views::View)
++
++ public:
++  // `on_menu_closed` runs when the Site menu closes, so the field can hide
++  // if the pointer has left it.
++  AddressActions(BrowserWindowInterface* browser,
++                 base::RepeatingClosure on_menu_closed);
++  AddressActions(const AddressActions&) = delete;
++  AddressActions& operator=(const AddressActions&) = delete;
++  ~AddressActions() override;
++
++  // Colors the icons after `tint`, or the toolbar if unset, and fills the
++  // bookmark icon if the page is bookmarked.
++  void Refresh(std::optional<PageTint> tint);
++
++  bool IsMenuShowing() const { return menu_showing_; }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void Layout(PassKey) override;
++  void OnThemeChanged() override;
++
++  // bookmarks::BaseBookmarkModelObserver:
++  void BookmarkModelChanged() override;
++
++ private:
++  void Bookmark();
++  void Split();
++  void ShowSiteMenu();
++  void OnSiteMenuClosed();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  base::RepeatingClosure on_menu_closed_;
++  std::optional<PageTint> tint_;
++  bool menu_showing_ = false;
++  ToolbarTooltip tooltip_;
++  base::ScopedObservation<bookmarks::BookmarkModel,
++                          bookmarks::BaseBookmarkModelObserver>
++      bookmarks_observation_{this};
++  raw_ptr<AddressActionButton> bookmark_;
++  raw_ptr<AddressActionButton> split_;
++  raw_ptr<AddressActionButton> site_menu_;
++  base::WeakPtrFactory<AddressActions> weak_factory_{this};
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_ADDRESS_ACTIONS_H_
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 25932b981a..c96b97c97d 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -5,9 +5,11 @@
+ #include "chrome/browser/ui/views/open_arc/location_breadcrumb.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ 
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
++#include "cc/paint/paint_flags.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -21,6 +23,8 @@
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/scoped_canvas.h"
+ #include "ui/gfx/text_elider.h"
+ #include "ui/gfx/text_utils.h"
+ #include "url/gurl.h"
+@@ -33,9 +37,6 @@ namespace open_arc {
+ 
+ namespace {
+ 
+-// The text starts this far in from the location bar's leading edge.
+-constexpr int kLeadingPadding = 2;
+-
+ constexpr char16_t kSeparator[] = u" / ";
+ // Dia sets a search engine's name a hair further in, and spaces the slash
+ // after it wider.
+@@ -44,6 +45,18 @@ constexpr char16_t kSearchSeparator[] = u" \u2009\u200A/\u2009\u200A ";
+ 
+ #if BUILDFLAG(IS_MAC)
+ constexpr float kFontSize = 13;
++
++// Dia's search engine chip in the hovered field, in points: inset 2 from the
++// field, its rim rounded by 6, its text 1 further in than the address's,
++// its chevron 8 high, 1.5 past the text and 3 from the rim, and the search
++// 3 on (its glyphs start 1.5 further).
++constexpr float kChipInset = 2;
++constexpr float kChipRadius = 6;
++constexpr int kChipTextOffset = 1;
++constexpr float kChevronSize = 9;
++constexpr float kChevronLeadingGap = 1.5f;
++constexpr float kChevronTrailingGap = 3;
++constexpr float kChipTermsGap = 3;
+ #endif
+ 
+ std::u16string SiteForUrl(const GURL& url) {
+@@ -73,25 +86,91 @@ void LocationBreadcrumb::SetTint(std::optional<PageTint> tint) {
+   SchedulePaint();
+ }
+ 
++void LocationBreadcrumb::SetField(std::optional<SkColor> color,
++                                  int field_height,
++                                  float radius) {
++  if (field_color_ == color && field_height_ == field_height &&
++      field_radius_ == radius) {
++    return;
++  }
++  field_color_ = color;
++  field_height_ = field_height;
++  field_radius_ = radius;
++  SchedulePaint();
++}
++
+ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+   const ui::ColorProvider* colors = GetColorProvider();
+   canvas->DrawColor(tint_ ? tint_->background
+                           : colors->GetColor(kColorLocationBarBackground));
++  if (field_color_) {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(*field_color_);
++    canvas->DrawRoundRect(gfx::RectF(0, (height() - field_height_) / 2.f,
++                                     width() + field_radius_, field_height_),
++                          field_radius_, flags);
++  }
+ 
+   gfx::Rect bounds = GetContentsBounds();
+-  bounds.Inset(gfx::Insets::TLBR(0, kLeadingPadding, 0, 0));
+-  const SkColor site_color =
+-      tint_ ? tint_->text : colors->GetColor(kColorOmniboxText);
+-  const SkColor tail_color =
+-      tint_ ? tint_->text_dimmed : colors->GetColor(kColorOmniboxTextDimmed);
++  bounds.Inset(gfx::Insets::TLBR(0, kTextInset, 0, 0));
++  const SkColor background = field_color_.value_or(
++      tint_ ? tint_->background
++            : colors->GetColor(kColorLocationBarBackground));
++  const SkColor site_color = PageTint::AddressText(background);
++  const SkColor tail_color = PageTint::AddressTextDimmed(background);
+ 
+ #if BUILDFLAG(IS_MAC)
++  auto draw_text = [&](const gfx::ImageSkia& text, int x) {
++    canvas->DrawImageInt(
++        text, x, bounds.y() + (bounds.height() - text.height() + 1) / 2);
++  };
+   // Dia draws the address with AppKit, which sets text slightly tighter than
+   // Chromium does; drawing it the same way gives the same widths.
+-  const gfx::ImageSkia text = TextImage(
+-      {{site_, site_color}, {tail_, tail_color}}, kFontSize, bounds.width());
+-  canvas->DrawImageInt(text, bounds.x(),
+-                       bounds.y() + (bounds.height() - text.height() + 1) / 2);
++  if (!field_color_) {
++    draw_text(TextImage({{site_, site_color}, {tail_, tail_color}}, kFontSize,
++                        bounds.width()),
++              bounds.x());
++    return;
++  }
++  if (search_engine_.empty()) {
++    // Hovered, the address reads as the URL: site, then path and query.
++    draw_text(TextImage({{site_for_url_, site_color}, {url_tail_, tail_color}},
++                        kFontSize, bounds.width()),
++              bounds.x());
++    return;
++  }
++  // On a results page, the engine sits in a chip with a chevron, and the
++  // search follows.
++  const gfx::ImageSkia engine =
++      TextImage({{search_engine_, site_color}}, kFontSize, bounds.width());
++  const gfx::ImageSkia chevron =
++      SymbolImage("chevron.up.chevron.down", kChevronSize, tail_color);
++  const int engine_x = bounds.x() + kChipTextOffset;
++  draw_text(engine, engine_x);
++  const float chevron_x = engine_x + engine.width() + kChevronLeadingGap;
++  {
++    gfx::ScopedCanvas scoped(canvas);
++    canvas->sk_canvas()->translate(chevron_x,
++                                   (height() - chevron.height()) / 2.f);
++    canvas->DrawImageInt(chevron, 0, 0);
++  }
++  const float chip_right = chevron_x + chevron.width() + kChevronTrailingGap;
++  const float chip_top = (height() - field_height_) / 2.f + kChipInset;
++  cc::PaintFlags rim;
++  rim.setAntiAlias(true);
++  rim.setStyle(cc::PaintFlags::kStroke_Style);
++  rim.setStrokeWidth(1);
++  rim.setColor(tint_ ? tint_->field_rim
++                     : PageTint(colors->GetColor(kColorToolbar)).field_rim);
++  canvas->DrawRoundRect(gfx::RectF(kChipInset + 0.5f, chip_top + 0.5f,
++                                   chip_right - kChipInset - 1,
++                                   field_height_ - 2 * kChipInset - 1),
++                        kChipRadius - 0.5f, rim);
++  const int terms_x = std::round(chip_right + kChipTermsGap);
++  draw_text(TextImage({{search_terms_, tail_color}}, kFontSize,
++                      std::max(0, bounds.right() - terms_x)),
++            terms_x);
+   return;
+ #else
+   const gfx::FontList font_list;
+@@ -126,6 +205,10 @@ void LocationBreadcrumb::TitleWasSet(content::NavigationEntry* entry) {
+ void LocationBreadcrumb::Refresh() {
+   site_.clear();
+   tail_.clear();
++  site_for_url_.clear();
++  url_tail_.clear();
++  search_engine_.clear();
++  search_terms_.clear();
+   is_new_tab_page_ = false;
+   if (content::WebContents* contents = web_contents()) {
+     const GURL& url = contents->GetVisibleURL();
+@@ -148,6 +231,8 @@ void LocationBreadcrumb::Refresh() {
+           !search_terms.empty()) {
+         site_ = kSearchLead + engine->short_name();
+         tail_ = kSearchSeparator + search_terms;
++        search_engine_ = engine->short_name();
++        search_terms_ = search_terms;
+       } else {
+         site_ = SiteForUrl(url);
+         if (url.SchemeIsHTTPOrHTTPS() && url.path() == "/") {
+@@ -163,6 +248,17 @@ void LocationBreadcrumb::Refresh() {
+           }
+         }
+       }
++      site_for_url_ = SiteForUrl(url);
++      if (url.SchemeIsHTTPOrHTTPS()) {
++        std::string path(url.path());
++        if (path.ends_with('/')) {
++          path.pop_back();
++        }
++        url_tail_ = base::UTF8ToUTF16(path);
++        if (url.has_query()) {
++          url_tail_ += u"?" + base::UTF8ToUTF16(url.query());
++        }
++      }
+     }
+   }
+   SchedulePaint();
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index 1c6003a47f..c8c4ee243d 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -23,6 +23,10 @@ class LocationBreadcrumb : public views::View,
+   METADATA_HEADER(LocationBreadcrumb, views::View)
+ 
+  public:
++  // The text starts this far in from the leading edge, leaving room for the
++  // hovered field to start before it.
++  static constexpr int kTextInset = 8;
++
+   LocationBreadcrumb();
+   LocationBreadcrumb(const LocationBreadcrumb&) = delete;
+   LocationBreadcrumb& operator=(const LocationBreadcrumb&) = delete;
+@@ -34,6 +38,13 @@ class LocationBreadcrumb : public views::View,
+   // Paints with `tint`'s colors rather than the toolbar's, if set.
+   void SetTint(std::optional<PageTint> tint);
+ 
++  // Paints the hovered address field behind the text in `color`, or nothing
++  // if unset. Hovered, the text reads as the URL, or on a results page as
++  // the search engine in a chip and then the search. The field is
++  // `field_height` tall, rounded by `radius`, and runs on past this view's
++  // right edge, where the location bar continues it.
++  void SetField(std::optional<SkColor> color, int field_height, float radius);
++
+   // Whether to cover the idle omnibox: with "site / title", or with nothing
+   // on the new tab page, whose own search box stands in for it, as in Dia.
+   bool ShouldShow() const { return !site_.empty() || is_new_tab_page_; }
+@@ -51,8 +62,17 @@ class LocationBreadcrumb : public views::View,
+   std::u16string site_;
+   // Dimmed text after the site: " / title", or a front page's "/?query".
+   std::u16string tail_;
++  // The hovered text: the site and the URL's path and query, or on a results
++  // page the engine and the search.
++  std::u16string site_for_url_;
++  std::u16string url_tail_;
++  std::u16string search_engine_;
++  std::u16string search_terms_;
+   bool is_new_tab_page_ = false;
+   std::optional<PageTint> tint_;
++  std::optional<SkColor> field_color_;
++  int field_height_ = 0;
++  float field_radius_ = 0;
+ };
+ 
+ }  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/menu_icon.cc b/chrome/browser/ui/views/open_arc/menu_icon.cc
+new file mode 100644
+index 0000000000..4087324252
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/menu_icon.cc
+@@ -0,0 +1,63 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/menu_icon.h"
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/image/canvas_image_source.h"
++#include "ui/gfx/image/image_skia.h"
++
++namespace open_arc {
++
++namespace {
++
++// Dia lines its items' text up: every icon sits centered in the same box, and
++// items without one get an empty box.
++// Wider icons are scaled down to fit.
++constexpr int kIconBoxWidth = 15;
++
++class IconBox : public gfx::CanvasImageSource {
++ public:
++  explicit IconBox(gfx::ImageSkia icon)
++      : gfx::CanvasImageSource(
++            gfx::Size(kIconBoxWidth, std::max(13, icon.height()))),
++        icon_(std::move(icon)) {}
++
++  void Draw(gfx::Canvas* canvas) override {
++    if (icon_.isNull()) {
++      return;
++    }
++    const float scale =
++        std::min(1.f, static_cast<float>(kIconBoxWidth) / icon_.width());
++    const int width = std::round(icon_.width() * scale);
++    const int height = std::round(icon_.height() * scale);
++    canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(),
++                         (size().width() - width) / 2,
++                         (size().height() - height) / 2, width, height,
++                         /*filter=*/true);
++  }
++
++ private:
++  const gfx::ImageSkia icon_;
++};
++
++}  // namespace
++
++ui::ImageModel MenuIcon(const char* symbol, float size) {
++  const SkColor color = MenusAreDark() ? SkColorSetA(SK_ColorWHITE, 0xD9)
++                                       : SkColorSetA(SK_ColorBLACK, 0xD9);
++  return MenuIcon(symbol ? SymbolImage(symbol, size, color) : gfx::ImageSkia());
++}
++
++ui::ImageModel MenuIcon(const gfx::ImageSkia& image) {
++  return ui::ImageModel::FromImageSkia(
++      gfx::CanvasImageSource::MakeImageSkia<IconBox>(image));
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/menu_icon.h b/chrome/browser/ui/views/open_arc/menu_icon.h
+new file mode 100644
+index 0000000000..722a255df6
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/menu_icon.h
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_MENU_ICON_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_MENU_ICON_H_
++
++#include "ui/base/models/image_model.h"
++
++namespace gfx {
++class ImageSkia;
++}  // namespace gfx
++
++namespace open_arc {
++
++// An icon for one of Dia's native menus: the SF Symbol `symbol` (none if
++// null) at `size`, tinted like menu text, centered in a box every item
++// shares so their titles line up.
++ui::ImageModel MenuIcon(const char* symbol, float size = 13);
++
++// `image`, centered and if need be scaled down into the same box.
++ui::ImageModel MenuIcon(const gfx::ImageSkia& image);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_MENU_ICON_H_
+diff --git a/chrome/browser/ui/views/open_arc/menu_popup_mac.h b/chrome/browser/ui/views/open_arc/menu_popup_mac.h
+new file mode 100644
+index 0000000000..1c60180804
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/menu_popup_mac.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_MENU_POPUP_MAC_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_MENU_POPUP_MAC_H_
++
++namespace gfx {
++class Point;
++}  // namespace gfx
++
++namespace ui {
++class MenuModel;
++}  // namespace ui
++
++namespace views {
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// Pops up `model` as a native menu with its top left corner at `point`, in
++// screen coordinates, the way a pull-down button's menu opens, and returns
++// once it closes. Unlike a context menu, it opens there even when a click
++// brought it up.
++void PopUpMenuAt(ui::MenuModel* model,
++                 views::Widget* widget,
++                 const gfx::Point& point);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_MENU_POPUP_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/menu_popup_mac.mm b/chrome/browser/ui/views/open_arc/menu_popup_mac.mm
+new file mode 100644
+index 0000000000..3576a276f8
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/menu_popup_mac.mm
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/menu_popup_mac.h"
++
++#import <AppKit/AppKit.h>
++
++#include "components/remote_cocoa/app_shim/menu_controller_cocoa_delegate_impl.h"
++#include "ui/gfx/geometry/point.h"
++#include "ui/gfx/mac/coordinate_conversion.h"
++#include "ui/menus/cocoa/menu_controller.h"
++#include "ui/views/controls/menu/menu_controller_cocoa_delegate_params.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++void PopUpMenuAt(ui::MenuModel* model,
++                 views::Widget* widget,
++                 const gfx::Point& point) {
++  MenuControllerCocoaDelegateImpl* const delegate =
++      [[MenuControllerCocoaDelegateImpl alloc]
++          initWithParams:views::MenuControllerParamsForWidget(widget)];
++  MenuControllerCocoa* const controller =
++      [[MenuControllerCocoa alloc] initWithModel:model
++                                   isContextMenu:NO
++                                        delegate:delegate];
++  NSWindow* const window = widget->GetNativeWindow().GetNativeNSWindow();
++  NSView* const view = widget->GetNativeView().GetNativeNSView();
++  const NSPoint in_window =
++      [window convertPointFromScreen:gfx::ScreenPointToNSPoint(point)];
++  [controller.menu popUpMenuPositioningItem:nil
++                                 atLocation:[view convertPoint:in_window
++                                                      fromView:nil]
++                                     inView:view];
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/share_services_mac.h b/chrome/browser/ui/views/open_arc/share_services_mac.h
+new file mode 100644
+index 0000000000..8c182907c1
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/share_services_mac.h
+@@ -0,0 +1,31 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SHARE_SERVICES_MAC_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SHARE_SERVICES_MAC_H_
++
++#include <string>
++#include <vector>
++
++#include "ui/gfx/image/image_skia.h"
++
++class GURL;
++
++namespace open_arc {
++
++struct ShareService {
++  std::u16string title;
++  gfx::ImageSkia image;
++};
++
++// The macOS sharing services (AirDrop, Mail, Messages, ...) that take a link,
++// in the order the system lists them.
++std::vector<ShareService> GetShareServices();
++
++// Shares `url` with the service at `index` of GetShareServices().
++void ShareWithService(size_t index, const GURL& url);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SHARE_SERVICES_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/share_services_mac.mm b/chrome/browser/ui/views/open_arc/share_services_mac.mm
+new file mode 100644
+index 0000000000..0fda6879d5
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/share_services_mac.mm
+@@ -0,0 +1,51 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/share_services_mac.h"
++
++#import <AppKit/AppKit.h>
++
++#include "base/strings/sys_string_conversions.h"
++#include "net/base/apple/url_conversions.h"
++#include "ui/gfx/image/image_skia_util_mac.h"
++#include "url/gurl.h"
++
++namespace open_arc {
++
++namespace {
++
++NSArray<NSSharingService*>* Services() {
++  // +sharingServicesForItems: is deprecated in macOS 13, but its replacement
++  // only comes as a picker, and Dia lists the services in a submenu. Chrome's
++  // own File > Share menu makes the same call.
++#pragma clang diagnostic push
++#pragma clang diagnostic ignored "-Wdeprecated-declarations"
++  return [NSSharingService
++      sharingServicesForItems:@[ [NSURL URLWithString:@"https://google.com"] ]];
++#pragma clang diagnostic pop
++}
++
++}  // namespace
++
++std::vector<ShareService> GetShareServices() {
++  std::vector<ShareService> services;
++  for (NSSharingService* service in Services()) {
++    NSImage* const image = service.image;
++    services.push_back(
++        {base::SysNSStringToUTF16(service.menuItemTitle),
++         image ? gfx::ImageSkiaFromResizedNSImage(image, NSMakeSize(16, 16))
++               : gfx::ImageSkia()});
++  }
++  return services;
++}
++
++void ShareWithService(size_t index, const GURL& url) {
++  NSArray<NSSharingService*>* const services = Services();
++  if (index >= services.count) {
++    return;
++  }
++  [services[index] performWithItems:@[ net::NSURLWithGURL(url) ]];
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/site_menu.cc b/chrome/browser/ui/views/open_arc/site_menu.cc
+new file mode 100644
+index 0000000000..c5cc0b911b
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/site_menu.cc
+@@ -0,0 +1,260 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/site_menu.h"
++
++#include <utility>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/task/sequenced_task_runner.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ssl/chrome_security_state_util.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/open_arc/menu_icon.h"
++#include "chrome/browser/ui/views/open_arc/menu_popup_mac.h"
++#include "chrome/browser/ui/views/open_arc/share_services_mac.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
++#include "components/content_settings/core/common/content_settings.h"
++#include "components/content_settings/core/common/content_settings_types.h"
++#include "components/security_state/core/security_state.h"
++#include "content/public/browser/browsing_data_filter_builder.h"
++#include "content/public/browser/browsing_data_remover.h"
++#include "content/public/browser/navigation_controller.h"
++#include "content/public/browser/web_contents.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
++#include "ui/gfx/geometry/point.h"
++#include "ui/menus/simple_menu_model.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace open_arc {
++
++namespace {
++
++// The Site menu's icons are a little smaller than Dia's other menus'.
++constexpr float kIconSize = 12;
++
++enum Command {
++  kCopyLink = 1,
++  kBlockAds,
++  kAutoPictureInPicture,
++  kClearCache,
++  kClearCookies,
++  kAdvancedSettings,
++  kConnection,
++  // The sharing services follow, in the order the system lists them.
++  kFirstShare = 1000,
++};
++
++// The Site menu. Deletes itself once closed.
++class SiteMenu : public ui::SimpleMenuModel::Delegate {
++ public:
++  SiteMenu(BrowserWindowInterface* browser, base::OnceClosure on_closed)
++      : browser_(browser->GetWeakPtr()),
++        on_closed_(std::move(on_closed)),
++        model_(this),
++        share_(this),
++        settings_(this) {
++    content::WebContents* const contents = WebContents();
++    url_ = contents->GetLastCommittedURL();
++
++    for (const ShareService& service : GetShareServices()) {
++      const int command = kFirstShare + share_count_++;
++      share_.AddItem(command, service.title);
++      share_.SetIcon(share_.GetIndexOfCommandId(command).value(),
++                     ui::ImageModel::FromImageSkia(service.image));
++    }
++    model_.AddSubMenuWithStringIdAndIcon(
++        0, IDS_OPEN_ARC_SITE_SHARE_MAC, &share_,
++        MenuIcon("square.and.arrow.up", kIconSize));
++    AddItem(kCopyLink, IDS_OPEN_ARC_COPY_LINK, "link");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    AddCheckItem(kBlockAds, IDS_OPEN_ARC_BLOCK_ADS_MAC, "hand.raised");
++    AddCheckItem(kAutoPictureInPicture, IDS_OPEN_ARC_AUTO_PIP_MAC,
++                 "rectangle.inset.topleft.filled");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    settings_.AddItemWithStringId(kClearCache, IDS_OPEN_ARC_CLEAR_CACHE_MAC);
++    settings_.AddItemWithStringId(kClearCookies,
++                                  IDS_OPEN_ARC_CLEAR_COOKIES_MAC);
++    settings_.AddSeparator(ui::NORMAL_SEPARATOR);
++    settings_.AddItemWithStringId(kAdvancedSettings,
++                                  IDS_OPEN_ARC_ADVANCED_SETTINGS_MAC);
++    model_.AddSubMenuWithStringIdAndIcon(0, IDS_OPEN_ARC_SITE_SETTINGS_MAC,
++                                         &settings_,
++                                         MenuIcon("gearshape", kIconSize));
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    const bool secure = chrome_security_state::GetSecurityLevel(contents) ==
++                        security_state::SECURE;
++    AddItem(kConnection,
++            secure ? IDS_OPEN_ARC_CONNECTION_SECURE_MAC
++                   : IDS_OPEN_ARC_CONNECTION_NOT_SECURE_MAC,
++            secure ? "lock.fill" : "lock.open.fill");
++  }
++
++  void Run(views::Widget* widget, const gfx::Point& point) {
++    PopUpMenuAt(&model_, widget, point);
++    OnMenuClosed();
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  bool IsCommandIdChecked(int command_id) const override {
++    switch (command_id) {
++      case kBlockAds:
++        return GetSetting(ContentSettingsType::ADS) != CONTENT_SETTING_ALLOW;
++      case kAutoPictureInPicture:
++        return GetSetting(ContentSettingsType::AUTO_PICTURE_IN_PICTURE) !=
++               CONTENT_SETTING_BLOCK;
++      default:
++        return false;
++    }
++  }
++
++  bool IsCommandIdEnabled(int command_id) const override {
++    // The connection's security is only stated.
++    return command_id != kConnection;
++  }
++
++  void ExecuteCommand(int command_id, int event_flags) override {
++    // Act once the menu is gone, as Dia does, so nothing it opens lands
++    // beneath it.
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&SiteMenu::Execute, browser_, url_,
++                                  command_id, IsCommandIdChecked(command_id)));
++  }
++
++ private:
++  static void Execute(base::WeakPtr<BrowserWindowInterface> browser,
++                      const GURL& url,
++                      int command_id,
++                      bool checked) {
++    if (!browser) {
++      return;
++    }
++    Profile* const profile = browser->GetProfile();
++    content::WebContents* const contents =
++        browser->GetTabStripModel()->GetActiveWebContents();
++    if (command_id >= kFirstShare) {
++      ShareWithService(command_id - kFirstShare, url);
++      return;
++    }
++    switch (command_id) {
++      case kCopyLink:
++        chrome::ExecuteCommand(browser.get(), IDC_COPY_URL);
++        break;
++      case kBlockAds:
++        // Chromium's own filter for sites that show intrusive ads; Dia's
++        // blocker goes further.
++        SetSetting(profile, url, ContentSettingsType::ADS,
++                   checked ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_BLOCK);
++        if (contents) {
++          contents->GetController().Reload(content::ReloadType::NORMAL, true);
++        }
++        break;
++      case kAutoPictureInPicture:
++        SetSetting(profile, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE,
++                   checked ? CONTENT_SETTING_BLOCK : CONTENT_SETTING_ALLOW);
++        break;
++      case kClearCache:
++        ClearSiteData(profile, url,
++                      content::BrowsingDataRemover::DATA_TYPE_CACHE);
++        break;
++      case kClearCookies:
++        ClearSiteData(profile, url,
++                      content::BrowsingDataRemover::DATA_TYPE_COOKIES);
++        break;
++      case kAdvancedSettings:
++        chrome::ShowSiteSettings(browser.get(), url);
++        break;
++    }
++  }
++
++  static void SetSetting(Profile* profile,
++                         const GURL& url,
++                         ContentSettingsType type,
++                         ContentSetting setting) {
++    HostContentSettingsMapFactory::GetForProfile(profile)
++        ->SetContentSettingDefaultScope(url, GURL(), type, setting);
++  }
++
++  // Clears `data_type` for the site `url` belongs to, subdomains included.
++  static void ClearSiteData(Profile* profile,
++                            const GURL& url,
++                            uint64_t data_type) {
++    auto filter = content::BrowsingDataFilterBuilder::Create(
++        content::BrowsingDataFilterBuilder::Mode::kDelete);
++    const std::string domain =
++        net::registry_controlled_domains::GetDomainAndRegistry(
++            url, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
++    if (domain.empty()) {
++      filter->AddOrigin(url::Origin::Create(url));
++    } else {
++      filter->AddRegisterableDomain(domain);
++    }
++    profile->GetBrowsingDataRemover()->RemoveWithFilter(
++        base::Time(), base::Time::Max(), data_type,
++        content::BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB,
++        std::move(filter));
++  }
++
++  content::WebContents* WebContents() const {
++    return browser_->GetTabStripModel()->GetActiveWebContents();
++  }
++
++  ContentSetting GetSetting(ContentSettingsType type) const {
++    if (!browser_) {
++      return CONTENT_SETTING_DEFAULT;
++    }
++    return HostContentSettingsMapFactory::GetForProfile(browser_->GetProfile())
++        ->GetContentSetting(url_, url_, type);
++  }
++
++  void AddItem(int command, int string_id, const char* symbol) {
++    model_.AddItemWithStringIdAndIcon(command, string_id,
++                                      MenuIcon(symbol, kIconSize));
++  }
++
++  void AddCheckItem(int command, int string_id, const char* symbol) {
++    model_.AddCheckItemWithStringId(command, string_id);
++    model_.SetIcon(model_.GetIndexOfCommandId(command).value(),
++                   MenuIcon(symbol, kIconSize));
++  }
++
++  void OnMenuClosed() {
++    if (on_closed_) {
++      std::move(on_closed_).Run();
++    }
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
++  }
++
++  base::WeakPtr<BrowserWindowInterface> browser_;
++  base::OnceClosure on_closed_;
++  GURL url_;
++  ui::SimpleMenuModel model_;
++  ui::SimpleMenuModel share_;
++  ui::SimpleMenuModel settings_;
++  int share_count_ = 0;
++};
++
++}  // namespace
++
++void ShowSiteMenu(BrowserWindowInterface* browser,
++                  views::Widget* widget,
++                  const gfx::Point& point,
++                  base::OnceClosure on_closed) {
++  if (!browser->GetTabStripModel()->GetActiveWebContents()) {
++    return;
++  }
++  (new SiteMenu(browser, std::move(on_closed)))->Run(widget, point);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/site_menu.h b/chrome/browser/ui/views/open_arc/site_menu.h
+new file mode 100644
+index 0000000000..689e1637c8
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/site_menu.h
+@@ -0,0 +1,33 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SITE_MENU_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SITE_MENU_H_
++
++#include "base/functional/callback_forward.h"
++
++class BrowserWindowInterface;
++
++namespace gfx {
++class Point;
++}  // namespace gfx
++
++namespace views {
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// Opens Dia's Site menu for the active tab with its top left corner at
++// `point`, in screen coordinates: Share, Copy Link, per-site ad blocking and
++// automatic picture-in-picture, Site Settings and the connection's security.
++// `on_closed` runs once the menu closes.
++void ShowSiteMenu(BrowserWindowInterface* browser,
++                  views::Widget* widget,
++                  const gfx::Point& point,
++                  base::OnceClosure on_closed);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SITE_MENU_H_
+diff --git a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+index 766aaa0965..31b1d25ef4 100644
+--- a/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
++++ b/chrome/browser/ui/views/open_arc/split_pane_toolbar.cc
+@@ -55,7 +55,7 @@ constexpr float kTextStart = 154.7f;
+ // The close button's center is this far from the trailing edge.
+ constexpr float kCloseCenterInset = 20.5f;
+ 
+-// LocationBreadcrumb draws its text this far in.
++// The gap between the breadcrumb and the close button.
+ constexpr int kBreadcrumbPadding = 2;
+ 
+ // The page card's corner radius, as in ShadowOverlayView.
+@@ -84,9 +84,8 @@ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+     icons_.emplace_back(added, raw_ref(icon));
+     return added;
+   };
+-  sidebar_button_ =
+-      add_button(kOpenArcSidebarIcon, IDS_COLLAPSE_VERTICAL_TABS,
+-                 &SplitPaneToolbar::ToggleSidebar);
++  sidebar_button_ = add_button(kOpenArcSidebarIcon, IDS_COLLAPSE_VERTICAL_TABS,
++                               &SplitPaneToolbar::ToggleSidebar);
+   // The collapse action's tooltip includes its shortcut.
+   if (actions::ActionItem* const action =
+           actions::ActionManager::Get().FindAction(
+@@ -95,8 +94,8 @@ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+                   ->root_action_item())) {
+     sidebar_button_->SetTooltipText(std::u16string(action->GetTooltipText()));
+   }
+-  back_button_ = add_button(kOpenArcBackIcon, IDS_TOOLTIP_BACK,
+-                            &SplitPaneToolbar::GoBack);
++  back_button_ =
++      add_button(kOpenArcBackIcon, IDS_TOOLTIP_BACK, &SplitPaneToolbar::GoBack);
+   forward_button_ = add_button(kOpenArcForwardIcon, IDS_TOOLTIP_FORWARD,
+                                &SplitPaneToolbar::GoForward);
+   reload_button_ = add_button(kOpenArcReloadIcon, IDS_TOOLTIP_RELOAD,
+@@ -105,19 +104,16 @@ SplitPaneToolbar::SplitPaneToolbar(BrowserView* browser_view,
+   close_button_ = add_button(kOpenArcCloseIcon, IDS_SPLIT_TAB_CLOSE,
+                              &SplitPaneToolbar::Close);
+ 
+-  page_color_sampler_ =
+-      std::make_unique<PageColorSampler>(base::BindRepeating(
+-          &SplitPaneToolbar::OnPageColorChanged, base::Unretained(this)));
++  page_color_sampler_ = std::make_unique<PageColorSampler>(base::BindRepeating(
++      &SplitPaneToolbar::OnPageColorChanged, base::Unretained(this)));
+   OnPageColorChanged();
+ 
+   web_contents_attached_subscription_ =
+-      web_view->AddWebContentsAttachedCallback(
+-          base::BindRepeating(&SplitPaneToolbar::OnWebViewContentsChanged,
+-                              base::Unretained(this)));
++      web_view->AddWebContentsAttachedCallback(base::BindRepeating(
++          &SplitPaneToolbar::OnWebViewContentsChanged, base::Unretained(this)));
+   web_contents_detached_subscription_ =
+-      web_view->AddWebContentsDetachedCallback(
+-          base::BindRepeating(&SplitPaneToolbar::OnWebViewContentsChanged,
+-                              base::Unretained(this)));
++      web_view->AddWebContentsDetachedCallback(base::BindRepeating(
++          &SplitPaneToolbar::OnWebViewContentsChanged, base::Unretained(this)));
+   OnWebViewContentsChanged(web_view);
+ }
+ 
+@@ -152,11 +148,11 @@ void SplitPaneToolbar::Layout(PassKey) {
+ 
+   const float text_start =
+       kTextStart - (is_leading_ ? 0 : kSlotCenters[1] - kSlotCenters[0]);
+-  const int breadcrumb_x = std::lround(text_start) - kBreadcrumbPadding;
++  const int breadcrumb_x =
++      std::lround(text_start) - LocationBreadcrumb::kTextInset;
+   const int breadcrumb_right = close_button_->x() - kBreadcrumbPadding;
+-  breadcrumb_->SetBounds(breadcrumb_x, 0,
+-                         std::max(0, breadcrumb_right - breadcrumb_x),
+-                         height());
++  breadcrumb_->SetBounds(
++      breadcrumb_x, 0, std::max(0, breadcrumb_right - breadcrumb_x), height());
+ }
+ 
+ bool SplitPaneToolbar::OnMousePressed(const ui::MouseEvent& event) {
+@@ -209,7 +205,8 @@ void SplitPaneToolbar::OnPaintBackground(gfx::Canvas* canvas) {
+   }
+   // The toolbar is the top of its side's card, so round its top corners.
+   const SkScalar radius = kCardCornerRadius;
+-  const SkVector radii[4] = {{radius, radius}, {radius, radius}, {0, 0}, {0, 0}};
++  const SkVector radii[4] = {
++      {radius, radius}, {radius, radius}, {0, 0}, {0, 0}};
+   SkRRect rrect;
+   rrect.setRectRadii(gfx::RectToSkRect(GetLocalBounds()), radii);
+   cc::PaintFlags flags;
+@@ -220,8 +217,7 @@ void SplitPaneToolbar::OnPaintBackground(gfx::Canvas* canvas) {
+ 
+ void SplitPaneToolbar::UpdateButtons() {
+   content::WebContents* const contents = web_contents();
+-  back_button_->SetEnabled(contents &&
+-                           contents->GetController().CanGoBack());
++  back_button_->SetEnabled(contents && contents->GetController().CanGoBack());
+   forward_button_->SetEnabled(contents &&
+                               contents->GetController().CanGoForward());
+ }
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.h b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+index 23c7edd992..cd9e24d62e 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.h
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+@@ -25,13 +25,14 @@ gfx::ImageSkia SymbolImage(
+     gfx::Font::Weight weight = gfx::Font::Weight::NORMAL);
+ 
+ // Draws `runs`, pieces of text each in its own color, as one line in the
+-// system font at `point_size` the way AppKit does, which spaces it a little
+-// tighter than Chromium's own text drawing. Wider than `max_width` and it is
+-// cut short with an ellipsis.
++// system font at `point_size` and `weight` the way AppKit does, which spaces
++// it a little tighter than Chromium's own text drawing. Wider than
++// `max_width` and it is cut short with an ellipsis.
+ gfx::ImageSkia TextImage(
+     const std::vector<std::pair<std::u16string, SkColor>>& runs,
+     float point_size,
+-    int max_width);
++    int max_width,
++    gfx::Font::Weight weight = gfx::Font::Weight::NORMAL);
+ 
+ // The user's accent color, which macOS draws text cursors in.
+ SkColor ControlAccentColor();
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+index 3eea0f1b62..ca46b091ae 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+@@ -67,13 +67,15 @@ NSFontWeight ToNSFontWeight(gfx::Font::Weight weight) {
+ gfx::ImageSkia TextImage(
+     const std::vector<std::pair<std::u16string, SkColor>>& runs,
+     float point_size,
+-    int max_width) {
++    int max_width,
++    gfx::Font::Weight weight) {
+   if (max_width <= 0) {
+     return gfx::ImageSkia();
+   }
+   NSMutableParagraphStyle* const style = [[NSMutableParagraphStyle alloc] init];
+   style.lineBreakMode = NSLineBreakByTruncatingTail;
+-  NSFont* const font = [NSFont systemFontOfSize:point_size];
++  NSFont* const font = [NSFont systemFontOfSize:point_size
++                                         weight:ToNSFontWeight(weight)];
+   NSMutableAttributedString* const string =
+       [[NSMutableAttributedString alloc] init];
+   for (const auto& [text, color] : runs) {
+diff --git a/chrome/browser/ui/views/open_arc/tab_menu.cc b/chrome/browser/ui/views/open_arc/tab_menu.cc
+index da9dedd0a0..cc968c7438 100644
+--- a/chrome/browser/ui/views/open_arc/tab_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_menu.cc
+@@ -4,8 +4,6 @@
+ 
+ #include "chrome/browser/ui/views/open_arc/tab_menu.h"
+ 
+-#include <algorithm>
+-#include <cmath>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -34,8 +32,8 @@
+ #include "chrome/browser/ui/tabs/split_tab_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_utils.h"
++#include "chrome/browser/ui/views/open_arc/menu_icon.h"
+ #include "chrome/browser/ui/views/open_arc/profile_move.h"
+-#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "components/bookmarks/browser/bookmark_node.h"
+@@ -85,39 +83,6 @@ enum Command {
+   kFirstFolder = 3000,
+ };
+ 
+-// Dia's menu icons are SF Symbols about 13 high.
+-constexpr float kIconSize = 13;
+-
+-// Dia lines its items' text up: every icon sits centered in the same box, and
+-// items without one get an empty box.
+-// Wider icons are scaled down to fit.
+-constexpr int kIconBoxWidth = 15;
+-
+-class IconBox : public gfx::CanvasImageSource {
+- public:
+-  explicit IconBox(gfx::ImageSkia icon)
+-      : gfx::CanvasImageSource(
+-            gfx::Size(kIconBoxWidth, std::max<int>(kIconSize, icon.height()))),
+-        icon_(std::move(icon)) {}
+-
+-  void Draw(gfx::Canvas* canvas) override {
+-    if (icon_.isNull()) {
+-      return;
+-    }
+-    const float scale =
+-        std::min(1.f, static_cast<float>(kIconBoxWidth) / icon_.width());
+-    const int width = std::round(icon_.width() * scale);
+-    const int height = std::round(icon_.height() * scale);
+-    canvas->DrawImageInt(icon_, 0, 0, icon_.width(), icon_.height(),
+-                         (size().width() - width) / 2,
+-                         (size().height() - height) / 2, width, height,
+-                         /*filter=*/true);
+-  }
+-
+- private:
+-  const gfx::ImageSkia icon_;
+-};
+-
+ // Move to Profile marks each profile with a dot of its color, 9 across.
+ class ProfileDot : public gfx::CanvasImageSource {
+  public:
+@@ -146,15 +111,7 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+         windows_(this),
+         profiles_(this),
+         folders_(this) {
+-    const SkColor icon_color = MenusAreDark()
+-                                   ? SkColorSetA(SK_ColorWHITE, 0xD9)
+-                                   : SkColorSetA(SK_ColorBLACK, 0xD9);
+-    auto icon = [&](const char* symbol) {
+-      return ui::ImageModel::FromImageSkia(
+-          gfx::CanvasImageSource::MakeImageSkia<IconBox>(
+-              symbol ? SymbolImage(symbol, kIconSize, icon_color)
+-                     : gfx::ImageSkia()));
+-    };
++    auto icon = [](const char* symbol) { return MenuIcon(symbol); };
+     auto add = [&](int command, int string_id, const char* symbol) {
+       model_.AddItemWithStringId(command, string_id);
+       const size_t index = model_.GetIndexOfCommandId(command).value();
+diff --git a/chrome/browser/ui/views/open_arc/toolbar_tooltip.cc b/chrome/browser/ui/views/open_arc/toolbar_tooltip.cc
+new file mode 100644
+index 0000000000..4630702112
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/toolbar_tooltip.cc
+@@ -0,0 +1,172 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/toolbar_tooltip.h"
++
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/views/view.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's tooltips, in points: a 26-point pill with a 1-point
++// rim, rounded by 4, and a half-point line around it; 12.5-point text 8 in
++// from the outer edge; 19-point keycaps rounded by 4, 5 past the text and 3
++// apart, the last 3.5 from the outer edge.
++constexpr float kOuterLine = 0.5f;
++constexpr float kRim = 1;
++constexpr int kHeight = 27;
++constexpr float kRadius = 4;
++constexpr float kFontSize = 12.5f;
++constexpr int kTextLeft = 8;
++constexpr int kKeySize = 19;
++constexpr float kKeyRadius = 4;
++constexpr float kKeyFontSize = 12;
++constexpr int kKeysGap = 5;
++constexpr int kKeySpacing = 3;
++constexpr float kKeysTrailing = 3.5f;
++// The pill hangs from the bottom of the hovered address field, 15 below the
++// icon's center.
++constexpr int kBelowCenter = 15;
++constexpr base::TimeDelta kDelay = base::Milliseconds(500);
++
++struct Colors {
++  SkColor outer_line;
++  SkColor rim;
++  SkColor background;
++  SkColor text;
++  SkColor key;
++  SkColor key_text;
++};
++
++constexpr Colors kDark = {
++    SkColorSetRGB(0x13, 0x13, 0x13), SkColorSetRGB(0x3C, 0x3C, 0x3C),
++    SkColorSetRGB(0x26, 0x26, 0x26), SkColorSetRGB(0xDF, 0xDF, 0xDF),
++    SkColorSetRGB(0x67, 0x67, 0x67), SkColorSetRGB(0xC2, 0xC2, 0xC2)};
++constexpr Colors kLight = {
++    SkColorSetRGB(0xDC, 0xDC, 0xDC), SK_ColorWHITE,
++    SkColorSetRGB(0xF4, 0xF4, 0xF4), SkColorSetRGB(0x24, 0x24, 0x24),
++    SkColorSetRGB(0xDE, 0xDE, 0xDE), SkColorSetRGB(0x59, 0x59, 0x59)};
++
++class TooltipView : public views::View {
++ public:
++  TooltipView(const std::u16string& text,
++              const std::vector<std::u16string>& keys)
++      : colors_(MenusAreDark() ? kDark : kLight),
++        text_(TextImage({{text, colors_.text}}, kFontSize, 1000)) {
++    for (const std::u16string& key : keys) {
++      keys_.push_back(TextImage({{key, colors_.key_text}}, kKeyFontSize, 1000,
++                                gfx::Font::Weight::SEMIBOLD));
++    }
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    float width = kTextLeft + text_.width();
++    if (keys_.empty()) {
++      width += kTextLeft;
++    } else {
++      width += kKeysGap + keys_.size() * (kKeySize + kKeySpacing) -
++               kKeySpacing + kKeysTrailing;
++    }
++    return gfx::Size(std::ceil(width), kHeight);
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    gfx::RectF bounds(GetLocalBounds());
++    float radius = kRadius + kOuterLine;
++    for (const auto [color, inset] : {std::pair(colors_.outer_line, 0.f),
++                                      std::pair(colors_.rim, kOuterLine),
++                                      std::pair(colors_.background, kRim)}) {
++      bounds.Inset(inset);
++      radius -= inset;
++      flags.setColor(color);
++      canvas->DrawRoundRect(bounds, radius, flags);
++    }
++
++    canvas->DrawImageInt(text_, kTextLeft, (height() - text_.height() + 1) / 2);
++    int x = kTextLeft + text_.width() + kKeysGap;
++    const int key_top = (height() - kKeySize) / 2;
++    for (const gfx::ImageSkia& key : keys_) {
++      flags.setColor(colors_.key);
++      canvas->DrawRoundRect(gfx::RectF(x, key_top, kKeySize, kKeySize),
++                            kKeyRadius, flags);
++      canvas->DrawImageInt(key, x + (kKeySize - key.width()) / 2,
++                           key_top + (kKeySize - key.height() + 1) / 2);
++      x += kKeySize + kKeySpacing;
++    }
++  }
++
++ private:
++  const Colors colors_;
++  const gfx::ImageSkia text_;
++  std::vector<gfx::ImageSkia> keys_;
++};
++
++}  // namespace
++
++ToolbarTooltip::ToolbarTooltip() = default;
++
++ToolbarTooltip::~ToolbarTooltip() = default;
++
++void ToolbarTooltip::ShowSoon(views::View* anchor,
++                              std::u16string text,
++                              std::vector<std::u16string> keys) {
++  const bool showing = widget_ && widget_->IsVisible();
++  anchor_ = anchor;
++  text_ = std::move(text);
++  keys_ = std::move(keys);
++  if (showing) {
++    Show();
++    return;
++  }
++  timer_.Start(FROM_HERE, kDelay,
++               base::BindOnce(&ToolbarTooltip::Show, base::Unretained(this)));
++}
++
++void ToolbarTooltip::Hide() {
++  timer_.Stop();
++  anchor_ = nullptr;
++  widget_.reset();
++}
++
++void ToolbarTooltip::Show() {
++  if (!anchor_ || !anchor_->GetWidget()) {
++    return;
++  }
++  auto view = std::make_unique<TooltipView>(text_, keys_);
++  const gfx::Size size = view->GetPreferredSize();
++  const gfx::Rect anchor = anchor_->GetBoundsInScreen();
++  const gfx::Rect bounds(anchor.CenterPoint().x() - size.width() / 2,
++                         anchor.CenterPoint().y() + kBelowCenter, size.width(),
++                         size.height());
++
++  widget_ = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_TOOLTIP);
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
++  params.activatable = views::Widget::InitParams::Activatable::kNo;
++  params.accept_events = false;
++  params.parent = anchor_->GetWidget()->GetNativeView();
++  params.bounds = bounds;
++  params.name = "OpenArcToolbarTooltip";
++  widget_->Init(std::move(params));
++  widget_->SetContentsView(std::move(view));
++  widget_->ShowInactive();
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/toolbar_tooltip.h b/chrome/browser/ui/views/open_arc/toolbar_tooltip.h
+new file mode 100644
+index 0000000000..99f668aaa9
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/toolbar_tooltip.h
+@@ -0,0 +1,51 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TOOLBAR_TOOLTIP_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TOOLBAR_TOOLTIP_H_
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "base/timer/timer.h"
++
++namespace views {
++class View;
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// Dia's tooltip for the icons in its toolbar: a small dark (or light) pill
++// below the hovered field, centered on the icon, with the shortcut, if any,
++// in keycaps after the text.
++class ToolbarTooltip {
++ public:
++  ToolbarTooltip();
++  ToolbarTooltip(const ToolbarTooltip&) = delete;
++  ToolbarTooltip& operator=(const ToolbarTooltip&) = delete;
++  ~ToolbarTooltip();
++
++  // Shows `text` and `keys` for `anchor` once the pointer has rested on it,
++  // or at once if another icon's tooltip is up.
++  void ShowSoon(views::View* anchor,
++                std::u16string text,
++                std::vector<std::u16string> keys);
++  void Hide();
++
++ private:
++  void Show();
++
++  base::OneShotTimer timer_;
++  std::unique_ptr<views::Widget> widget_;
++  raw_ptr<views::View> anchor_ = nullptr;
++  std::u16string text_;
++  std::vector<std::u16string> keys_;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_TOOLBAR_TOOLTIP_H_
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index c4d68ff0d6..eb7daf7fe5 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -195,6 +195,14 @@ DEFINE_UI_CLASS_PROPERTY_KEY(ActionItemEngagedIndicatorStyle,
+ 
+ namespace {
+ 
++// Open Arc: Dia's hovered address field reaches 6 points left of its text,
++// so the location bar starts that much sooner and insets its contents to
++// match.
++gfx::Insets OpenArcLocationBarMargins() {
++  const int margin = GetLayoutConstant(LayoutConstant::kLocationBarMargin);
++  return gfx::Insets::TLBR(0, margin - 6, 0, margin);
++}
++
+ // Gets the display mode for a given browser.
+ ToolbarView::DisplayMode GetDisplayMode(BrowserWindowInterface* browser) {
+   // Checked in this order because even tabbed PWAs use the CUSTOM_TAB
+@@ -1579,8 +1587,6 @@ views::View* ToolbarView::GetDefaultFocusableChild() {
+ void ToolbarView::InitLayout() {
+   // Open Arc: Dia spaces its toolbar buttons 35 apart.
+   const int default_margin = 1;
+-  const int location_bar_margin =
+-      GetLayoutConstant(LayoutConstant::kLocationBarMargin);
+ 
+   // Shift previously flex-able elements' order by `kOrderOffset`.
+   // This will cause them to be the first ones to drop out or shrink to minimum.
+@@ -1614,7 +1620,7 @@ void ToolbarView::InitLayout() {
+     location_bar_view_->SetProperty(views::kFlexBehaviorKey,
+                                     location_bar_flex_rule);
+     location_bar_view_->SetProperty(views::kMarginsKey,
+-                                    gfx::Insets::VH(0, location_bar_margin));
++                                    OpenArcLocationBarMargins());
+   }
+ 
+   if (extensions_container_) {
+@@ -2173,13 +2179,11 @@ void ToolbarView::OnTouchUiChanged() {
+     // code cleaner.
+     const int default_margin =
+         GetLayoutConstant(LayoutConstant::kToolbarElementPadding);
+-    const int location_bar_margin =
+-        GetLayoutConstant(LayoutConstant::kLocationBarMargin);
+     layout_manager_->SetDefault(views::kMarginsKey,
+                                 gfx::Insets::VH(0, default_margin));
+     if (location_bar_view_) {
+       location_bar_view_->SetProperty(views::kMarginsKey,
+-                                      gfx::Insets::VH(0, location_bar_margin));
++                                      OpenArcLocationBarMargins());
+     }
+ 
+     LoadImages();

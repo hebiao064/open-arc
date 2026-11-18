@@ -34,6 +34,7 @@
 | 14 | AI：侧栏对话、⌘E 等 | 不做（2026-11 决定：不要 AI 功能，搜索一律走 Google。工具栏右边的 Chat 按钮照 Dia 画（72×28，圆角 8，蓝色气泡 + 13pt "Chat"，离卡片右边 6、顶边 7，和 Dia 逐像素差 1px 以内），点了打开命令栏，输入内容走 Google 搜索；File > Chat… ⌘E 也一样打开命令栏；侧栏对话、Focus Chat ⌃⌘E、Clean Up Tabs ⌥⌘K、组菜单 Chat With、底部 Chats 图标不加） |
 | 15 | 页内查找（⌘F）：Dia 的浮动查找栏 | 完成（300×32、圆角 10，离网页顶边和右边各 11；放大镜 + "Find in page..." 占位；有文字才出现 "1/2 ↑ ↓ \| ✕"；2pt 蓝色光标；每次打开都是空的，不读写系统查找剪贴板；按钮没有悬停底色；深浅两种模式的颜色都量自 Dia，位置差 1px 以内） |
 | 16 | 右键菜单：网页、链接、选中文字、输入框、图片 | 完成（去掉 Google Lens、阅读模式、二维码；图片用 "Search Google for Image"；Dia 的 "Ask Dia about…" 属于 AI，不做；"Translate to English" 需要 Google API key，Chromium 自己编译的版本没有，暂缺） |
+| 17 | 地址栏悬停：输入框、三个图标、网站菜单 | 完成（悬停时地址变成 30pt 高、圆角 7 的输入框，比文字往左多 6pt；文字改成网址（站点 + 路径/参数），搜索结果页改成"Google ⌃⌄"小框 + 搜索词；右边出现"添加书签 / 分屏 / 网站菜单"三个图标，间距 26.25，悬停有 22pt 圆角底色；提示框照 Dia 自己画（26pt 高，12.5pt 字，书签那个带 ⌘ D 键帽）；Dia 的第四个图标是 AI 历史搜索，不做。网站菜单照 Dia：Share（系统分享服务）、Copy Link、Block Ads & Trackers、Automatic Picture-In-Picture、Site Settings（Clear Cache / Clear Cookies / Advanced Settings）、连接是否安全；菜单挂在图标底色的左下角，和 Dia 位置一致。"Block Ads & Trackers" 用的是 Chromium 自带的按网站拦截广告，比 Dia 的拦截器弱。地址文字颜色：深色工具栏上 Dia 比别的文字淡（60%，灰色部分 21%），浅色是 80%/30%） |
 
 ## Dia 的快捷键（来自 Dia 菜单栏）
 
