@@ -1,0 +1,1119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Wed, 18 Nov 2026 01:23:01 -0800
+Subject: [PATCH] Open Dia's bookmark popover from the address field's bookmark
+ icon
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Bookmarking a page, by the icon or with ⌘D, shows the hovered field and
+opens Dia's "Bookmark added" popover, its arrow pointing at the bookmark
+icon: the site's icon, the name, the folder (a native menu of recently used
+folders) and Remove and Done buttons, drawn to Dia's measurements in light
+and dark. New bookmarks go to the bookmarks bar until another folder is
+used, as in Dia. View > Appearance now sets the whole app's appearance, so
+native menus and popovers follow it too.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/themes/BUILD.gn                |   6 +
+ .../themes/open_arc_app_appearance_mac.h      |  18 +
+ .../themes/open_arc_app_appearance_mac.mm     |  26 +
+ chrome/browser/themes/theme_service.cc        |  15 +
+ chrome/browser/ui/views/location_bar/BUILD.gn |   2 +
+ .../views/location_bar/location_bar_view.cc   |  15 +
+ .../ui/views/location_bar/location_bar_view.h |   4 +
+ .../ui/views/open_arc/address_actions.cc      |  18 +
+ .../ui/views/open_arc/address_actions.h       |  11 +-
+ .../ui/views/open_arc/bookmark_popover.cc     | 691 ++++++++++++++++++
+ .../ui/views/open_arc/bookmark_popover.h      |  31 +
+ .../browser/ui/views/toolbar/toolbar_view.cc  |   5 +
+ .../bookmarks/browser/bookmark_utils.cc       |   9 +-
+ ui/views/controls/textfield/textfield.cc      |  11 +
+ ui/views/controls/textfield/textfield.h       |   4 +
+ 15 files changed, 861 insertions(+), 5 deletions(-)
+ create mode 100644 chrome/browser/themes/open_arc_app_appearance_mac.h
+ create mode 100644 chrome/browser/themes/open_arc_app_appearance_mac.mm
+ create mode 100644 chrome/browser/ui/views/open_arc/bookmark_popover.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/bookmark_popover.h
+
+diff --git a/chrome/browser/themes/BUILD.gn b/chrome/browser/themes/BUILD.gn
+index c84bd3ff08..fd88123c9f 100644
+--- a/chrome/browser/themes/BUILD.gn
++++ b/chrome/browser/themes/BUILD.gn
+@@ -27,6 +27,12 @@ source_set("themes") {
+     "theme_service_factory.cc",
+     "theme_service_utils.cc",
+   ]
++  if (is_mac) {
++    sources += [
++      "open_arc_app_appearance_mac.h",
++      "open_arc_app_appearance_mac.mm",
++    ]
++  }
+   deps = [
+     "//chrome/browser:browser_process",
+     "//chrome/browser/infobars",
+diff --git a/chrome/browser/themes/open_arc_app_appearance_mac.h b/chrome/browser/themes/open_arc_app_appearance_mac.h
+new file mode 100644
+index 0000000000..aedde559f7
+--- /dev/null
++++ b/chrome/browser/themes/open_arc_app_appearance_mac.h
+@@ -0,0 +1,18 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_THEMES_OPEN_ARC_APP_APPEARANCE_MAC_H_
++#define CHROME_BROWSER_THEMES_OPEN_ARC_APP_APPEARANCE_MAC_H_
++
++#include "chrome/browser/themes/theme_service.h"
++
++namespace open_arc {
++
++// Like Dia's View > Appearance, makes the whole app light or dark, native
++// menus and popovers included, or follow the system.
++void ApplyAppAppearance(ThemeService::BrowserColorScheme scheme);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_THEMES_OPEN_ARC_APP_APPEARANCE_MAC_H_
+diff --git a/chrome/browser/themes/open_arc_app_appearance_mac.mm b/chrome/browser/themes/open_arc_app_appearance_mac.mm
+new file mode 100644
+index 0000000000..828432c89e
+--- /dev/null
++++ b/chrome/browser/themes/open_arc_app_appearance_mac.mm
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/themes/open_arc_app_appearance_mac.h"
++
++#import <AppKit/AppKit.h>
++
++namespace open_arc {
++
++void ApplyAppAppearance(ThemeService::BrowserColorScheme scheme) {
++  switch (scheme) {
++    case ThemeService::BrowserColorScheme::kLight:
++      NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
++      break;
++    case ThemeService::BrowserColorScheme::kDark:
++      NSApp.appearance =
++          [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
++      break;
++    case ThemeService::BrowserColorScheme::kSystem:
++      NSApp.appearance = nil;
++      break;
++  }
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/themes/theme_service.cc b/chrome/browser/themes/theme_service.cc
+index 8f563d16be..a9dc787bb6 100644
+--- a/chrome/browser/themes/theme_service.cc
++++ b/chrome/browser/themes/theme_service.cc
+@@ -99,6 +99,10 @@
+ #include "ui/ozone/public/ozone_platform.h"  // nogncheck
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/themes/open_arc_app_appearance_mac.h"
++#endif
++
+ using TP = ThemeProperties;
+ 
+ BASE_FEATURE(kCacheThemePrefs, base::FEATURE_DISABLED_BY_DEFAULT);
+@@ -401,6 +405,11 @@ void ThemeService::Init() {
+   }
+ 
+   InitFromPrefs();
++#if BUILDFLAG(IS_MAC)
++  if (!profile_->IsOffTheRecord()) {
++    open_arc::ApplyAppAppearance(GetBrowserColorScheme());
++  }
++#endif
+ 
+   // ThemeObserver should be constructed before calling
+   // OnExtensionServiceReady. Otherwise, the ThemeObserver won't be
+@@ -1131,6 +1140,12 @@ void ThemeService::NotifyThemeChanged() {
+     return;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  if (!profile_->IsOffTheRecord()) {
++    open_arc::ApplyAppAppearance(GetBrowserColorScheme());
++  }
++#endif
++
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (infobars::IsInfoBarMigrated(
+           infobars::InfoBarDelegate::THEME_INSTALLED_INFOBAR_DELEGATE)) {
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 5451f52498..7ba59771b4 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -109,6 +109,8 @@ source_set("impl") {
+       sources += [
+         "../open_arc/address_actions.cc",
+         "../open_arc/address_actions.h",
++        "../open_arc/bookmark_popover.cc",
++        "../open_arc/bookmark_popover.h",
+         "../open_arc/menu_icon.cc",
+         "../open_arc/menu_icon.h",
+         "../open_arc/menu_popup_mac.h",
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 7d868967d4..ef1c15b53c 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -2231,6 +2231,21 @@ void LocationBarView::UpdateOpenArcBreadcrumb() {
+   UpdateOpenArcField();
+ }
+ 
++bool LocationBarView::ShowOpenArcBookmarkPopover(const GURL& url,
++                                                 bool already_bookmarked) {
++#if BUILDFLAG(IS_MAC)
++  if (!address_actions_ || !breadcrumb_->GetVisible()) {
++    return false;
++  }
++  // Like Dia's, the field shows while the popover is open, even if ⌘D
++  // opened it.
++  address_actions_->ShowBookmarkPopover(url, already_bookmarked);
++  return true;
++#else
++  return false;
++#endif
++}
++
+ void LocationBarView::UpdateOpenArcField() {
+   if (!address_actions_) {
+     return;
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index b3ece9893b..bfbc00245b 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -287,6 +287,10 @@ class LocationBarView
+   // Open Arc: shows Dia's address field, with its icons, while the idle
+   // location bar is hovered or its Site menu is open.
+   void UpdateOpenArcField();
++  // Open Arc: opens Dia's bookmark popover from the field's bookmark icon,
++  // showing the field for it. Returns false if the address is being edited,
++  // so there's no field to show.
++  bool ShowOpenArcBookmarkPopover(const GURL& url, bool already_bookmarked);
+   // Returns true if Full WebUI Omnibox is enabled and ready to handle focus.
+   bool IsFullWebUiOmniboxReady() const;
+   // Returns whether the toolbar containing this location bar is visible.
+diff --git a/chrome/browser/ui/views/open_arc/address_actions.cc b/chrome/browser/ui/views/open_arc/address_actions.cc
+index 9165c57960..e114bde83e 100644
+--- a/chrome/browser/ui/views/open_arc/address_actions.cc
++++ b/chrome/browser/ui/views/open_arc/address_actions.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/open_arc/bookmark_popover.h"
+ #include "chrome/browser/ui/views/open_arc/site_menu.h"
+ #include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+ #include "chrome/browser/ui/views/open_arc/toolbar_tooltip.h"
+@@ -32,6 +33,7 @@
+ #include "ui/gfx/geometry/rect_f.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/controls/button/button.h"
++#include "ui/views/widget/widget.h"
+ 
+ namespace open_arc {
+ 
+@@ -210,6 +212,22 @@ void AddressActions::ShowSiteMenu() {
+                                         weak_factory_.GetWeakPtr()));
+ }
+ 
++void AddressActions::ShowBookmarkPopover(const GURL& url,
++                                         bool already_bookmarked) {
++  popover_showing_ = true;
++  // Show the field, with its icon filled, and lay it out to point at.
++  on_menu_closed_.Run();
++  GetWidget()->LayoutRootViewIfNecessary();
++  open_arc::ShowBookmarkPopover(browser_, bookmark_, url, already_bookmarked,
++                                base::BindOnce(&AddressActions::OnPopoverClosed,
++                                               weak_factory_.GetWeakPtr()));
++}
++
++void AddressActions::OnPopoverClosed() {
++  popover_showing_ = false;
++  on_menu_closed_.Run();
++}
++
+ void AddressActions::OnSiteMenuClosed() {
+   menu_showing_ = false;
+   on_menu_closed_.Run();
+diff --git a/chrome/browser/ui/views/open_arc/address_actions.h b/chrome/browser/ui/views/open_arc/address_actions.h
+index e041ec0c0e..44d201fd6f 100644
+--- a/chrome/browser/ui/views/open_arc/address_actions.h
++++ b/chrome/browser/ui/views/open_arc/address_actions.h
+@@ -19,6 +19,7 @@
+ #include "ui/views/view.h"
+ 
+ class BrowserWindowInterface;
++class GURL;
+ 
+ namespace open_arc {
+ 
+@@ -44,7 +45,13 @@ class AddressActions : public views::View,
+   // bookmark icon if the page is bookmarked.
+   void Refresh(std::optional<PageTint> tint);
+ 
+-  bool IsMenuShowing() const { return menu_showing_; }
++  // Whether the Site menu or the bookmark popover is open, which keeps the
++  // field showing.
++  bool IsMenuShowing() const { return menu_showing_ || popover_showing_; }
++
++  // Opens Dia's bookmark popover for `url` from the bookmark icon. The
++  // field must be showing.
++  void ShowBookmarkPopover(const GURL& url, bool already_bookmarked);
+ 
+   // views::View:
+   gfx::Size CalculatePreferredSize(
+@@ -60,11 +67,13 @@ class AddressActions : public views::View,
+   void Split();
+   void ShowSiteMenu();
+   void OnSiteMenuClosed();
++  void OnPopoverClosed();
+ 
+   const raw_ptr<BrowserWindowInterface> browser_;
+   base::RepeatingClosure on_menu_closed_;
+   std::optional<PageTint> tint_;
+   bool menu_showing_ = false;
++  bool popover_showing_ = false;
+   ToolbarTooltip tooltip_;
+   base::ScopedObservation<bookmarks::BookmarkModel,
+                           bookmarks::BaseBookmarkModelObserver>
+diff --git a/chrome/browser/ui/views/open_arc/bookmark_popover.cc b/chrome/browser/ui/views/open_arc/bookmark_popover.cc
+new file mode 100644
+index 0000000000..e6b52da0ab
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/bookmark_popover.cc
+@@ -0,0 +1,691 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/bookmark_popover.h"
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/task/sequenced_task_runner.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/bookmarks/bookmark_editor.h"
++#include "chrome/browser/ui/bookmarks/recently_used_folders_combo_model.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/open_arc/menu_popup_mac.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_node.h"
++#include "components/favicon/content/content_favicon_driver.h"
++#include "components/strings/grit/components_strings.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
++#include "third_party/skia/include/pathops/SkPathOps.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/image/image_skia_operations.h"
++#include "ui/gfx/scoped_canvas.h"
++#include "ui/gfx/skia_util.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/controls/focus_ring.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++#include "url/gurl.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's popover, in points. The box is 380 by 214 and rounded
++// by 20, with a 1-point rim, and its arrow, 25 wide at the base and 10.5
++// high, rises from its top edge to the bookmark icon's center.
++constexpr int kWidth = 380;
++constexpr int kBoxHeight = 214;
++constexpr float kRadius = 20;
++constexpr float kRim = 1;
++// The box starts this far down the widget, leaving room for the arrow, whose
++// tip is half a point from the widget's top.
++constexpr int kBoxTop = 11;
++// The arrow's flanks run at 45 degrees and meet in a rounded tip, and curve
++// into the box's edge.
++constexpr float kArrowFlankBottom = 10;
++constexpr float kArrowFlankTop = 1.5f;
++constexpr float kArrowFillet = 13.5f;
++constexpr float kArrowTipControl = 11.2f;
++
++constexpr int kPadding = 16;
++// The title row: "Bookmark added" in 15.5-point bold, and the site's icon
++// 28 in from the right.
++constexpr int kHeaderCenter = 27;
++constexpr float kTitleSize = 15.5f;
++constexpr int kSiteIconCenterInset = 28;
++constexpr float kGlobeSize = 13;
++// The Name and Folder rows: 13-point medium labels and 36-point fields
++// rounded by 10, whose text starts 16 in.
++constexpr int kFieldLeft = 82;
++constexpr int kFieldHeight = 36;
++constexpr int kNameTop = 56;
++constexpr int kFolderTop = 106;
++constexpr float kFieldRadius = 10;
++constexpr int kFieldTextInset = 16;
++constexpr float kFocusRing = 2;
++constexpr float kChevronSize = 11.5f;
++constexpr int kChevronRightInset = 15;
++// The buttons, 80 by 36: Remove at the left, Done with its return key glyph
++// 10 after the text at the right (7 from the text to the glyph's image).
++constexpr int kButtonTop = 162;
++constexpr int kButtonWidth = 80;
++constexpr float kButtonEdge = 1;
++constexpr float kReturnSize = 11;
++constexpr int kReturnGap = 7;
++constexpr float kTextSize = 13;
++
++// Dia's colors, read off screenshots; the focus rings' blues are converted
++// from the display's P3 to sRGB.
++struct Colors {
++  SkColor rim;
++  SkColor top;
++  SkColor bottom;
++  SkColor title;
++  SkColor site_icon;
++  SkColor label;
++  SkColor field;
++  SkColor field_text;
++  SkColor focus_ring;
++  SkColor remove;
++  SkColor remove_edge;
++  SkColor remove_text;
++  SkColor done;
++  SkColor done_edge;
++  SkColor done_text;
++  SkColor done_glyph;
++};
++
++constexpr Colors kDark = {
++    .rim = SkColorSetRGB(0x3D, 0x42, 0x47),
++    .top = SkColorSetRGB(0x1F, 0x21, 0x24),
++    .bottom = SkColorSetRGB(0x1E, 0x1E, 0x1E),
++    .title = SK_ColorWHITE,
++    .site_icon = SkColorSetRGB(0x9C, 0x9D, 0x9E),
++    .label = SkColorSetRGB(0xC7, 0xC7, 0xC7),
++    .field = SkColorSetRGB(0x35, 0x36, 0x36),
++    .field_text = SkColorSetRGB(0xEB, 0xEB, 0xEB),
++    .focus_ring = SkColorSetRGB(0x32, 0x6F, 0x9B),
++    .remove = SkColorSetRGB(0x30, 0x30, 0x31),
++    .remove_edge = SkColorSetRGB(0x2F, 0x2F, 0x30),
++    .remove_text = SK_ColorWHITE,
++    .done = SkColorSetRGB(0xDD, 0xDD, 0xDD),
++    .done_edge = SkColorSetRGB(0xD9, 0xD9, 0xD9),
++    .done_text = SK_ColorBLACK,
++    .done_glyph = SkColorSetRGB(0x6E, 0x6E, 0x6F),
++};
++
++constexpr Colors kLight = {
++    .rim = SkColorSetRGB(0xFD, 0xFF, 0xFF),
++    .top = SkColorSetRGB(0xF5, 0xF8, 0xFB),
++    .bottom = SkColorSetRGB(0xF8, 0xF8, 0xF8),
++    .title = SK_ColorBLACK,
++    .site_icon = SkColorSetRGB(0x76, 0x79, 0x7C),
++    .label = SkColorSetRGB(0x63, 0x63, 0x64),
++    .field = SkColorSetRGB(0xEA, 0xEC, 0xEE),
++    .field_text = SK_ColorBLACK,
++    .focus_ring = SkColorSetRGB(0x7A, 0x90, 0xE5),
++    .remove = SkColorSetRGB(0xE4, 0xE4, 0xE4),
++    .remove_edge = SkColorSetRGB(0xDF, 0xDF, 0xDF),
++    .remove_text = SK_ColorBLACK,
++    .done = SkColorSetRGB(0x25, 0x25, 0x25),
++    .done_edge = SkColorSetRGB(0x24, 0x24, 0x24),
++    .done_text = SK_ColorWHITE,
++    .done_glyph = SkColorSetRGB(0x92, 0x92, 0x92),
++};
++
++const Colors& GetColors() {
++  return MenusAreDark() ? kDark : kLight;
++}
++
++// The box and its arrow, the arrow's tip at `arrow_x`.
++SkPath PopoverShape(const gfx::RectF& box, float arrow_x) {
++  const SkPath rounded = SkPath::RRect(
++      SkRRect::MakeRectXY(gfx::RectFToSkRect(box), kRadius, kRadius));
++  const float top = box.y();
++  SkPathBuilder arrow;
++  arrow.moveTo(arrow_x - kArrowFillet, top + kRim);
++  arrow.lineTo(arrow_x - kArrowFillet, top);
++  arrow.quadTo(arrow_x - kArrowFlankBottom - kArrowFlankTop, top,
++               arrow_x - kArrowFlankBottom, top - kArrowFlankTop);
++  arrow.lineTo(arrow_x - kArrowFlankTop, top - kArrowFlankBottom);
++  arrow.quadTo(arrow_x, top - kArrowTipControl, arrow_x + kArrowFlankTop,
++               top - kArrowFlankBottom);
++  arrow.lineTo(arrow_x + kArrowFlankBottom, top - kArrowFlankTop);
++  arrow.quadTo(arrow_x + kArrowFlankBottom + kArrowFlankTop, top,
++               arrow_x + kArrowFillet, top);
++  arrow.lineTo(arrow_x + kArrowFillet, top + kRim);
++  arrow.close();
++  SkPath shape;
++  Op(rounded, arrow.detach(), kUnion_SkPathOp, &shape);
++  return shape;
++}
++
++void FillRoundRect(gfx::Canvas* canvas,
++                   const gfx::RectF& rect,
++                   float radius,
++                   SkColor color) {
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(color);
++  canvas->DrawRoundRect(rect, radius, flags);
++}
++
++// Draws `image` centered vertically in `bounds`, starting at `x`.
++void DrawCentered(gfx::Canvas* canvas,
++                  const gfx::ImageSkia& image,
++                  int x,
++                  const gfx::Rect& bounds) {
++  canvas->DrawImageInt(image, x,
++                       bounds.y() + (bounds.height() - image.height() + 1) / 2);
++}
++
++// Remove and Done.
++class PopoverButton : public views::Button {
++  METADATA_HEADER(PopoverButton, views::Button)
++
++ public:
++  PopoverButton(PressedCallback callback,
++                std::u16string text,
++                SkColor background,
++                SkColor edge,
++                SkColor text_color,
++                std::optional<SkColor> return_glyph)
++      : views::Button(std::move(callback)),
++        background_(background),
++        edge_(edge),
++        text_(TextImage({{text, text_color}}, kTextSize, kButtonWidth)) {
++    if (return_glyph) {
++      glyph_ = SymbolImage("return", kReturnSize, *return_glyph);
++    }
++    GetViewAccessibility().SetName(text);
++    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
++  }
++
++  // views::Button:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const gfx::RectF bounds(GetLocalBounds());
++    FillRoundRect(canvas, bounds, kFieldRadius, edge_);
++    gfx::RectF inside = bounds;
++    inside.Inset(kButtonEdge);
++    FillRoundRect(canvas, inside, kFieldRadius - kButtonEdge, background_);
++    const int content_width =
++        text_.width() + (glyph_.isNull() ? 0 : kReturnGap + glyph_.width());
++    const int x = (width() - content_width + 1) / 2;
++    DrawCentered(canvas, text_, x, GetLocalBounds());
++    if (!glyph_.isNull()) {
++      DrawCentered(canvas, glyph_, x + text_.width() + kReturnGap,
++                   GetLocalBounds());
++    }
++  }
++
++ private:
++  const SkColor background_;
++  const SkColor edge_;
++  const gfx::ImageSkia text_;
++  gfx::ImageSkia glyph_;
++};
++
++// The folder: a field with the folder's name and a chevron, which pops up
++// the recently used folders.
++class FolderButton : public views::Button {
++  METADATA_HEADER(FolderButton, views::Button)
++
++ public:
++  explicit FolderButton(PressedCallback callback)
++      : views::Button(std::move(callback)) {
++    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
++  }
++
++  void SetFolder(const std::u16string& name) {
++    const Colors& colors = GetColors();
++    text_ = TextImage({{name, colors.field_text}}, kTextSize,
++                      kWidth - kFieldLeft - kPadding - 2 * kFieldTextInset -
++                          kChevronRightInset);
++    chevron_ = SymbolImage("chevron.down", kChevronSize, colors.field_text,
++                           gfx::Font::Weight::MEDIUM);
++    GetViewAccessibility().SetName(name);
++    SchedulePaint();
++  }
++
++  // views::Button:
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    FillRoundRect(canvas, gfx::RectF(GetLocalBounds()), kFieldRadius,
++                  GetColors().field);
++    DrawCentered(canvas, text_, kFieldTextInset, GetLocalBounds());
++    DrawCentered(canvas, chevron_,
++                 width() - kChevronRightInset - chevron_.width(),
++                 GetLocalBounds());
++  }
++
++ private:
++  gfx::ImageSkia text_;
++  gfx::ImageSkia chevron_;
++};
++
++// The name's textfield, which has its parent repaint the focus ring it draws
++// around it.
++class NameField : public views::Textfield {
++  METADATA_HEADER(NameField, views::Textfield)
++
++ public:
++  NameField() = default;
++
++  // views::Textfield:
++  void OnFocus() override {
++    views::Textfield::OnFocus();
++    parent()->SchedulePaint();
++  }
++
++  void OnBlur() override {
++    views::Textfield::OnBlur();
++    parent()->SchedulePaint();
++  }
++};
++
++// The popover's contents, which paint its shape. Owns its widget, and goes
++// with it.
++class BookmarkPopover : public views::View,
++                        public views::WidgetObserver,
++                        public views::TextfieldController,
++                        public ui::SimpleMenuModel::Delegate {
++  METADATA_HEADER(BookmarkPopover, views::View)
++
++ public:
++  BookmarkPopover(BrowserWindowInterface* browser,
++                  const GURL& url,
++                  bool already_bookmarked,
++                  float arrow_x,
++                  base::OnceClosure on_closed)
++      : browser_(browser),
++        url_(url),
++        arrow_x_(arrow_x),
++        on_closed_(std::move(on_closed)),
++        colors_(GetColors()) {
++    bookmarks::BookmarkModel* const model = GetModel();
++    const bookmarks::BookmarkNode* const node =
++        model->GetMostRecentlyAddedUserNodeForURL(url_);
++    title_ = TextImage(
++        {{l10n_util::GetStringUTF16(already_bookmarked
++                                        ? IDS_BOOKMARK_BUBBLE_PAGE_BOOKMARK
++                                        : IDS_BOOKMARK_BUBBLE_PAGE_BOOKMARKED),
++          colors_.title}},
++        kTitleSize, kWidth - 2 * kPadding, gfx::Font::Weight::BOLD);
++    name_label_ =
++        TextImage({{l10n_util::GetStringUTF16(IDS_BOOKMARK_BUBBLE_NAME_LABEL),
++                    colors_.label}},
++                  kTextSize, kFieldLeft - kPadding, gfx::Font::Weight::MEDIUM);
++    folder_label_ =
++        TextImage({{l10n_util::GetStringUTF16(IDS_BOOKMARK_BUBBLE_FOLDER_LABEL),
++                    colors_.label}},
++                  kTextSize, kFieldLeft - kPadding, gfx::Font::Weight::MEDIUM);
++    site_icon_ = SiteIcon();
++
++    name_ = AddChildView(std::make_unique<NameField>());
++    name_->SetText(node ? node->GetTitle() : std::u16string());
++    name_->SetFontList(gfx::FontList({}, gfx::Font::NORMAL, kTextSize,
++                                     gfx::Font::Weight::NORMAL));
++    name_->SetTextColor(colors_.field_text);
++    name_->SetCursorColor(ControlAccentColor());
++    name_->SetCursorWidth(2);
++    name_->SetBorder(nullptr);
++    name_->SetBackgroundEnabled(false);
++    name_->set_controller(this);
++    name_->GetViewAccessibility().SetName(
++        l10n_util::GetStringUTF16(IDS_BOOKMARK_AX_BUBBLE_NAME_LABEL));
++    views::FocusRing::Remove(name_);
++
++    if (node) {
++      folders_ = std::make_unique<RecentlyUsedFoldersComboModel>(model, node);
++      selected_folder_ = folders_->GetDefaultIndex().value_or(0);
++    }
++    folder_ = AddChildView(std::make_unique<FolderButton>(base::BindRepeating(
++        &BookmarkPopover::ShowFolders, base::Unretained(this))));
++    folder_->SetFolder(folders_ ? folders_->GetItemAt(selected_folder_)
++                                : std::u16string());
++
++    remove_ = AddChildView(std::make_unique<PopoverButton>(
++        base::BindRepeating(&BookmarkPopover::Remove, base::Unretained(this)),
++        l10n_util::GetStringUTF16(IDS_BOOKMARK_BUBBLE_REMOVE_BOOKMARK),
++        colors_.remove, colors_.remove_edge, colors_.remove_text,
++        std::nullopt));
++    done_ = AddChildView(std::make_unique<PopoverButton>(
++        base::BindRepeating(&BookmarkPopover::Done, base::Unretained(this)),
++        l10n_util::GetStringUTF16(IDS_DONE), colors_.done, colors_.done_edge,
++        colors_.done_text, colors_.done_glyph));
++
++    AddAccelerator(ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE));
++    AddAccelerator(ui::Accelerator(ui::VKEY_RETURN, ui::EF_NONE));
++  }
++
++  BookmarkPopover(const BookmarkPopover&) = delete;
++  BookmarkPopover& operator=(const BookmarkPopover&) = delete;
++  ~BookmarkPopover() override = default;
++
++  // Shows the popover in `widget`, which it then owns, with the name
++  // selected.
++  void Start(std::unique_ptr<views::Widget> widget) {
++    widget_ = std::move(widget);
++    observation_.Observe(widget_.get());
++    widget_->Show();
++    name_->RequestFocus();
++    name_->SelectAll(false);
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(kWidth, kBoxTop + kBoxHeight);
++  }
++
++  void Layout(PassKey) override {
++    const int field_width = kWidth - kFieldLeft - kPadding;
++    const int text_height = name_->GetPreferredSize().height();
++    name_->SetBounds(kFieldLeft + kFieldTextInset,
++                     kBoxTop + kNameTop + (kFieldHeight - text_height) / 2,
++                     field_width - 2 * kFieldTextInset, text_height);
++    folder_->SetBounds(kFieldLeft, kBoxTop + kFolderTop, field_width,
++                       kFieldHeight);
++    remove_->SetBounds(kPadding, kBoxTop + kButtonTop, kButtonWidth,
++                       kFieldHeight);
++    done_->SetBounds(kWidth - kPadding - kButtonWidth, kBoxTop + kButtonTop,
++                     kButtonWidth, kFieldHeight);
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const gfx::RectF box(0, kBoxTop, kWidth, kBoxHeight);
++    const SkPath shape = PopoverShape(box, arrow_x_);
++    {
++      gfx::ScopedCanvas scoped(canvas);
++      canvas->ClipPath(shape, /*do_anti_alias=*/true);
++      cc::PaintFlags fill;
++      const SkPoint points[] = {{0, 0}, {0, kBoxTop + kBoxHeight}};
++      const SkColor4f colors[] = {SkColor4f::FromColor(colors_.top),
++                                  SkColor4f::FromColor(colors_.bottom)};
++      fill.setShader(cc::PaintShader::MakeLinearGradient(
++          points, colors, nullptr, 2, SkTileMode::kClamp));
++      canvas->DrawRect(gfx::RectF(GetLocalBounds()), fill);
++      // Stroked twice as wide as the rim, half of it clipped away.
++      cc::PaintFlags rim;
++      rim.setAntiAlias(true);
++      rim.setStyle(cc::PaintFlags::kStroke_Style);
++      rim.setStrokeWidth(2 * kRim);
++      rim.setColor(colors_.rim);
++      canvas->DrawPath(shape, rim);
++    }
++
++    {
++      // Dia's title sits half a point further right and down than whole
++      // points allow.
++      gfx::ScopedCanvas scoped(canvas);
++      canvas->sk_canvas()->translate(0.5f, 0.5f);
++      const gfx::Rect header(0, kBoxTop + kHeaderCenter - 10, kWidth, 20);
++      DrawCentered(canvas, title_, kPadding, header);
++    }
++    canvas->DrawImageInt(site_icon_,
++                         kWidth - kSiteIconCenterInset - site_icon_.width() / 2,
++                         kBoxTop + kHeaderCenter - site_icon_.height() / 2);
++
++    const gfx::Rect name_row(0, kBoxTop + kNameTop, kWidth, kFieldHeight);
++    DrawCentered(canvas, name_label_, kPadding, name_row);
++    const gfx::RectF name_field(kFieldLeft, kBoxTop + kNameTop,
++                                kWidth - kFieldLeft - kPadding, kFieldHeight);
++    if (name_->HasFocus()) {
++      FillRoundRect(canvas, name_field, kFieldRadius, colors_.focus_ring);
++      gfx::RectF inside = name_field;
++      inside.Inset(kFocusRing);
++      FillRoundRect(canvas, inside, kFieldRadius - kFocusRing, colors_.field);
++    } else {
++      FillRoundRect(canvas, name_field, kFieldRadius, colors_.field);
++    }
++
++    const gfx::Rect folder_row(0, kBoxTop + kFolderTop, kWidth, kFieldHeight);
++    DrawCentered(canvas, folder_label_, kPadding, folder_row);
++  }
++
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
++    // Escape closes the popover as Done does, keeping any edits, as
++    // Chromium's bookmark bubble does.
++    Done();
++    return true;
++  }
++
++  // views::WidgetObserver:
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
++    // Like an NSPopover, it closes when anything else is clicked.
++    if (!active && !folders_showing_) {
++      Done();
++    }
++  }
++
++  void OnWidgetClosing(views::Widget* widget) override {
++    if (apply_edits_) {
++      ApplyEdits();
++    }
++    if (on_closed_) {
++      std::move(on_closed_).Run();
++    }
++  }
++
++  void OnWidgetDestroyed(views::Widget* widget) override {
++    observation_.Reset();
++    // The widget, and this view in it, go once the closing is done.
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++        FROM_HERE, std::move(widget_));
++  }
++
++  // views::TextfieldController:
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& key_event) override {
++    if (key_event.type() == ui::EventType::kKeyPressed &&
++        key_event.key_code() == ui::VKEY_RETURN) {
++      Done();
++      return true;
++    }
++    return false;
++  }
++
++  // ui::SimpleMenuModel::Delegate:
++  bool IsCommandIdChecked(int command_id) const override {
++    return static_cast<size_t>(command_id) == selected_folder_;
++  }
++
++  void ExecuteCommand(int command_id, int event_flags) override {
++    if (static_cast<size_t>(command_id) + 1 == folders_->GetItemCount()) {
++      // "Choose another folder..." opens the full editor.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&BookmarkPopover::ShowEditor,
++                                    weak_factory_.GetWeakPtr()));
++      return;
++    }
++    selected_folder_ = command_id;
++    folder_->SetFolder(folders_->GetItemAt(selected_folder_));
++  }
++
++ private:
++  bookmarks::BookmarkModel* GetModel() {
++    return BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile());
++  }
++
++  // The page's favicon, or a globe if it has none, as in Dia.
++  gfx::ImageSkia SiteIcon() {
++    content::WebContents* const contents =
++        browser_->GetTabStripModel()->GetActiveWebContents();
++    favicon::FaviconDriver* const driver =
++        contents ? favicon::ContentFaviconDriver::FromWebContents(contents)
++                 : nullptr;
++    if (driver && driver->FaviconIsValid() &&
++        contents->GetLastCommittedURL() == url_) {
++      const gfx::ImageSkia favicon = driver->GetFavicon().AsImageSkia();
++      if (!favicon.isNull()) {
++        return gfx::ImageSkiaOperations::CreateResizedImage(
++            favicon, skia::ImageOperations::RESIZE_BEST, gfx::Size(16, 16));
++      }
++    }
++    return SymbolImage("globe", kGlobeSize, colors_.site_icon);
++  }
++
++  void ShowFolders() {
++    if (!folders_) {
++      return;
++    }
++    ui::SimpleMenuModel menu(this);
++    for (size_t i = 0; i < folders_->GetItemCount(); ++i) {
++      if (folders_->IsItemSeparatorAt(i)) {
++        menu.AddSeparator(ui::NORMAL_SEPARATOR);
++      } else {
++        menu.AddCheckItem(i, folders_->GetItemAt(i));
++      }
++    }
++    folders_showing_ = true;
++    const gfx::Rect bounds = folder_->GetBoundsInScreen();
++    PopUpMenuAt(&menu, widget_.get(), bounds.bottom_left());
++    folders_showing_ = false;
++  }
++
++  void ShowEditor() {
++    bookmarks::BookmarkModel* const model = GetModel();
++    const bookmarks::BookmarkNode* const node =
++        model->GetMostRecentlyAddedUserNodeForURL(url_);
++    views::Widget* const parent = widget_->parent();
++    Done();
++    if (node && parent) {
++      BookmarkEditor::Show(parent->GetNativeWindow(), browser_->GetProfile(),
++                           BookmarkEditor::EditDetails::EditNode(node),
++                           BookmarkEditor::SHOW_TREE);
++    }
++  }
++
++  void Remove() {
++    apply_edits_ = false;
++    bookmarks::BookmarkModel* const model = GetModel();
++    if (const bookmarks::BookmarkNode* node =
++            model->GetMostRecentlyAddedUserNodeForURL(url_)) {
++      model->Remove(node, bookmarks::metrics::BookmarkEditSource::kUser,
++                    FROM_HERE);
++    }
++    widget_->Close();
++  }
++
++  void Done() { widget_->Close(); }
++
++  void ApplyEdits() {
++    apply_edits_ = false;
++    bookmarks::BookmarkModel* const model = GetModel();
++    const bookmarks::BookmarkNode* const node =
++        model->GetMostRecentlyAddedUserNodeForURL(url_);
++    if (!node) {
++      return;
++    }
++    const std::u16string title(name_->GetText());
++    if (title != node->GetTitle()) {
++      model->SetTitle(node, title,
++                      bookmarks::metrics::BookmarkEditSource::kUser);
++    }
++    if (folders_) {
++      folders_->MaybeChangeParent(node, selected_folder_);
++    }
++  }
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  const GURL url_;
++  const float arrow_x_;
++  base::OnceClosure on_closed_;
++  const Colors colors_;
++  gfx::ImageSkia title_;
++  gfx::ImageSkia name_label_;
++  gfx::ImageSkia folder_label_;
++  gfx::ImageSkia site_icon_;
++  raw_ptr<NameField> name_ = nullptr;
++  raw_ptr<FolderButton> folder_ = nullptr;
++  raw_ptr<PopoverButton> remove_ = nullptr;
++  raw_ptr<PopoverButton> done_ = nullptr;
++  std::unique_ptr<RecentlyUsedFoldersComboModel> folders_;
++  size_t selected_folder_ = 0;
++  bool folders_showing_ = false;
++  bool apply_edits_ = true;
++  std::unique_ptr<views::Widget> widget_;
++  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
++      this};
++  base::WeakPtrFactory<BookmarkPopover> weak_factory_{this};
++};
++
++BEGIN_METADATA(PopoverButton)
++END_METADATA
++
++BEGIN_METADATA(FolderButton)
++END_METADATA
++
++BEGIN_METADATA(NameField)
++END_METADATA
++
++BEGIN_METADATA(BookmarkPopover)
++END_METADATA
++
++}  // namespace
++
++void ShowBookmarkPopover(BrowserWindowInterface* browser,
++                         views::View* anchor,
++                         const GURL& url,
++                         bool already_bookmarked,
++                         base::OnceClosure on_closed) {
++  views::Widget* const parent = anchor->GetWidget();
++  const gfx::Rect anchor_bounds = anchor->GetBoundsInScreen();
++  // Like an NSPopover, it's centered on the icon, but kept on the screen.
++  const gfx::Rect screen = parent->GetWorkAreaBoundsInScreen();
++  const float center = anchor_bounds.x() + anchor_bounds.width() / 2.f;
++  const int x = std::clamp<int>(std::round(center - kWidth / 2.f),
++                                screen.x(), screen.right() - kWidth);
++  // The arrow's tip, half a point down the widget, 1.5 into the hovered
++  // field's bottom edge, which is 15 below the icon's center.
++  const int y = anchor_bounds.CenterPoint().y() + 13;
++
++  auto popover = std::make_unique<BookmarkPopover>(
++      browser, url, already_bookmarked, center - x, std::move(on_closed));
++  auto widget = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_POPUP);
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kDrop;
++  params.activatable = views::Widget::InitParams::Activatable::kYes;
++  params.parent = parent->GetNativeView();
++  params.bounds = gfx::Rect(x, y, kWidth, kBoxTop + kBoxHeight);
++  params.name = "OpenArcBookmarkPopover";
++  widget->Init(std::move(params));
++  BookmarkPopover* const view = widget->SetContentsView(std::move(popover));
++  view->Start(std::move(widget));
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/bookmark_popover.h b/chrome/browser/ui/views/open_arc/bookmark_popover.h
+new file mode 100644
+index 0000000000..18d710d9eb
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/bookmark_popover.h
+@@ -0,0 +1,31 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_BOOKMARK_POPOVER_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_BOOKMARK_POPOVER_H_
++
++#include "base/functional/callback_forward.h"
++
++class BrowserWindowInterface;
++class GURL;
++
++namespace views {
++class View;
++}  // namespace views
++
++namespace open_arc {
++
++// Opens Dia's "Bookmark added" popover for `url`'s bookmark, its arrow
++// pointing up at the center of `anchor`: the bookmark's name and folder, and
++// Remove and Done buttons. Edits apply as it closes, unless Remove closed
++// it. `on_closed` runs once it has closed.
++void ShowBookmarkPopover(BrowserWindowInterface* browser,
++                         views::View* anchor,
++                         const GURL& url,
++                         bool already_bookmarked,
++                         base::OnceClosure on_closed);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_BOOKMARK_POPOVER_H_
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index eb7daf7fe5..28bd47c9df 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1325,6 +1325,11 @@ void ToolbarView::ShowIntentPickerBubble(
+ }
+ 
+ void ToolbarView::ShowBookmarkBubble(const GURL& url, bool already_bookmarked) {
++  // Open Arc: Dia's popover, from the address field's bookmark icon.
++  if (location_bar_view_ &&
++      location_bar_view_->ShowOpenArcBookmarkPopover(url, already_bookmarked)) {
++    return;
++  }
+   page_actions::PageActionViewInterface* bookmark_star_icon = nullptr;
+   if (!features::IsWebUILocationBarEnabled()) {
+     bookmark_star_icon = GetPageActionViewInterface(kActionBookmarkThisTab);
+diff --git a/components/bookmarks/browser/bookmark_utils.cc b/components/bookmarks/browser/bookmark_utils.cc
+index 0e37a3aff2..1d0fe65f37 100644
+--- a/components/bookmarks/browser/bookmark_utils.cc
++++ b/components/bookmarks/browser/bookmark_utils.cc
+@@ -205,8 +205,10 @@ std::vector<raw_ptr<const BookmarkNode>> GetMostRecentlyModifiedUserFolders(
+       model->account_mobile_node() ? model->account_mobile_node()
+                                    : model->mobile_node();
+ #else   // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS).
+-      model->account_other_node() ? model->account_other_node()
+-                                  : model->other_node();
++      // Open Arc: like Dia, new bookmarks go to the bookmarks bar until
++      // another folder is used.
++      model->account_bookmark_bar_node() ? model->account_bookmark_bar_node()
++                                         : model->bookmark_bar_node();
+ #endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
+ 
+   auto more_recently_modified = [account_permanent_nodes_possibly_null,
+@@ -425,8 +427,7 @@ std::vector<const BookmarkNode*> GetBookmarksMatchingProperties(
+ }
+ 
+ // Parses the provided query and returns a vector of query words.
+-std::vector<std::u16string> ParseBookmarkQuery(
+-    const QueryFields& query) {
++std::vector<std::u16string> ParseBookmarkQuery(const QueryFields& query) {
+   std::vector<std::u16string> query_words;
+   if (query.word_phrase_query) {
+     query_parser::QueryParser::ParseQueryWords(
+diff --git a/ui/views/controls/textfield/textfield.cc b/ui/views/controls/textfield/textfield.cc
+index fdf8a5a3b9..c825dadcc8 100644
+--- a/ui/views/controls/textfield/textfield.cc
++++ b/ui/views/controls/textfield/textfield.cc
+@@ -434,6 +434,10 @@ SkColor Textfield::GetTextColor() const {
+     return GetColorProvider()->GetColor(disabled_text_color_id_.value());
+   }
+ 
++  if (text_color_) {
++    return *text_color_;
++  }
++
+   if (text_color_id_.has_value()) {
+     return GetColorProvider()->GetColor(text_color_id_.value());
+   }
+@@ -653,6 +657,13 @@ void Textfield::SetPlaceholderTextColor(std::optional<SkColor> color) {
+   SchedulePaint();
+ }
+ 
++void Textfield::SetTextColor(std::optional<SkColor> color) {
++  text_color_ = color;
++  if (GetWidget()) {
++    SetColor(GetTextColor());
++  }
++}
++
+ void Textfield::SetColor(SkColor value) {
+   GetRenderText()->SetColor(value);
+   cursor_view_->layer()->AsSolidColor()->SetColor(
+diff --git a/ui/views/controls/textfield/textfield.h b/ui/views/controls/textfield/textfield.h
+index 49cc1719b5..6e483653a5 100644
+--- a/ui/views/controls/textfield/textfield.h
++++ b/ui/views/controls/textfield/textfield.h
+@@ -341,6 +341,9 @@ class VIEWS_EXPORT Textfield : public View,
+   // Open Arc: draws the placeholder in `color`, taking precedence over any
+   // placeholder color ID.
+   void SetPlaceholderTextColor(std::optional<SkColor> color);
++  // Open Arc: draws the text in `color`, taking precedence over any text
++  // color ID.
++  void SetTextColor(std::optional<SkColor> color);
+   void ApplyColor(SkColor value, const gfx::Range& range);
+ 
+   // Set various text styles over the entire text or a logical character range.
+@@ -863,6 +866,7 @@ class VIEWS_EXPORT Textfield : public View,
+   std::optional<SkColor> cursor_color_;
+   int cursor_width_ = 1;
+   std::optional<SkColor> placeholder_text_color_;
++  std::optional<SkColor> text_color_;
+ 
+   // The draw flags specified for |placeholder_text_|.
+   int placeholder_text_draw_flags_;
