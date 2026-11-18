@@ -1,0 +1,288 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Wed, 18 Nov 2026 02:26:25 -0800
+Subject: [PATCH] Blur what's behind the downloads popover, as Dia's NSPopover
+ does
+
+The downloads popover is now backed by the system's popover material,
+masked to its outline, so the sidebar shows through it blurred as in Dia;
+its fill darkens or lightens the material to Dia's colors.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/location_bar/BUILD.gn |  2 +
+ .../ui/views/open_arc/downloads_popover.cc    | 22 ++++-
+ .../ui/views/open_arc/popover_backdrop_mac.h  | 23 +++++
+ .../ui/views/open_arc/popover_backdrop_mac.mm | 96 +++++++++++++++++++
+ .../ui/views/open_arc/popover_frame.cc        |  6 +-
+ .../browser/ui/views/open_arc/popover_frame.h |  5 +
+ 6 files changed, 145 insertions(+), 9 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/popover_backdrop_mac.h
+ create mode 100644 chrome/browser/ui/views/open_arc/popover_backdrop_mac.mm
+
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 1c125f221f..174f88aa96 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -119,6 +119,8 @@ source_set("impl") {
+         "../open_arc/menu_icon.h",
+         "../open_arc/menu_popup_mac.h",
+         "../open_arc/menu_popup_mac.mm",
++        "../open_arc/popover_backdrop_mac.h",
++        "../open_arc/popover_backdrop_mac.mm",
+         "../open_arc/popover_frame.cc",
+         "../open_arc/popover_frame.h",
+         "../open_arc/share_services_mac.h",
+diff --git a/chrome/browser/ui/views/open_arc/downloads_popover.cc b/chrome/browser/ui/views/open_arc/downloads_popover.cc
+index ece0dfeb8c..3c0d79b652 100644
+--- a/chrome/browser/ui/views/open_arc/downloads_popover.cc
++++ b/chrome/browser/ui/views/open_arc/downloads_popover.cc
+@@ -26,6 +26,7 @@
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/views/open_arc/popover_backdrop_mac.h"
+ #include "chrome/browser/ui/views/open_arc/popover_frame.h"
+ #include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+ #include "chrome/common/pref_names.h"
+@@ -109,11 +110,12 @@ struct Colors {
+   SkColor view_all_icon;
+ };
+ 
+-// Dia's colors, read off screenshots over a page.
++// Dia's colors, read off screenshots over a page. The box's fill goes over
++// the system's popover material, to darken or lighten it to Dia's.
+ constexpr Colors kDark = {
+     .rim = SkColorSetRGB(0x3D, 0x42, 0x47),
+-    .top = SkColorSetRGB(0x21, 0x23, 0x24),
+-    .bottom = SkColorSetRGB(0x20, 0x22, 0x23),
++    .top = SkColorSetARGB(0x5E, 0x18, 0x19, 0x1A),
++    .bottom = SkColorSetARGB(0x5E, 0x18, 0x19, 0x1A),
+     .header = SkColorSetRGB(0xA9, 0xA7, 0xAB),
+     .clear = SkColorSetRGB(0x32, 0x33, 0x34),
+     .clear_hovered = SkColorSetRGB(0x38, 0x3A, 0x3B),
+@@ -129,8 +131,8 @@ constexpr Colors kDark = {
+ 
+ constexpr Colors kLight = {
+     .rim = SkColorSetRGB(0xFD, 0xFF, 0xFF),
+-    .top = SkColorSetRGB(0xF4, 0xF6, 0xF8),
+-    .bottom = SkColorSetRGB(0xF5, 0xF6, 0xF8),
++    .top = SkColorSetA(SK_ColorWHITE, 0x6B),
++    .bottom = SkColorSetA(SK_ColorWHITE, 0x6B),
+     .header = SkColorSetRGB(0x55, 0x5B, 0x61),
+     .clear = SkColorSetRGB(0xE3, 0xE5, 0xE6),
+     .clear_hovered = SkColorSetRGB(0xDE, 0xE0, 0xE2),
+@@ -363,6 +365,7 @@ class DownloadsPopover : public views::View,
+   void Start(std::unique_ptr<views::Widget> widget) {
+     widget_ = std::move(widget);
+     observation_.Observe(widget_.get());
++    UpdateBackdrop();
+     widget_->Show();
+   }
+ 
+@@ -487,11 +490,20 @@ class DownloadsPopover : public views::View,
+       gfx::Rect bounds = widget_->GetWindowBoundsInScreen();
+       bounds.set_height(kBoxTop + BoxHeight(rows_.size()));
+       widget_->SetBounds(bounds);
++      UpdateBackdrop();
+     }
+     InvalidateLayout();
+     SchedulePaint();
+   }
+ 
++  // Dia's popover is an NSPopover, blurring what's behind it.
++  void UpdateBackdrop() {
++    SetPopoverBackdrop(
++        widget_.get(),
++        PopoverShape(gfx::RectF(0, kBoxTop, kWidth, BoxHeight(rows_.size())),
++                     arrow_x_));
++  }
++
+   void Clear() {
+     browser_->GetProfile()->GetPrefs()->SetTime(
+         prefs::kOpenArcDownloadsClearedTime, base::Time::Now());
+diff --git a/chrome/browser/ui/views/open_arc/popover_backdrop_mac.h b/chrome/browser/ui/views/open_arc/popover_backdrop_mac.h
+new file mode 100644
+index 0000000000..521fe888eb
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/popover_backdrop_mac.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_BACKDROP_MAC_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_BACKDROP_MAC_H_
++
++class SkPath;
++
++namespace views {
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// Backs `widget` with the system's blurred, translucent popover material,
++// like an NSPopover's, within `shape`, in the widget's coordinates. Called
++// again, it reshapes it.
++void SetPopoverBackdrop(views::Widget* widget, const SkPath& shape);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_BACKDROP_MAC_H_
+diff --git a/chrome/browser/ui/views/open_arc/popover_backdrop_mac.mm b/chrome/browser/ui/views/open_arc/popover_backdrop_mac.mm
+new file mode 100644
+index 0000000000..26ec12a8d3
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/popover_backdrop_mac.mm
+@@ -0,0 +1,96 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/popover_backdrop_mac.h"
++
++#import <AppKit/AppKit.h>
++
++#include "third_party/skia/include/core/SkPath.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++namespace {
++
++NSBezierPath* ToBezierPath(const SkPath& path) {
++  NSBezierPath* const result = [NSBezierPath bezierPath];
++  SkPath::Iter iter(path, /*forceClose=*/false);
++  SkPoint points[4];
++  SkPath::Verb verb;
++  while ((verb = iter.next(points)) != SkPath::kDone_Verb) {
++    switch (verb) {
++      case SkPath::kMove_Verb:
++        [result moveToPoint:NSMakePoint(points[0].x(), points[0].y())];
++        break;
++      case SkPath::kLine_Verb:
++        [result lineToPoint:NSMakePoint(points[1].x(), points[1].y())];
++        break;
++      case SkPath::kQuad_Verb: {
++        // As a cubic, its control points two thirds of the way to the quad's.
++        const SkPoint c1 = points[0] + (points[1] - points[0]) * (2.f / 3);
++        const SkPoint c2 = points[2] + (points[1] - points[2]) * (2.f / 3);
++        [result curveToPoint:NSMakePoint(points[2].x(), points[2].y())
++               controlPoint1:NSMakePoint(c1.x(), c1.y())
++               controlPoint2:NSMakePoint(c2.x(), c2.y())];
++        break;
++      }
++      case SkPath::kConic_Verb: {
++        // Rounded rects' corners; close enough as quads.
++        const SkPoint c1 = points[0] + (points[1] - points[0]) * 0.5523f;
++        const SkPoint c2 = points[2] + (points[1] - points[2]) * 0.5523f;
++        [result curveToPoint:NSMakePoint(points[2].x(), points[2].y())
++               controlPoint1:NSMakePoint(c1.x(), c1.y())
++               controlPoint2:NSMakePoint(c2.x(), c2.y())];
++        break;
++      }
++      case SkPath::kCubic_Verb:
++        [result curveToPoint:NSMakePoint(points[3].x(), points[3].y())
++               controlPoint1:NSMakePoint(points[1].x(), points[1].y())
++               controlPoint2:NSMakePoint(points[2].x(), points[2].y())];
++        break;
++      case SkPath::kClose_Verb:
++        [result closePath];
++        break;
++      default:
++        break;
++    }
++  }
++  return result;
++}
++
++}  // namespace
++
++void SetPopoverBackdrop(views::Widget* widget, const SkPath& shape) {
++  NSWindow* const window = widget->GetNativeWindow().GetNativeNSWindow();
++  NSView* const content = window.contentView;
++  NSView* const frame = content.superview;
++  if (!frame) {
++    return;
++  }
++  NSVisualEffectView* backdrop = nil;
++  for (NSView* view in frame.subviews) {
++    if ([view isKindOfClass:[NSVisualEffectView class]]) {
++      backdrop = static_cast<NSVisualEffectView*>(view);
++    }
++  }
++  if (!backdrop) {
++    backdrop = [[NSVisualEffectView alloc] initWithFrame:content.frame];
++    backdrop.material = NSVisualEffectMaterialPopover;
++    backdrop.blendingMode = NSVisualEffectBlendingModeBehindWindow;
++    backdrop.state = NSVisualEffectStateActive;
++    backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
++    [frame addSubview:backdrop positioned:NSWindowBelow relativeTo:content];
++  }
++  backdrop.frame = content.frame;
++  NSBezierPath* const path = ToBezierPath(shape);
++  backdrop.maskImage = [NSImage imageWithSize:content.frame.size
++                                      flipped:YES
++                               drawingHandler:^BOOL(NSRect rect) {
++                                 [NSColor.blackColor set];
++                                 [path fill];
++                                 return YES;
++                               }];
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/popover_frame.cc b/chrome/browser/ui/views/open_arc/popover_frame.cc
+index 022068512d..9f1a9161d7 100644
+--- a/chrome/browser/ui/views/open_arc/popover_frame.cc
++++ b/chrome/browser/ui/views/open_arc/popover_frame.cc
+@@ -6,7 +6,6 @@
+ 
+ #include "cc/paint/paint_flags.h"
+ #include "cc/paint/paint_shader.h"
+-#include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkPathBuilder.h"
+ #include "third_party/skia/include/core/SkRRect.h"
+ #include "third_party/skia/include/pathops/SkPathOps.h"
+@@ -26,7 +25,8 @@ constexpr float kArrowFlankTop = 1.5f;
+ constexpr float kArrowFillet = 13.5f;
+ constexpr float kArrowTipControl = 11.2f;
+ 
+-// The box and its arrow, the arrow's tip at `arrow_x`.
++}  // namespace
++
+ SkPath PopoverShape(const gfx::RectF& box, float arrow_x) {
+   const SkPath rounded = SkPath::RRect(SkRRect::MakeRectXY(
+       gfx::RectFToSkRect(box), kPopoverRadius, kPopoverRadius));
+@@ -49,8 +49,6 @@ SkPath PopoverShape(const gfx::RectF& box, float arrow_x) {
+   return shape;
+ }
+ 
+-}  // namespace
+-
+ void PaintPopoverFrame(gfx::Canvas* canvas,
+                        const gfx::RectF& box,
+                        float arrow_x,
+diff --git a/chrome/browser/ui/views/open_arc/popover_frame.h b/chrome/browser/ui/views/open_arc/popover_frame.h
+index 7f06190868..5ee039b714 100644
+--- a/chrome/browser/ui/views/open_arc/popover_frame.h
++++ b/chrome/browser/ui/views/open_arc/popover_frame.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_FRAME_H_
+ 
+ #include "third_party/skia/include/core/SkColor.h"
++#include "third_party/skia/include/core/SkPath.h"
+ 
+ namespace gfx {
+ class Canvas;
+@@ -20,6 +21,10 @@ inline constexpr int kPopoverArrowHeight = 11;
+ // Dia's popovers' corner radius.
+ inline constexpr float kPopoverRadius = 20;
+ 
++// The outline of one of Dia's popovers: `box` and its arrow, the arrow's tip
++// at `arrow_x`.
++SkPath PopoverShape(const gfx::RectF& box, float arrow_x);
++
+ // Paints the box of one of Dia's popovers, with its arrow atop it pointing
+ // up at `arrow_x`: filled with a gradient from `top` to `bottom`, edged with
+ // a 1pt `rim`.
