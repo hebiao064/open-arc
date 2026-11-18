@@ -1,0 +1,303 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Wed, 18 Nov 2026 00:04:28 -0800
+Subject: [PATCH] Show the address the way Dia's toolbar does
+
+Read off Dia's toolbar across eight sites:
+- A site's front page shows just the site; with a query, the query
+  follows it ("duckduckgo.com/?q=..."); other pages add " / title".
+- The default engine's results show as "Google / search terms", with
+  the wider slash spacing Dia uses there.
+- The text is drawn with AppKit, as Dia's is; Chromium's own text
+  drawing set it about 3% wider. Glyph columns now match Dia's exactly.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/location_bar/BUILD.gn |  6 ++
+ .../ui/views/open_arc/location_breadcrumb.cc  | 88 +++++++++++++++----
+ .../ui/views/open_arc/location_breadcrumb.h   |  3 +-
+ .../ui/views/open_arc/symbol_image_mac.h      | 11 +++
+ .../ui/views/open_arc/symbol_image_mac.mm     | 40 +++++++++
+ chrome/browser/ui/views/toolbar/BUILD.gn      |  2 -
+ 6 files changed, 128 insertions(+), 22 deletions(-)
+
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 59c6383718..d9e8757043 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -105,6 +105,12 @@ source_set("impl") {
+       "zoom_bubble_manager_views.cc",
+       "zoom_bubble_view.cc",
+     ]
++    if (is_mac) {
++      sources += [
++        "../open_arc/symbol_image_mac.h",
++        "../open_arc/symbol_image_mac.mm",
++      ]
++    }
+ 
+     deps += [
+       "//chrome/app:generated_resources",
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 9803562983..25932b981a 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -7,8 +7,13 @@
+ #include <algorithm>
+ 
+ #include "base/strings/utf_string_conversions.h"
++#include "build/build_config.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/common/webui_url_constants.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_service.h"
+ #include "components/url_formatter/url_formatter.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/url_constants.h"
+@@ -20,6 +25,10 @@
+ #include "ui/gfx/text_utils.h"
+ #include "url/gurl.h"
+ 
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#endif
++
+ namespace open_arc {
+ 
+ namespace {
+@@ -28,6 +37,14 @@ namespace {
+ constexpr int kLeadingPadding = 2;
+ 
+ constexpr char16_t kSeparator[] = u" / ";
++// Dia sets a search engine's name a hair further in, and spaces the slash
++// after it wider.
++constexpr char16_t kSearchLead[] = u"\u200A";
++constexpr char16_t kSearchSeparator[] = u" \u2009\u200A/\u2009\u200A ";
++
++#if BUILDFLAG(IS_MAC)
++constexpr float kFontSize = 13;
++#endif
+ 
+ std::u16string SiteForUrl(const GURL& url) {
+   if (url.SchemeIsHTTPOrHTTPS()) {
+@@ -61,32 +78,41 @@ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+   canvas->DrawColor(tint_ ? tint_->background
+                           : colors->GetColor(kColorLocationBarBackground));
+ 
+-  const gfx::FontList font_list;
+   gfx::Rect bounds = GetContentsBounds();
+   bounds.Inset(gfx::Insets::TLBR(0, kLeadingPadding, 0, 0));
++  const SkColor site_color =
++      tint_ ? tint_->text : colors->GetColor(kColorOmniboxText);
++  const SkColor tail_color =
++      tint_ ? tint_->text_dimmed : colors->GetColor(kColorOmniboxTextDimmed);
++
++#if BUILDFLAG(IS_MAC)
++  // Dia draws the address with AppKit, which sets text slightly tighter than
++  // Chromium does; drawing it the same way gives the same widths.
++  const gfx::ImageSkia text = TextImage(
++      {{site_, site_color}, {tail_, tail_color}}, kFontSize, bounds.width());
++  canvas->DrawImageInt(text, bounds.x(),
++                       bounds.y() + (bounds.height() - text.height() + 1) / 2);
++  return;
++#else
++  const gfx::FontList font_list;
+ 
+   const std::u16string site =
+       gfx::ElideText(site_, font_list, bounds.width(), gfx::ELIDE_TAIL);
+   const int site_width =
+       std::min(gfx::GetStringWidth(site, font_list), bounds.width());
+-  canvas->DrawStringRect(site, font_list,
+-                         tint_ ? tint_->text
+-                               : colors->GetColor(kColorOmniboxText),
+-                         gfx::Rect(bounds.x(), bounds.y(), site_width,
+-                                   bounds.height()));
+-  if (title_.empty() || site_width >= bounds.width()) {
++  canvas->DrawStringRect(
++      site, font_list, site_color,
++      gfx::Rect(bounds.x(), bounds.y(), site_width, bounds.height()));
++  if (tail_.empty() || site_width >= bounds.width()) {
+     return;
+   }
+ 
+   gfx::Rect rest = bounds;
+   rest.Inset(gfx::Insets::TLBR(0, site_width, 0, 0));
+   const std::u16string tail =
+-      gfx::ElideText(kSeparator + title_, font_list, rest.width(),
+-                     gfx::ELIDE_TAIL);
+-  canvas->DrawStringRect(
+-      tail, font_list,
+-      tint_ ? tint_->text_dimmed : colors->GetColor(kColorOmniboxTextDimmed),
+-      rest);
++      gfx::ElideText(tail_, font_list, rest.width(), gfx::ELIDE_TAIL);
++  canvas->DrawStringRect(tail, font_list, tail_color, rest);
++#endif
+ }
+ 
+ void LocationBreadcrumb::PrimaryPageChanged(content::Page& page) {
+@@ -99,7 +125,7 @@ void LocationBreadcrumb::TitleWasSet(content::NavigationEntry* entry) {
+ 
+ void LocationBreadcrumb::Refresh() {
+   site_.clear();
+-  title_.clear();
++  tail_.clear();
+   is_new_tab_page_ = false;
+   if (content::WebContents* contents = web_contents()) {
+     const GURL& url = contents->GetVisibleURL();
+@@ -107,11 +133,35 @@ void LocationBreadcrumb::Refresh() {
+                                  url.host() == chrome::kChromeUINewTabHost;
+     is_new_tab_page_ = is_new_tab_page;
+     if (url.is_valid() && !is_new_tab_page) {
+-      site_ = SiteForUrl(url);
+-      const std::u16string& title = contents->GetTitle();
+-      if (title != site_ && title != base::UTF8ToUTF16(url.spec()) &&
+-          title != url_formatter::FormatUrl(url)) {
+-        title_ = title;
++      // Dia's rules, read off its toolbar: the default engine's results show
++      // as "Engine / search", a site's front page as the bare site (with its
++      // query, if any, appended), and any other page as "site / title".
++      const TemplateURLService* search =
++          TemplateURLServiceFactory::GetForProfile(
++              Profile::FromBrowserContext(contents->GetBrowserContext()));
++      const TemplateURL* engine =
++          search ? search->GetDefaultSearchProvider() : nullptr;
++      std::u16string search_terms;
++      if (engine && search->IsSearchResultsPageFromDefaultSearchProvider(url) &&
++          engine->ExtractSearchTermsFromURL(url, search->search_terms_data(),
++                                            &search_terms) &&
++          !search_terms.empty()) {
++        site_ = kSearchLead + engine->short_name();
++        tail_ = kSearchSeparator + search_terms;
++      } else {
++        site_ = SiteForUrl(url);
++        if (url.SchemeIsHTTPOrHTTPS() && url.path() == "/") {
++          if (url.has_query()) {
++            tail_ = u"/?" + base::UTF8ToUTF16(url.query());
++          }
++        } else {
++          const std::u16string& title = contents->GetTitle();
++          if (!title.empty() && title != site_ &&
++              title != base::UTF8ToUTF16(url.spec()) &&
++              title != url_formatter::FormatUrl(url)) {
++            tail_ = kSeparator + title;
++          }
++        }
+       }
+     }
+   }
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index f92e3f8646..1c6003a47f 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -49,7 +49,8 @@ class LocationBreadcrumb : public views::View,
+   void Refresh();
+ 
+   std::u16string site_;
+-  std::u16string title_;
++  // Dimmed text after the site: " / title", or a front page's "/?query".
++  std::u16string tail_;
+   bool is_new_tab_page_ = false;
+   std::optional<PageTint> tint_;
+ };
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.h b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+index 940e439154..23c7edd992 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.h
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+@@ -6,6 +6,8 @@
+ #define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_SYMBOL_IMAGE_MAC_H_
+ 
+ #include <string>
++#include <utility>
++#include <vector>
+ 
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/gfx/font.h"
+@@ -22,6 +24,15 @@ gfx::ImageSkia SymbolImage(
+     SkColor color,
+     gfx::Font::Weight weight = gfx::Font::Weight::NORMAL);
+ 
++// Draws `runs`, pieces of text each in its own color, as one line in the
++// system font at `point_size` the way AppKit does, which spaces it a little
++// tighter than Chromium's own text drawing. Wider than `max_width` and it is
++// cut short with an ellipsis.
++gfx::ImageSkia TextImage(
++    const std::vector<std::pair<std::u16string, SkColor>>& runs,
++    float point_size,
++    int max_width);
++
+ // The user's accent color, which macOS draws text cursors in.
+ SkColor ControlAccentColor();
+ 
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+index 1af6f96a18..3eea0f1b62 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+@@ -6,6 +6,8 @@
+ 
+ #import <AppKit/AppKit.h>
+ 
++#include <algorithm>
++
+ #include "base/strings/sys_string_conversions.h"
+ #include "skia/ext/skia_utils_mac.h"
+ #include "ui/gfx/image/image_skia_util_mac.h"
+@@ -62,6 +64,44 @@ NSFontWeight ToNSFontWeight(gfx::Font::Weight weight) {
+   return gfx::ImageSkiaFromResizedNSImage(image, image.size);
+ }
+ 
++gfx::ImageSkia TextImage(
++    const std::vector<std::pair<std::u16string, SkColor>>& runs,
++    float point_size,
++    int max_width) {
++  if (max_width <= 0) {
++    return gfx::ImageSkia();
++  }
++  NSMutableParagraphStyle* const style = [[NSMutableParagraphStyle alloc] init];
++  style.lineBreakMode = NSLineBreakByTruncatingTail;
++  NSFont* const font = [NSFont systemFontOfSize:point_size];
++  NSMutableAttributedString* const string =
++      [[NSMutableAttributedString alloc] init];
++  for (const auto& [text, color] : runs) {
++    [string
++        appendAttributedString:[[NSAttributedString alloc]
++                                   initWithString:base::SysUTF16ToNSString(text)
++                                       attributes:@{
++                                         NSFontAttributeName : font,
++                                         NSForegroundColorAttributeName :
++                                             skia::SkColorToSRGBNSColor(color),
++                                         NSParagraphStyleAttributeName : style,
++                                       }]];
++  }
++  if (string.length == 0) {
++    return gfx::ImageSkia();
++  }
++  const NSSize full = string.size;
++  const NSSize size = NSMakeSize(std::min<CGFloat>(ceil(full.width), max_width),
++                                 ceil(full.height));
++  NSImage* const image = [NSImage imageWithSize:size
++                                        flipped:NO
++                                 drawingHandler:^BOOL(NSRect rect) {
++                                   [string drawInRect:rect];
++                                   return YES;
++                                 }];
++  return gfx::ImageSkiaFromResizedNSImage(image, size);
++}
++
+ SkColor ControlAccentColor() {
+   NSColor* const color = [NSColor.controlAccentColor
+       colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+index 8c4ba8a591..3aea2b05c8 100644
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -226,8 +226,6 @@ source_set("impl") {
+     sources += [
+       "../open_arc/chat_button.cc",
+       "../open_arc/chat_button.h",
+-      "../open_arc/symbol_image_mac.h",
+-      "../open_arc/symbol_image_mac.mm",
+       "webui_toolbar_web_view_util_mac.h",
+       "webui_toolbar_web_view_util_mac.mm",
+     ]
