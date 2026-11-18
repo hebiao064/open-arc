@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 23:17:37 -0800
+Subject: [PATCH] Offer Dia's Search Google for Image on images, not Google
+ Lens
+
+Compared side by side on wikipedia.org's logo: the image menus now match
+item for item, 182 wide like Dia's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../render_view_context_menu.cc               | 35 +++++--------------
+ 1 file changed, 9 insertions(+), 26 deletions(-)
+
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+index d38d13a57d..2f448409b7 100644
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -2435,32 +2435,15 @@ void RenderViewContextMenu::AppendSearchWebForImageItems() {
+     return;
+   }
+ 
+-  const int search_for_image_idc = GetSearchForImageIdc();
+-  auto* entry_point_controller =
+-      GetBrowser() ? lens::LensOverlayEntryPointController::From(GetBrowser())
+-                   : nullptr;
+-  ui::ImageModel icon = GetLensContextMenuIcon();
+-  if (entry_point_controller && entry_point_controller->IsEnabled() &&
+-      lens::features::UseLensOverlayForImageSearch()) {
+-    // If the entrypoint is ephermally hidden, don't add the item.
+-    if (!entry_point_controller->AreVisible()) {
+-      return;
+-    }
+-    menu_model_.AddItemWithStringIdAndIcon(
+-        search_for_image_idc, IDS_LENS_OVERLAY_IMAGE_ENTRYPOINT_LABEL_ALT3,
+-        icon);
+-  } else {
+-    menu_model_.AddItemWithIcon(
+-        search_for_image_idc,
+-        l10n_util::GetStringFUTF16(IDS_CONTENT_CONTEXT_SEARCHLENSFORIMAGE,
+-                                   provider->short_name()),
+-        icon);
+-  }
+-  const int command_index =
+-      menu_model_.GetIndexOfCommandId(search_for_image_idc).value();
+-  menu_model_.SetElementIdentifierAt(command_index, kSearchForImageItem);
+-
+-  MaybePrepareForLensQuery();
++  // Open Arc: Dia's plain "Search Google for Image", not Google Lens.
++  menu_model_.AddItem(
++      IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE,
++      l10n_util::GetStringFUTF16(IDS_CONTENT_CONTEXT_SEARCHWEBFORIMAGE,
++                                 provider->short_name()));
++  menu_model_.SetElementIdentifierAt(
++      menu_model_.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_SEARCHWEBFORIMAGE)
++          .value(),
++      kSearchForImageItem);
+ }
+ 
+ void RenderViewContextMenu::AppendGlicShareImageItem() {
