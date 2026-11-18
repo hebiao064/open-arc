@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 23:06:39 -0800
+Subject: [PATCH] Open as Split puts the clicked tab beside the active one, as
+ in Dia
+
+Chromium's command opened a split with a tab picker on the other side; that
+stays for the active tab itself.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/open_arc/tab_menu.cc | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/tab_menu.cc b/chrome/browser/ui/views/open_arc/tab_menu.cc
+index 08ad32f234..da9dedd0a0 100644
+--- a/chrome/browser/ui/views/open_arc/tab_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_menu.cc
+@@ -31,6 +31,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+ #include "chrome/browser/ui/profiles/profile_colors_util.h"
+ #include "chrome/browser/ui/tab_ui_helper.h"
++#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_utils.h"
+ #include "chrome/browser/ui/views/open_arc/profile_move.h"
+@@ -39,6 +40,7 @@
+ #include "components/bookmarks/browser/bookmark_model.h"
+ #include "components/bookmarks/browser/bookmark_node.h"
+ #include "components/bookmarks/browser/bookmark_utils.h"
++#include "components/split_tabs/split_tab_visual_data.h"
+ #include "components/tabs/public/tab_context_menu_command.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
+@@ -357,7 +359,16 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+         RunOnTab(IDC_FOCUS_LOCATION);
+         break;
+       case kSplit:
+-        model->ExecuteContextMenuCommand(Index(), tabs::CommandAddToSplit);
++        // Dia shows the tab beside the active one; on the active tab itself,
++        // the other side asks which tab to show.
++        if (Index() != model->active_index() && !tab->IsSplit() &&
++            !model->GetActiveTab()->IsSplit()) {
++          model->AddToNewSplit(
++              {Index()}, split_tabs::SplitTabVisualData(),
++              split_tabs::SplitTabCreatedSource::kTabContextMenu);
++        } else {
++          model->ExecuteContextMenuCommand(Index(), tabs::CommandAddToSplit);
++        }
+         break;
+       case kDuplicate:
+         model->ExecuteContextMenuCommand(Index(), tabs::CommandDuplicate);
