@@ -1,0 +1,1489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Wed, 18 Nov 2026 02:07:14 -0800
+Subject: [PATCH] Show downloads in Dia's sidebar button and popover
+
+A download now shows a button atop the sidebar beside the profile name
+and pops up Dia's "Recent Downloads" popover from it: a row per download
+with its name and type, or progress, a Show in Finder button, Clear, and
+View all downloads, drawn to Dia's measurements in light and dark, with
+Dia's hover pill. The list grows while open, Clear empties it (kept across
+restarts) and hides the button, and only the last day's downloads are
+listed. Chromium's toolbar download button and bubble no longer show. The
+popover frame is shared with the bookmark popover's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  21 +
+ chrome/browser/download/download_prefs.cc     |   2 +
+ .../bubble/download_toolbar_ui_controller.cc  |   8 +
+ chrome/browser/ui/views/location_bar/BUILD.gn |   6 +
+ .../ui/views/open_arc/bookmark_popover.cc     |  72 +-
+ .../ui/views/open_arc/downloads_button.cc     | 182 ++++++
+ .../ui/views/open_arc/downloads_button.h      |  81 +++
+ .../ui/views/open_arc/downloads_popover.cc    | 613 ++++++++++++++++++
+ .../ui/views/open_arc/downloads_popover.h     |  39 ++
+ .../ui/views/open_arc/popover_frame.cc        |  79 +++
+ .../browser/ui/views/open_arc/popover_frame.h |  35 +
+ .../vertical_tab_strip_top_container.cc       |  46 +-
+ .../vertical_tab_strip_top_container.h        |  11 +
+ chrome/common/pref_names.h                    |   4 +
+ 14 files changed, 1131 insertions(+), 68 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/downloads_button.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/downloads_button.h
+ create mode 100644 chrome/browser/ui/views/open_arc/downloads_popover.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/downloads_popover.h
+ create mode 100644 chrome/browser/ui/views/open_arc/popover_frame.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/popover_frame.h
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 3afb9d8e03..7f5200a8fa 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10706,6 +10706,27 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_SHARE_MAC" desc="In Title Case: The File menu item with a submenu of ways to share the page.">
+         Share…
+       </message>
++      <message name="IDS_OPEN_ARC_DOWNLOADS" desc="Accessible name of the button atop the sidebar that opens the recent downloads popover.">
++        Downloads
++      </message>
++      <message name="IDS_OPEN_ARC_RECENT_DOWNLOADS" desc="Title of the popover listing recent downloads, shown in capitals.">
++        Recent Downloads
++      </message>
++      <message name="IDS_OPEN_ARC_CLEAR_DOWNLOADS" desc="Button in the recent downloads popover that empties its list, leaving the files.">
++        Clear
++      </message>
++      <message name="IDS_OPEN_ARC_SHOW_IN_FINDER" desc="Accessible name of the button in a recent download's row that shows the file in Finder.">
++        Show in Finder
++      </message>
++      <message name="IDS_OPEN_ARC_VIEW_ALL_DOWNLOADS" desc="Row at the bottom of the recent downloads popover that opens the downloads page.">
++        View all downloads
++      </message>
++      <message name="IDS_OPEN_ARC_DOWNLOAD_PROGRESS" desc="A download's progress in the recent downloads popover, e.g. '1.2 MB of 5 MB'.">
++        <ph name="RECEIVED">$1<ex>1.2 MB</ex></ph> of <ph name="TOTAL">$2<ex>5 MB</ex></ph>
++      </message>
++      <message name="IDS_OPEN_ARC_DOWNLOAD_FAILED" desc="Shown under a download that failed in the recent downloads popover.">
++        Failed
++      </message>
+       <message name="IDS_OPEN_ARC_APPEARANCE_MAC" desc="In Title Case: The View submenu that picks light or dark appearance.">
+         Appearance
+       </message>
+diff --git a/chrome/browser/download/download_prefs.cc b/chrome/browser/download/download_prefs.cc
+index 05a009d7a5..f77299d29a 100644
+--- a/chrome/browser/download/download_prefs.cc
++++ b/chrome/browser/download/download_prefs.cc
+@@ -360,6 +360,8 @@ void DownloadPrefs::RegisterProfilePrefs(
+   registry->RegisterListPref(prefs::kDownloadExtensionsToOpenByPolicy, {});
+   registry->RegisterListPref(prefs::kDownloadAllowedURLsForOpenByPolicy, {});
+   registry->RegisterBooleanPref(prefs::kDownloadDirUpgraded, false);
++  registry->RegisterTimePref(prefs::kOpenArcDownloadsClearedTime,
++                             base::Time());
+   registry->RegisterIntegerPref(prefs::kSaveFileType,
+                                 content::SAVE_PAGE_TYPE_AS_COMPLETE_HTML);
+   registry->RegisterIntegerPref(policy::policy_prefs::kDownloadRestrictions, 0);
+diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+index 10b7682418..87f1a23d2f 100644
+--- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
++++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
+@@ -144,11 +144,16 @@ void DownloadToolbarUIController::TearDownPreBrowserWindowDestruction() {
+ }
+ 
+ void DownloadToolbarUIController::Show() {
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: downloads show in the sidebar's top row, as in Dia.
++  return;
++#else
+   auto* container = GetPinnedToolbarActions(browser_view_);
+   if (!container) {
+     return;
+   }
+   container->ShowActionEphemerallyInToolbar(kActionShowDownloads, true);
++#endif
+ }
+ 
+ void DownloadToolbarUIController::Hide() {
+@@ -286,6 +291,8 @@ void DownloadToolbarUIController::OpenSecuritySubpage(
+ // we do not show the partial view. If the partial view is already showing,
+ // there is nothing to do here, the controller should update the partial view.
+ void DownloadToolbarUIController::ShowDetails() {
++#if !BUILDFLAG(IS_MAC)
++  // Open Arc: Dia doesn't pop its downloads up when they finish.
+   if (bubble_delegate_ || pending_bubble_) {
+     return;
+   }
+@@ -297,6 +304,7 @@ void DownloadToolbarUIController::ShowDetails() {
+                             base::Unretained(this)));
+   }
+   ShowBubble(DownloadBubbleMode::kPartial);
++#endif
+ }
+ 
+ void DownloadToolbarUIController::HideDetails() {
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 7ba59771b4..1c125f221f 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -111,10 +111,16 @@ source_set("impl") {
+         "../open_arc/address_actions.h",
+         "../open_arc/bookmark_popover.cc",
+         "../open_arc/bookmark_popover.h",
++        "../open_arc/downloads_button.cc",
++        "../open_arc/downloads_button.h",
++        "../open_arc/downloads_popover.cc",
++        "../open_arc/downloads_popover.h",
+         "../open_arc/menu_icon.cc",
+         "../open_arc/menu_icon.h",
+         "../open_arc/menu_popup_mac.h",
+         "../open_arc/menu_popup_mac.mm",
++        "../open_arc/popover_frame.cc",
++        "../open_arc/popover_frame.h",
+         "../open_arc/share_services_mac.h",
+         "../open_arc/share_services_mac.mm",
+         "../open_arc/site_menu.cc",
+diff --git a/chrome/browser/ui/views/open_arc/bookmark_popover.cc b/chrome/browser/ui/views/open_arc/bookmark_popover.cc
+index e6b52da0ab..d800765d00 100644
+--- a/chrome/browser/ui/views/open_arc/bookmark_popover.cc
++++ b/chrome/browser/ui/views/open_arc/bookmark_popover.cc
+@@ -18,7 +18,6 @@
+ #include "base/scoped_observation.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "cc/paint/paint_flags.h"
+-#include "cc/paint/paint_shader.h"
+ #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/bookmarks/bookmark_editor.h"
+@@ -26,6 +25,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/open_arc/menu_popup_mac.h"
++#include "chrome/browser/ui/views/open_arc/popover_frame.h"
+ #include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/bookmarks/browser/bookmark_model.h"
+@@ -33,9 +33,6 @@
+ #include "components/favicon/content/content_favicon_driver.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "content/public/browser/web_contents.h"
+-#include "third_party/skia/include/core/SkPath.h"
+-#include "third_party/skia/include/core/SkPathBuilder.h"
+-#include "third_party/skia/include/pathops/SkPathOps.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+@@ -43,7 +40,6 @@
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/font_list.h"
+ #include "ui/gfx/geometry/rect_f.h"
+-#include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/image/image_skia_operations.h"
+ #include "ui/gfx/scoped_canvas.h"
+ #include "ui/gfx/skia_util.h"
+@@ -62,22 +58,11 @@ namespace open_arc {
+ 
+ namespace {
+ 
+-// Measured from Dia's popover, in points. The box is 380 by 214 and rounded
+-// by 20, with a 1-point rim, and its arrow, 25 wide at the base and 10.5
+-// high, rises from its top edge to the bookmark icon's center.
++// Measured from Dia's popover, in points. The box is 380 by 214, and its
++// arrow rises from its top edge to the bookmark icon's center.
+ constexpr int kWidth = 380;
+ constexpr int kBoxHeight = 214;
+-constexpr float kRadius = 20;
+-constexpr float kRim = 1;
+-// The box starts this far down the widget, leaving room for the arrow, whose
+-// tip is half a point from the widget's top.
+-constexpr int kBoxTop = 11;
+-// The arrow's flanks run at 45 degrees and meet in a rounded tip, and curve
+-// into the box's edge.
+-constexpr float kArrowFlankBottom = 10;
+-constexpr float kArrowFlankTop = 1.5f;
+-constexpr float kArrowFillet = 13.5f;
+-constexpr float kArrowTipControl = 11.2f;
++constexpr int kBoxTop = kPopoverArrowHeight;
+ 
+ constexpr int kPadding = 16;
+ // The title row: "Bookmark added" in 15.5-point bold, and the site's icon
+@@ -169,29 +154,6 @@ const Colors& GetColors() {
+   return MenusAreDark() ? kDark : kLight;
+ }
+ 
+-// The box and its arrow, the arrow's tip at `arrow_x`.
+-SkPath PopoverShape(const gfx::RectF& box, float arrow_x) {
+-  const SkPath rounded = SkPath::RRect(
+-      SkRRect::MakeRectXY(gfx::RectFToSkRect(box), kRadius, kRadius));
+-  const float top = box.y();
+-  SkPathBuilder arrow;
+-  arrow.moveTo(arrow_x - kArrowFillet, top + kRim);
+-  arrow.lineTo(arrow_x - kArrowFillet, top);
+-  arrow.quadTo(arrow_x - kArrowFlankBottom - kArrowFlankTop, top,
+-               arrow_x - kArrowFlankBottom, top - kArrowFlankTop);
+-  arrow.lineTo(arrow_x - kArrowFlankTop, top - kArrowFlankBottom);
+-  arrow.quadTo(arrow_x, top - kArrowTipControl, arrow_x + kArrowFlankTop,
+-               top - kArrowFlankBottom);
+-  arrow.lineTo(arrow_x + kArrowFlankBottom, top - kArrowFlankTop);
+-  arrow.quadTo(arrow_x + kArrowFlankBottom + kArrowFlankTop, top,
+-               arrow_x + kArrowFillet, top);
+-  arrow.lineTo(arrow_x + kArrowFillet, top + kRim);
+-  arrow.close();
+-  SkPath shape;
+-  Op(rounded, arrow.detach(), kUnion_SkPathOp, &shape);
+-  return shape;
+-}
+-
+ void FillRoundRect(gfx::Canvas* canvas,
+                    const gfx::RectF& rect,
+                    float radius,
+@@ -424,26 +386,8 @@ class BookmarkPopover : public views::View,
+   }
+ 
+   void OnPaint(gfx::Canvas* canvas) override {
+-    const gfx::RectF box(0, kBoxTop, kWidth, kBoxHeight);
+-    const SkPath shape = PopoverShape(box, arrow_x_);
+-    {
+-      gfx::ScopedCanvas scoped(canvas);
+-      canvas->ClipPath(shape, /*do_anti_alias=*/true);
+-      cc::PaintFlags fill;
+-      const SkPoint points[] = {{0, 0}, {0, kBoxTop + kBoxHeight}};
+-      const SkColor4f colors[] = {SkColor4f::FromColor(colors_.top),
+-                                  SkColor4f::FromColor(colors_.bottom)};
+-      fill.setShader(cc::PaintShader::MakeLinearGradient(
+-          points, colors, nullptr, 2, SkTileMode::kClamp));
+-      canvas->DrawRect(gfx::RectF(GetLocalBounds()), fill);
+-      // Stroked twice as wide as the rim, half of it clipped away.
+-      cc::PaintFlags rim;
+-      rim.setAntiAlias(true);
+-      rim.setStyle(cc::PaintFlags::kStroke_Style);
+-      rim.setStrokeWidth(2 * kRim);
+-      rim.setColor(colors_.rim);
+-      canvas->DrawPath(shape, rim);
+-    }
++    PaintPopoverFrame(canvas, gfx::RectF(0, kBoxTop, kWidth, kBoxHeight),
++                      arrow_x_, colors_.top, colors_.bottom, colors_.rim);
+ 
+     {
+       // Dia's title sits half a point further right and down than whole
+@@ -665,8 +609,8 @@ void ShowBookmarkPopover(BrowserWindowInterface* browser,
+   // Like an NSPopover, it's centered on the icon, but kept on the screen.
+   const gfx::Rect screen = parent->GetWorkAreaBoundsInScreen();
+   const float center = anchor_bounds.x() + anchor_bounds.width() / 2.f;
+-  const int x = std::clamp<int>(std::round(center - kWidth / 2.f),
+-                                screen.x(), screen.right() - kWidth);
++  const int x = std::clamp<int>(std::round(center - kWidth / 2.f), screen.x(),
++                                screen.right() - kWidth);
+   // The arrow's tip, half a point down the widget, 1.5 into the hovered
+   // field's bottom edge, which is 15 below the icon's center.
+   const int y = anchor_bounds.CenterPoint().y() + 13;
+diff --git a/chrome/browser/ui/views/open_arc/downloads_button.cc b/chrome/browser/ui/views/open_arc/downloads_button.cc
+new file mode 100644
+index 0000000000..2dd75f870e
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/downloads_button.cc
+@@ -0,0 +1,182 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/downloads_button.h"
++
++#include <algorithm>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/task/sequenced_task_runner.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/views/open_arc/downloads_popover.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/download/public/common/download_item.h"
++#include "content/public/browser/download_manager.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/scoped_canvas.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/widget/widget.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia, in points.
++constexpr float kRadius = 11;
++constexpr float kIconSize = 16.5f;
++
++}  // namespace
++
++DownloadsButton::DownloadsButton(BrowserWindowInterface* browser)
++    : views::Button(base::BindRepeating(&DownloadsButton::Toggle,
++                                        base::Unretained(this))),
++      browser_(browser),
++      notifier_(browser->GetProfile()->GetDownloadManager(), this) {
++  GetViewAccessibility().SetName(
++      l10n_util::GetStringUTF16(IDS_OPEN_ARC_DOWNLOADS));
++  pref_registrar_.Init(browser->GetProfile()->GetPrefs());
++  pref_registrar_.Add(
++      prefs::kOpenArcDownloadsClearedTime,
++      base::BindRepeating(&DownloadsButton::Update, base::Unretained(this)));
++  Update();
++}
++
++DownloadsButton::~DownloadsButton() = default;
++
++gfx::Size DownloadsButton::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(kSize, kSize);
++}
++
++void DownloadsButton::PaintButtonContents(gfx::Canvas* canvas) {
++  const bool dark = MenusAreDark();
++  const bool hovered =
++      GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
++  if (hovered || popover_showing_) {
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(dark ? SkColorSetA(SK_ColorWHITE, 0x29)
++                        : SkColorSetA(SK_ColorBLACK, 0x14));
++    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRadius, flags);
++  }
++  // Dia's icon is 55% white, or 50% black.
++  const gfx::ImageSkia icon = SymbolImage(
++      "arrow.down.circle", kIconSize, dark ? SK_ColorWHITE : SK_ColorBLACK);
++  cc::PaintFlags icon_flags;
++  icon_flags.setAlphaf(dark ? 0.55f : 0.5f);
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->sk_canvas()->translate((width() - icon.width()) / 2.f,
++                                 (height() - icon.height()) / 2.f);
++  canvas->DrawImageInt(icon, 0, 0, icon_flags);
++}
++
++void DownloadsButton::OnDownloadCreated(content::DownloadManager* manager,
++                                        download::DownloadItem* item) {
++  // Like Dia, pops the list up in the window a download starts in. Ones
++  // loaded from history aren't in progress.
++  if (item->GetState() == download::DownloadItem::IN_PROGRESS &&
++      !item->IsTemporary() && !item->IsTransient() &&
++      GetLastActiveBrowserWindowInterfaceWithAnyProfile() == browser_) {
++    pending_download_ = item->GetId();
++  }
++  Update();
++}
++
++void DownloadsButton::OnDownloadUpdated(content::DownloadManager* manager,
++                                        download::DownloadItem* item) {
++  Update();
++}
++
++void DownloadsButton::OnDownloadRemoved(content::DownloadManager* manager,
++                                        download::DownloadItem* item) {
++  Update();
++}
++
++void DownloadsButton::OnManagerInitialized(content::DownloadManager* manager) {
++  Update();
++}
++
++void DownloadsButton::Update() {
++  const std::vector<download::DownloadItem*> recent =
++      GetRecentDownloads(browser_->GetProfile());
++  if (pending_download_) {
++    // Once the download is listed, unless it ends first without being.
++    if (std::ranges::any_of(recent, [this](download::DownloadItem* item) {
++          return item->GetId() == *pending_download_;
++        })) {
++      // Once the sidebar's top row has laid out with this button in it.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&DownloadsButton::ShowPopover,
++                                    weak_factory_.GetWeakPtr()));
++    } else {
++      download::DownloadItem* const item =
++          browser_->GetProfile()->GetDownloadManager()->GetDownload(
++              *pending_download_);
++      if (!item || item->GetState() != download::DownloadItem::IN_PROGRESS) {
++        pending_download_.reset();
++      }
++    }
++  }
++  const bool has_downloads = !recent.empty();
++  if (has_downloads == has_downloads_) {
++    return;
++  }
++  has_downloads_ = has_downloads;
++  // The sidebar's top row shows it, or not, when it lays out again.
++  PreferredSizeChanged();
++}
++
++void DownloadsButton::Toggle() {
++  if (base::TimeTicks::Now() - popover_closed_ < base::Milliseconds(250)) {
++    return;
++  }
++  ShowPopover();
++}
++
++void DownloadsButton::ShowPopover() {
++  if (popover_showing_ || !GetWidget()) {
++    return;
++  }
++  GetWidget()->LayoutRootViewIfNecessary();
++  if (!IsDrawn()) {
++    return;
++  }
++  pending_download_.reset();
++  popover_showing_ = true;
++  SchedulePaint();
++  popover_ =
++      ShowDownloadsPopover(browser_, this,
++                           base::BindOnce(&DownloadsButton::OnPopoverClosed,
++                                          weak_factory_.GetWeakPtr()));
++}
++
++void DownloadsButton::OnThemeChanged() {
++  views::Button::OnThemeChanged();
++  // The popover, a widget of its own, follows View > Appearance too. It picks
++  // its colors as it paints.
++  if (popover_) {
++    popover_->GetRootView()->SchedulePaint();
++  }
++}
++
++void DownloadsButton::OnPopoverClosed() {
++  popover_ = nullptr;
++  popover_showing_ = false;
++  popover_closed_ = base::TimeTicks::Now();
++  SchedulePaint();
++}
++
++BEGIN_METADATA(DownloadsButton)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/downloads_button.h b/chrome/browser/ui/views/open_arc/downloads_button.h
+new file mode 100644
+index 0000000000..956131fb54
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/downloads_button.h
+@@ -0,0 +1,81 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_DOWNLOADS_BUTTON_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_DOWNLOADS_BUTTON_H_
++
++#include <cstdint>
++#include <optional>
++
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/time/time.h"
++#include "components/download/content/public/all_download_item_notifier.h"
++#include "components/prefs/pref_change_registrar.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/button/button.h"
++
++class BrowserWindowInterface;
++
++namespace open_arc {
++
++// Dia's downloads button, atop the sidebar beside the profile name. It's
++// there while there are recent downloads, and opens a popover listing them,
++// as a download starting does.
++class DownloadsButton : public views::Button,
++                        public download::AllDownloadItemNotifier::Observer {
++  METADATA_HEADER(DownloadsButton, views::Button)
++
++ public:
++  // Measured from Dia, in points.
++  static constexpr int kSize = 34;
++  static constexpr int kTrailingInset = 0;
++
++  explicit DownloadsButton(BrowserWindowInterface* browser);
++  DownloadsButton(const DownloadsButton&) = delete;
++  DownloadsButton& operator=(const DownloadsButton&) = delete;
++  ~DownloadsButton() override;
++
++  // Whether there are recent downloads to show it for.
++  bool has_downloads() const { return has_downloads_; }
++
++  // views::Button:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++  void OnThemeChanged() override;
++
++  // download::AllDownloadItemNotifier::Observer:
++  void OnDownloadCreated(content::DownloadManager* manager,
++                         download::DownloadItem* item) override;
++  void OnDownloadUpdated(content::DownloadManager* manager,
++                         download::DownloadItem* item) override;
++  void OnDownloadRemoved(content::DownloadManager* manager,
++                         download::DownloadItem* item) override;
++  void OnManagerInitialized(content::DownloadManager* manager) override;
++
++ private:
++  void Update();
++  void Toggle();
++  void ShowPopover();
++  void OnPopoverClosed();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  download::AllDownloadItemNotifier notifier_;
++  PrefChangeRegistrar pref_registrar_;
++  bool has_downloads_ = false;
++  bool popover_showing_ = false;
++  raw_ptr<views::Widget> popover_ = nullptr;
++  // A download that started in this window, to show the popover for once it
++  // can.
++  std::optional<uint32_t> pending_download_;
++  // When the popover last closed: a press that closed it by taking its
++  // activation shouldn't open it again.
++  base::TimeTicks popover_closed_;
++  base::WeakPtrFactory<DownloadsButton> weak_factory_{this};
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_DOWNLOADS_BUTTON_H_
+diff --git a/chrome/browser/ui/views/open_arc/downloads_popover.cc b/chrome/browser/ui/views/open_arc/downloads_popover.cc
+new file mode 100644
+index 0000000000..ece0dfeb8c
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/downloads_popover.cc
+@@ -0,0 +1,613 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/downloads_popover.h"
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <string>
++#include <utility>
++
++#include "base/byte_size.h"
++#include "base/files/file_path.h"
++#include "base/functional/bind.h"
++#include "base/functional/callback.h"
++#include "base/i18n/case_conversion.h"
++#include "base/memory/raw_ptr.h"
++#include "base/numerics/safe_conversions.h"
++#include "base/scoped_observation.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/task/sequenced_task_runner.h"
++#include "base/time/time.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/views/open_arc/popover_frame.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/common/pref_names.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/download/content/public/all_download_item_notifier.h"
++#include "components/download/public/common/download_item.h"
++#include "components/prefs/pref_service.h"
++#include "content/public/browser/download_manager.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/text/bytes_formatting.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/insets_f.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/scoped_canvas.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's popover, in points, down from the box's top edge.
++constexpr int kWidth = 260;
++constexpr int kBoxTop = kPopoverArrowHeight;
++constexpr int kMaxRows = 5;
++// "RECENT DOWNLOADS" in 11-point medium, and a Clear button.
++constexpr int kHeaderHeight = 42;
++constexpr int kHeaderLeft = 12;
++constexpr float kHeaderBaseline = 25.5f;
++constexpr float kHeaderSize = 11;
++constexpr int kClearTop = 10;
++constexpr int kClearHeight = 24;
++constexpr int kClearRightInset = 10;
++constexpr int kClearPadding = 9;
++constexpr float kClearRadius = 8;
++constexpr float kClearTextSize = 13;
++// A row per download: an arrow, the file's name in 12 points and its type,
++// or progress, in 10.5 under it, and a button that shows it in Finder.
++// Hovered, it's backed by a pill 4 in from the box's sides.
++constexpr int kRowHeight = 36;
++constexpr int kRowHoverInset = 4;
++constexpr float kRowIconCenterX = 22.5f;
++constexpr float kRowIconSize = 13;
++constexpr int kRowTextLeft = 40;
++constexpr float kNameBaseline = 16;
++constexpr float kNameSize = 12;
++constexpr float kDetailBaseline = 29;
++constexpr float kDetailSize = 10.5f;
++constexpr int kRevealCenterX = 238;
++constexpr int kRevealHitSize = 24;
++constexpr float kRevealSize = 13.5f;
++// "View all downloads", in 12 points, and an arrow.
++constexpr int kFooterHeight = 40;
++constexpr int kViewAllLeft = 12;
++constexpr float kViewAllBaseline = 22;
++constexpr int kViewAllIconCenterX = 237;
++constexpr float kViewAllIconCenterY = 17.75f;
++constexpr float kViewAllIconSize = 13.5f;
++// The system font's ascent, in ems.
++constexpr float kAscent = 0.952f;
++
++struct Colors {
++  SkColor rim;
++  SkColor top;
++  SkColor bottom;
++  SkColor header;
++  SkColor clear;
++  SkColor clear_hovered;
++  SkColor clear_text;
++  SkColor icon;
++  SkColor name;
++  SkColor detail;
++  SkColor reveal;
++  SkColor row_hovered;
++  SkColor view_all;
++  SkColor view_all_icon;
++};
++
++// Dia's colors, read off screenshots over a page.
++constexpr Colors kDark = {
++    .rim = SkColorSetRGB(0x3D, 0x42, 0x47),
++    .top = SkColorSetRGB(0x21, 0x23, 0x24),
++    .bottom = SkColorSetRGB(0x20, 0x22, 0x23),
++    .header = SkColorSetRGB(0xA9, 0xA7, 0xAB),
++    .clear = SkColorSetRGB(0x32, 0x33, 0x34),
++    .clear_hovered = SkColorSetRGB(0x38, 0x3A, 0x3B),
++    .clear_text = SkColorSetRGB(0xCA, 0xCA, 0xCF),
++    .icon = SkColorSetRGB(0xA8, 0xAA, 0xAC),
++    .name = SK_ColorWHITE,
++    .detail = SkColorSetRGB(0xB8, 0xB8, 0xBE),
++    .reveal = SkColorSetRGB(0x9C, 0x9D, 0x9E),
++    .row_hovered = SkColorSetA(SK_ColorBLACK, 0x0F),
++    .view_all = SkColorSetRGB(0xE8, 0xE9, 0xEA),
++    .view_all_icon = SkColorSetRGB(0x9D, 0x9D, 0x9D),
++};
++
++constexpr Colors kLight = {
++    .rim = SkColorSetRGB(0xFD, 0xFF, 0xFF),
++    .top = SkColorSetRGB(0xF4, 0xF6, 0xF8),
++    .bottom = SkColorSetRGB(0xF5, 0xF6, 0xF8),
++    .header = SkColorSetRGB(0x55, 0x5B, 0x61),
++    .clear = SkColorSetRGB(0xE3, 0xE5, 0xE6),
++    .clear_hovered = SkColorSetRGB(0xDE, 0xE0, 0xE2),
++    .clear_text = SkColorSetRGB(0x32, 0x33, 0x33),
++    .icon = SkColorSetRGB(0x66, 0x6B, 0x70),
++    .name = SK_ColorBLACK,
++    .detail = SkColorSetRGB(0x45, 0x47, 0x4A),
++    .reveal = SkColorSetRGB(0x77, 0x78, 0x79),
++    .row_hovered = SkColorSetA(SK_ColorBLACK, 0x0D),
++    .view_all = SkColorSetRGB(0x45, 0x48, 0x4B),
++    .view_all_icon = SkColorSetRGB(0x76, 0x77, 0x78),
++};
++
++const Colors& GetColors() {
++  return MenusAreDark() ? kDark : kLight;
++}
++
++// Draws `text`, an image from TextImage() at `size`, its baseline at
++// `baseline`.
++void DrawText(gfx::Canvas* canvas,
++              const gfx::ImageSkia& text,
++              float x,
++              float baseline,
++              float size) {
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->sk_canvas()->translate(x, baseline - kAscent * size);
++  canvas->DrawImageInt(text, 0, 0);
++}
++
++// Draws `image` centered on (`x`, `y`).
++void DrawCentered(gfx::Canvas* canvas,
++                  const gfx::ImageSkia& image,
++                  float x,
++                  float y) {
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->sk_canvas()->translate(x - image.width() / 2.f,
++                                 y - image.height() / 2.f);
++  canvas->DrawImageInt(image, 0, 0);
++}
++
++std::u16string FormatBytes(int64_t bytes) {
++  return ui::FormatBytes(base::ByteSize(
++      base::checked_cast<uint64_t>(std::max<int64_t>(bytes, 0))));
++}
++
++std::u16string GetDetail(download::DownloadItem* item) {
++  switch (item->GetState()) {
++    case download::DownloadItem::IN_PROGRESS:
++      if (item->GetTotalBytes() > 0) {
++        return l10n_util::GetStringFUTF16(IDS_OPEN_ARC_DOWNLOAD_PROGRESS,
++                                          FormatBytes(item->GetReceivedBytes()),
++                                          FormatBytes(item->GetTotalBytes()));
++      }
++      return FormatBytes(item->GetReceivedBytes());
++    case download::DownloadItem::INTERRUPTED:
++    case download::DownloadItem::CANCELLED:
++      return l10n_util::GetStringUTF16(IDS_OPEN_ARC_DOWNLOAD_FAILED);
++    default: {
++      const std::string extension =
++          item->GetFileNameToReportUser().FinalExtension();
++      return base::UTF8ToUTF16(extension.empty() ? extension
++                                                 : extension.substr(1));
++    }
++  }
++}
++
++// Clear and Show in Finder.
++class PopoverButton : public views::Button {
++  METADATA_HEADER(PopoverButton, views::Button)
++
++ public:
++  PopoverButton(PressedCallback callback, const std::u16string& name)
++      : views::Button(std::move(callback)) {
++    GetViewAccessibility().SetName(name);
++  }
++
++ protected:
++  bool hovered() const {
++    return GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
++  }
++};
++
++class ClearButton : public PopoverButton {
++  METADATA_HEADER(ClearButton, PopoverButton)
++
++ public:
++  explicit ClearButton(PressedCallback callback)
++      : PopoverButton(std::move(callback),
++                      l10n_util::GetStringUTF16(IDS_OPEN_ARC_CLEAR_DOWNLOADS)) {
++  }
++
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(Text().width() + 2 * kClearPadding, kClearHeight);
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const Colors& colors = GetColors();
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(hovered() ? colors.clear_hovered : colors.clear);
++    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kClearRadius, flags);
++    DrawCentered(canvas, Text(), width() / 2.f, height() / 2.f);
++  }
++
++ private:
++  gfx::ImageSkia Text() const {
++    return TextImage({{GetAccessibleName(), GetColors().clear_text}},
++                     kClearTextSize, kWidth);
++  }
++};
++
++class RevealButton : public PopoverButton {
++  METADATA_HEADER(RevealButton, PopoverButton)
++
++ public:
++  explicit RevealButton(PressedCallback callback)
++      : PopoverButton(std::move(callback),
++                      l10n_util::GetStringUTF16(IDS_OPEN_ARC_SHOW_IN_FINDER)) {}
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    DrawCentered(canvas,
++                 SymbolImage("magnifyingglass.circle.fill", kRevealSize,
++                             GetColors().reveal),
++                 width() / 2.f, height() / 2.f);
++  }
++};
++
++class DownloadRow : public views::Button {
++  METADATA_HEADER(DownloadRow, views::Button)
++
++ public:
++  DownloadRow(download::DownloadItem* item,
++              PressedCallback open,
++              PressedCallback reveal)
++      : views::Button(std::move(open)), item_(item) {
++    GetViewAccessibility().SetName(
++        item->GetFileNameToReportUser().LossyDisplayName());
++    reveal_ = AddChildView(std::make_unique<RevealButton>(std::move(reveal)));
++    // Stays hovered over the reveal button.
++    SetNotifyEnterExitOnChild(true);
++  }
++
++  void Layout(PassKey) override {
++    reveal_->SetBounds(kRevealCenterX - kRevealHitSize / 2,
++                       (height() - kRevealHitSize) / 2, kRevealHitSize,
++                       kRevealHitSize);
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const Colors& colors = GetColors();
++    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setColor(colors.row_hovered);
++      gfx::RectF pill(GetLocalBounds());
++      pill.Inset(gfx::InsetsF::VH(0, kRowHoverInset));
++      canvas->DrawRoundRect(pill, pill.height() / 2, flags);
++    }
++    DrawCentered(canvas, SymbolImage("arrow.down", kRowIconSize, colors.icon),
++                 kRowIconCenterX, height() / 2.f);
++    const int text_width = reveal_->x() - kRowTextLeft;
++    DrawText(
++        canvas,
++        TextImage({{GetAccessibleName(), colors.name}}, kNameSize, text_width),
++        kRowTextLeft, kNameBaseline, kNameSize);
++    DrawText(
++        canvas,
++        TextImage({{GetDetail(item_), colors.detail}}, kDetailSize, text_width),
++        kRowTextLeft, kDetailBaseline, kDetailSize);
++  }
++
++  download::DownloadItem* item() { return item_; }
++
++ private:
++  const raw_ptr<download::DownloadItem> item_;
++  raw_ptr<RevealButton> reveal_ = nullptr;
++};
++
++class ViewAllRow : public views::Button {
++  METADATA_HEADER(ViewAllRow, views::Button)
++
++ public:
++  explicit ViewAllRow(PressedCallback callback)
++      : views::Button(std::move(callback)) {
++    GetViewAccessibility().SetName(
++        l10n_util::GetStringUTF16(IDS_OPEN_ARC_VIEW_ALL_DOWNLOADS));
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const Colors& colors = GetColors();
++    DrawText(
++        canvas,
++        TextImage({{GetAccessibleName(), colors.view_all}}, kNameSize, kWidth),
++        kViewAllLeft, kViewAllBaseline, kNameSize);
++    DrawCentered(
++        canvas,
++        SymbolImage("arrow.up.right", kViewAllIconSize, colors.view_all_icon),
++        kViewAllIconCenterX, kViewAllIconCenterY);
++  }
++};
++
++class DownloadsPopover : public views::View,
++                         public views::WidgetObserver,
++                         public download::AllDownloadItemNotifier::Observer {
++  METADATA_HEADER(DownloadsPopover, views::View)
++
++ public:
++  DownloadsPopover(BrowserWindowInterface* browser,
++                   float arrow_x,
++                   base::OnceClosure on_closed)
++      : browser_(browser),
++        arrow_x_(arrow_x),
++        on_closed_(std::move(on_closed)),
++        notifier_(browser->GetProfile()->GetDownloadManager(), this) {
++    clear_ = AddChildView(std::make_unique<ClearButton>(
++        base::BindRepeating(&DownloadsPopover::Clear, base::Unretained(this))));
++    view_all_ = AddChildView(std::make_unique<ViewAllRow>(base::BindRepeating(
++        &DownloadsPopover::ViewAll, base::Unretained(this))));
++    AddAccelerator(ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE));
++    UpdateRows();
++  }
++
++  static int BoxHeight(size_t rows) {
++    return kHeaderHeight + rows * kRowHeight + kFooterHeight;
++  }
++
++  size_t row_count() const { return rows_.size(); }
++
++  void Start(std::unique_ptr<views::Widget> widget) {
++    widget_ = std::move(widget);
++    observation_.Observe(widget_.get());
++    widget_->Show();
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(kWidth, kBoxTop + BoxHeight(rows_.size()));
++  }
++
++  void Layout(PassKey) override {
++    const gfx::Size clear_size = clear_->GetPreferredSize();
++    clear_->SetBounds(kWidth - kClearRightInset - clear_size.width(),
++                      kBoxTop + kClearTop, clear_size.width(),
++                      clear_size.height());
++    int y = kBoxTop + kHeaderHeight;
++    for (DownloadRow* row : rows_) {
++      row->SetBounds(0, y, kWidth, kRowHeight);
++      y += kRowHeight;
++    }
++    view_all_->SetBounds(0, y, kWidth, kFooterHeight);
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const Colors& colors = GetColors();
++    PaintPopoverFrame(canvas,
++                      gfx::RectF(0, kBoxTop, kWidth, BoxHeight(rows_.size())),
++                      arrow_x_, colors.top, colors.bottom, colors.rim);
++    DrawText(canvas,
++             TextImage({{base::i18n::ToUpper(l10n_util::GetStringUTF16(
++                             IDS_OPEN_ARC_RECENT_DOWNLOADS)),
++                         colors.header}},
++                       kHeaderSize, kWidth, gfx::Font::Weight::MEDIUM),
++             kHeaderLeft, kBoxTop + kHeaderBaseline, kHeaderSize);
++  }
++
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
++    widget_->Close();
++    return true;
++  }
++
++  // views::WidgetObserver:
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
++    // Like an NSPopover, it closes when anything else is clicked.
++    if (!active) {
++      widget_->Close();
++    }
++  }
++
++  void OnWidgetClosing(views::Widget* widget) override {
++    if (on_closed_) {
++      std::move(on_closed_).Run();
++    }
++  }
++
++  void OnWidgetDestroyed(views::Widget* widget) override {
++    observation_.Reset();
++    // The widget, and this view in it, go once the closing is done.
++    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++        FROM_HERE, std::move(widget_));
++  }
++
++  // download::AllDownloadItemNotifier::Observer:
++  void OnDownloadCreated(content::DownloadManager* manager,
++                         download::DownloadItem* item) override {
++    // Like Dia's, it lists new downloads as they start.
++    UpdateRows();
++  }
++
++  void OnDownloadUpdated(content::DownloadManager* manager,
++                         download::DownloadItem* item) override {
++    // A new download is listed once it has a name.
++    UpdateRows();
++    for (DownloadRow* row : rows_) {
++      if (row->item() == item) {
++        row->SchedulePaint();
++      }
++    }
++  }
++
++  void OnDownloadRemoved(content::DownloadManager* manager,
++                         download::DownloadItem* item) override {
++    UpdateRows();
++  }
++
++  void OnDownloadDestroyed(content::DownloadManager* manager,
++                           download::DownloadItem* item) override {
++    UpdateRows(item);
++  }
++
++  void OnManagerGoingDown(content::DownloadManager* manager) override {
++    rows_.clear();
++    RemoveAllChildViews();
++    widget_->Close();
++  }
++
++ private:
++  // Lists the recent downloads, but `going` (being destroyed), and resizes
++  // to fit them.
++  void UpdateRows(download::DownloadItem* going = nullptr) {
++    std::vector<download::DownloadItem*> items =
++        GetRecentDownloads(browser_->GetProfile());
++    std::erase(items, going);
++    if (std::equal(items.begin(), items.end(), rows_.begin(), rows_.end(),
++                   [](download::DownloadItem* item, DownloadRow* row) {
++                     return row->item() == item;
++                   })) {
++      return;
++    }
++    for (DownloadRow* row : rows_) {
++      RemoveChildViewT(row);
++    }
++    rows_.clear();
++    for (download::DownloadItem* item : items) {
++      rows_.push_back(AddChildView(std::make_unique<DownloadRow>(
++          item,
++          base::BindRepeating(&DownloadsPopover::Open, base::Unretained(this),
++                              item),
++          base::BindRepeating(&DownloadsPopover::Reveal, base::Unretained(this),
++                              item))));
++    }
++    if (widget_) {
++      gfx::Rect bounds = widget_->GetWindowBoundsInScreen();
++      bounds.set_height(kBoxTop + BoxHeight(rows_.size()));
++      widget_->SetBounds(bounds);
++    }
++    InvalidateLayout();
++    SchedulePaint();
++  }
++
++  void Clear() {
++    browser_->GetProfile()->GetPrefs()->SetTime(
++        prefs::kOpenArcDownloadsClearedTime, base::Time::Now());
++    widget_->Close();
++  }
++
++  void Open(download::DownloadItem* item) {
++    if (item->GetState() == download::DownloadItem::COMPLETE) {
++      item->OpenDownload();
++    }
++    widget_->Close();
++  }
++
++  void Reveal(download::DownloadItem* item) {
++    item->ShowDownloadInShell();
++    widget_->Close();
++  }
++
++  void ViewAll() {
++    chrome::ExecuteCommand(browser_, IDC_SHOW_DOWNLOADS);
++    widget_->Close();
++  }
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++  const float arrow_x_;
++  base::OnceClosure on_closed_;
++  download::AllDownloadItemNotifier notifier_;
++  raw_ptr<ClearButton> clear_ = nullptr;
++  std::vector<raw_ptr<DownloadRow>> rows_;
++  raw_ptr<ViewAllRow> view_all_ = nullptr;
++  std::unique_ptr<views::Widget> widget_;
++  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
++      this};
++};
++
++BEGIN_METADATA(PopoverButton)
++END_METADATA
++
++BEGIN_METADATA(ClearButton)
++END_METADATA
++
++BEGIN_METADATA(RevealButton)
++END_METADATA
++
++BEGIN_METADATA(DownloadRow)
++END_METADATA
++
++BEGIN_METADATA(ViewAllRow)
++END_METADATA
++
++BEGIN_METADATA(DownloadsPopover)
++END_METADATA
++
++}  // namespace
++
++std::vector<download::DownloadItem*> GetRecentDownloads(Profile* profile) {
++  content::DownloadManager* const manager = profile->GetDownloadManager();
++  if (!manager) {
++    return {};
++  }
++  const base::Time since = std::max(
++      base::Time::Now() - base::Days(1),
++      profile->GetPrefs()->GetTime(prefs::kOpenArcDownloadsClearedTime));
++  content::DownloadManager::DownloadVector all;
++  manager->GetAllDownloads(&all);
++  std::vector<download::DownloadItem*> recent;
++  for (download::DownloadItem* item : all) {
++    if (!item->IsTemporary() && !item->IsTransient() &&
++        item->GetState() != download::DownloadItem::CANCELLED &&
++        !item->GetFileNameToReportUser().empty() &&
++        item->GetStartTime() > since) {
++      recent.push_back(item);
++    }
++  }
++  std::sort(recent.begin(), recent.end(),
++            [](download::DownloadItem* a, download::DownloadItem* b) {
++              return a->GetStartTime() > b->GetStartTime();
++            });
++  if (recent.size() > kMaxRows) {
++    recent.resize(kMaxRows);
++  }
++  return recent;
++}
++
++views::Widget* ShowDownloadsPopover(BrowserWindowInterface* browser,
++                                    views::View* anchor,
++                                    base::OnceClosure on_closed) {
++  views::Widget* const parent = anchor->GetWidget();
++  const gfx::Rect anchor_bounds = anchor->GetBoundsInScreen();
++  // Like an NSPopover, it's centered on the button, but kept on the screen.
++  const gfx::Rect screen = parent->GetWorkAreaBoundsInScreen();
++  const float center = anchor_bounds.x() + anchor_bounds.width() / 2.f;
++  const int x = std::clamp<int>(std::round(center - kWidth / 2.f), screen.x(),
++                                screen.right() - kWidth);
++  // The arrow's tip, half a point down the widget, is 2.5 below the button.
++  const int y = anchor_bounds.bottom() + 2;
++
++  auto popover = std::make_unique<DownloadsPopover>(browser, center - x,
++                                                    std::move(on_closed));
++  const size_t rows = popover->row_count();
++  auto widget = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_POPUP);
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kDrop;
++  params.activatable = views::Widget::InitParams::Activatable::kYes;
++  params.parent = parent->GetNativeView();
++  params.bounds =
++      gfx::Rect(x, y, kWidth, kBoxTop + DownloadsPopover::BoxHeight(rows));
++  params.name = "OpenArcDownloadsPopover";
++  widget->Init(std::move(params));
++  views::Widget* const shown = widget.get();
++  DownloadsPopover* const view = widget->SetContentsView(std::move(popover));
++  view->Start(std::move(widget));
++  return shown;
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/downloads_popover.h b/chrome/browser/ui/views/open_arc/downloads_popover.h
+new file mode 100644
+index 0000000000..881c752b97
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/downloads_popover.h
+@@ -0,0 +1,39 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_DOWNLOADS_POPOVER_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_DOWNLOADS_POPOVER_H_
++
++#include <vector>
++
++#include "base/functional/callback_forward.h"
++
++class BrowserWindowInterface;
++class Profile;
++
++namespace download {
++class DownloadItem;
++}  // namespace download
++
++namespace views {
++class View;
++class Widget;
++}  // namespace views
++
++namespace open_arc {
++
++// The downloads Dia lists as recent, newest first: those of the last day
++// that haven't been cleared from the list.
++std::vector<download::DownloadItem*> GetRecentDownloads(Profile* profile);
++
++// Opens Dia's recent downloads popover, its arrow pointing up at `anchor`,
++// and returns its widget. Runs `on_closed` once it closes, before the widget
++// goes.
++views::Widget* ShowDownloadsPopover(BrowserWindowInterface* browser,
++                                    views::View* anchor,
++                                    base::OnceClosure on_closed);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_DOWNLOADS_POPOVER_H_
+diff --git a/chrome/browser/ui/views/open_arc/popover_frame.cc b/chrome/browser/ui/views/open_arc/popover_frame.cc
+new file mode 100644
+index 0000000000..022068512d
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/popover_frame.cc
+@@ -0,0 +1,79 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/popover_frame.h"
++
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
++#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPathBuilder.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "third_party/skia/include/pathops/SkPathOps.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/scoped_canvas.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's popovers, in points.
++constexpr float kRim = 1;
++constexpr float kArrowFlankBottom = 10;
++constexpr float kArrowFlankTop = 1.5f;
++constexpr float kArrowFillet = 13.5f;
++constexpr float kArrowTipControl = 11.2f;
++
++// The box and its arrow, the arrow's tip at `arrow_x`.
++SkPath PopoverShape(const gfx::RectF& box, float arrow_x) {
++  const SkPath rounded = SkPath::RRect(SkRRect::MakeRectXY(
++      gfx::RectFToSkRect(box), kPopoverRadius, kPopoverRadius));
++  const float top = box.y();
++  SkPathBuilder arrow;
++  arrow.moveTo(arrow_x - kArrowFillet, top + kRim);
++  arrow.lineTo(arrow_x - kArrowFillet, top);
++  arrow.quadTo(arrow_x - kArrowFlankBottom - kArrowFlankTop, top,
++               arrow_x - kArrowFlankBottom, top - kArrowFlankTop);
++  arrow.lineTo(arrow_x - kArrowFlankTop, top - kArrowFlankBottom);
++  arrow.quadTo(arrow_x, top - kArrowTipControl, arrow_x + kArrowFlankTop,
++               top - kArrowFlankBottom);
++  arrow.lineTo(arrow_x + kArrowFlankBottom, top - kArrowFlankTop);
++  arrow.quadTo(arrow_x + kArrowFlankBottom + kArrowFlankTop, top,
++               arrow_x + kArrowFillet, top);
++  arrow.lineTo(arrow_x + kArrowFillet, top + kRim);
++  arrow.close();
++  SkPath shape;
++  Op(rounded, arrow.detach(), kUnion_SkPathOp, &shape);
++  return shape;
++}
++
++}  // namespace
++
++void PaintPopoverFrame(gfx::Canvas* canvas,
++                       const gfx::RectF& box,
++                       float arrow_x,
++                       SkColor top,
++                       SkColor bottom,
++                       SkColor rim) {
++  const SkPath shape = PopoverShape(box, arrow_x);
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->ClipPath(shape, /*do_anti_alias=*/true);
++  cc::PaintFlags fill;
++  const SkPoint points[] = {{0, 0}, {0, box.bottom()}};
++  const SkColor4f colors[] = {SkColor4f::FromColor(top),
++                              SkColor4f::FromColor(bottom)};
++  fill.setShader(cc::PaintShader::MakeLinearGradient(points, colors, nullptr, 2,
++                                                     SkTileMode::kClamp));
++  canvas->DrawRect(gfx::RectF(0, 0, box.right(), box.bottom()), fill);
++  // Stroked twice as wide as the rim, half of it clipped away.
++  cc::PaintFlags edge;
++  edge.setAntiAlias(true);
++  edge.setStyle(cc::PaintFlags::kStroke_Style);
++  edge.setStrokeWidth(2 * kRim);
++  edge.setColor(rim);
++  canvas->DrawPath(shape, edge);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/popover_frame.h b/chrome/browser/ui/views/open_arc/popover_frame.h
+new file mode 100644
+index 0000000000..7f06190868
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/popover_frame.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_FRAME_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_FRAME_H_
++
++#include "third_party/skia/include/core/SkColor.h"
++
++namespace gfx {
++class Canvas;
++class RectF;
++}  // namespace gfx
++
++namespace open_arc {
++
++// How far Dia's popovers' boxes sit below the arrow's tip, at the top of
++// their widgets.
++inline constexpr int kPopoverArrowHeight = 11;
++// Dia's popovers' corner radius.
++inline constexpr float kPopoverRadius = 20;
++
++// Paints the box of one of Dia's popovers, with its arrow atop it pointing
++// up at `arrow_x`: filled with a gradient from `top` to `bottom`, edged with
++// a 1pt `rim`.
++void PaintPopoverFrame(gfx::Canvas* canvas,
++                       const gfx::RectF& box,
++                       float arrow_x,
++                       SkColor top,
++                       SkColor bottom,
++                       SkColor rim);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_POPOVER_FRAME_H_
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+index b73f90c7ad..504afcb151 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -6,7 +6,6 @@
+ 
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/profiles/profile.h"
+-#include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
+ #include "chrome/browser/profiles/profile_attributes_entry.h"
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+@@ -17,6 +16,7 @@
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
++#include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
+ #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+@@ -46,6 +46,9 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(
+     VerticalTabStripTopContainer,
+     kToggleVerticalTabsExpandOnHoverElementId);
+ 
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/views/open_arc/downloads_button.h"
++#endif
+ namespace {
+ 
+ // Open Arc: space between the caption buttons and the profile name.
+@@ -89,6 +92,12 @@ VerticalTabStripTopContainer::VerticalTabStripTopContainer(
+   profile_name_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+   profile_name_->SetAutoColorReadabilityEnabled(false);
+   profile_name_->SetCanProcessEventsWithinSubtree(false);
++#if BUILDFLAG(IS_MAC)
++  if (browser_) {
++    downloads_button_ =
++        AddChildView(std::make_unique<open_arc::DownloadsButton>(browser_));
++  }
++#endif
+ 
+   combo_button_ = AddChildView(std::make_unique<TabStripComboButton>(
+       browser_, TabStripComboButton::Context::kVerticalTabStrip));
+@@ -380,14 +389,36 @@ views::ProposedLayout VerticalTabStripTopContainer::CalculateProposedLayout(
+       }
+       const int x = caption_button_width_ + kProfileNameLeadingGap;
+       const int height = profile_name_->GetPreferredSize().height();
++      int right = host_size.width();
++#if BUILDFLAG(IS_MAC)
++      if (downloads_button_ && downloads_button_->has_downloads()) {
++        right -= open_arc::DownloadsButton::kTrailingInset +
++                 open_arc::DownloadsButton::kSize;
++      }
++#endif
+       // Centered on the traffic lights (see
+       // BrowserNativeWidgetMac::GetWindowFrameTitlebarHeight()).
+-      name_bounds = gfx::Rect(x, std::max(0, tabs::kOpenArcTitlebarHeight / 2 -
+-                                                 height / 2),
+-                              std::max(0, host_size.width() - x), height);
++      name_bounds = gfx::Rect(
++          x, std::max(0, tabs::kOpenArcTitlebarHeight / 2 - height / 2),
++          std::max(0, right - x), height);
+     }
+     layout.child_layouts.emplace_back(profile_name_.get(), show_name,
+                                       name_bounds);
++#if BUILDFLAG(IS_MAC)
++    if (downloads_button_) {
++      constexpr int kSize = open_arc::DownloadsButton::kSize;
++      const bool show_downloads =
++          show_name && downloads_button_->has_downloads();
++      layout.child_layouts.emplace_back(
++          downloads_button_.get(), show_downloads,
++          show_downloads
++              ? gfx::Rect(host_size.width() -
++                              open_arc::DownloadsButton::kTrailingInset - kSize,
++                          tabs::kOpenArcTitlebarHeight / 2 - kSize / 2, kSize,
++                          kSize)
++              : gfx::Rect());
++    }
++#endif
+   }
+ 
+   layout.host_size = host_size;
+@@ -438,6 +469,13 @@ bool VerticalTabStripTopContainer::IsPositionInWindowCaption(
+     return false;
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  if (downloads_button_ && downloads_button_->GetVisible() &&
++      IsHitInView(downloads_button_, point)) {
++    return false;
++  }
++#endif
++
+   return true;
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+index 3510638b5a..9dce2d5ac1 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_VERTICAL_TAB_STRIP_TOP_CONTAINER_H_
+ 
+ #include "base/callback_list.h"
++#include "build/build_config.h"
+ #include "components/prefs/pref_change_registrar.h"
+ #include "ui/menus/simple_menu_model.h"
+ #include "ui/views/context_menu_controller.h"
+@@ -13,6 +14,12 @@
+ #include "ui/views/layout/layout_types.h"
+ #include "ui/views/view.h"
+ 
++#if BUILDFLAG(IS_MAC)
++namespace open_arc {
++class DownloadsButton;
++}  // namespace open_arc
++#endif
++
+ class TabStripComboButton;
+ class TabStripFlatEdgeButton;
+ class VerticalTabStripSegmentedControl;
+@@ -115,6 +122,10 @@ class VerticalTabStripTopContainer : public views::View,
+   raw_ptr<views::LabelButton> collapse_button_ = nullptr;
+   // Open Arc: shown next to the caption buttons while expanded.
+   raw_ptr<views::Label> profile_name_ = nullptr;
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: Dia's downloads button, at the end of the profile name's row.
++  raw_ptr<open_arc::DownloadsButton> downloads_button_ = nullptr;
++#endif
+ 
+   PrefChangeRegistrar pref_registrar_;
+   base::CallbackListSubscription expand_on_hover_subscription_;
+diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
+index 2f7ef46bde..fd8a20a33e 100644
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -74,6 +74,10 @@ inline constexpr char kDownloadBubblePartialViewEnabled[] =
+ inline constexpr char kDownloadBubblePartialViewImpressions[] =
+     "download_bubble.partial_view_impressions";
+ 
++// Open Arc: when the sidebar's recent downloads list was last cleared.
++inline constexpr char kOpenArcDownloadsClearedTime[] =
++    "open_arc.downloads_cleared_time";
++
+ #if BUILDFLAG(IS_ANDROID)
+ // Records the timestamp of each time we show a prompt to the user
+ // suggesting they enable app verification on Android. We use this pref
