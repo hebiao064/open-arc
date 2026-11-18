@@ -1,0 +1,717 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 23:54:54 -0800
+Subject: [PATCH] Rebuild the find bar after Dia's
+
+Measured against Dia on example.com in dark and light mode:
+- A 300x32 rounded bar floating 11pt below the page's top and 11pt from
+  its right edge, with a magnifier and a "Find in page..." placeholder.
+- The count, up/down arrows and separator show only once there is text;
+  SF Symbols in Dia's weights, no hover highlights.
+- Dia's 2pt accent-colored caret, via new Textfield cursor color/width
+  and placeholder color setters.
+- Every session starts empty and the system find pasteboard is neither
+  read nor written, as in Dia.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../ui/find_bar/find_bar_controller.cc        |  11 +-
+ .../find_bar/find_bar_platform_helper_mac.mm  |   4 +-
+ chrome/browser/ui/views/find_bar_host.cc      |   5 +-
+ chrome/browser/ui/views/find_bar_view.cc      | 248 +++++++++++++++---
+ chrome/browser/ui/views/find_bar_view.h       |   9 +-
+ chrome/browser/ui/views/frame/browser_view.cc |   6 +
+ .../ui/views/open_arc/symbol_image_mac.h      |  15 +-
+ .../ui/views/open_arc/symbol_image_mac.mm     |  30 ++-
+ components/find_in_page_strings.grdp          |   3 +
+ ui/views/controls/textfield/textfield.cc      |  29 +-
+ ui/views/controls/textfield/textfield.h       |  11 +-
+ 11 files changed, 313 insertions(+), 58 deletions(-)
+
+diff --git a/chrome/browser/ui/find_bar/find_bar_controller.cc b/chrome/browser/ui/find_bar/find_bar_controller.cc
+index 0f519442b3..106ef098f1 100644
+--- a/chrome/browser/ui/find_bar/find_bar_controller.cc
++++ b/chrome/browser/ui/find_bar/find_bar_controller.cc
+@@ -398,14 +398,13 @@ void FindBarController::MaybeSetPrepopulateText() {
+     return;
+   }
+ 
+-  // Find out what we should show in the find text box. Usually, this will be
+-  // the last search in this tab, but if no search has been issued in this tab
+-  // we use the last search string (from any tab).
++  // Open Arc: like Dia, every find session starts empty. Only a tab whose
++  // find bar is still open, say after switching back to it, keeps its search.
+   find_in_page::FindTabHelper* find_tab_helper =
+       find_in_page::FindTabHelper::FromWebContents(web_contents());
+-  std::u16string find_string = find_tab_helper->find_text();
+-  if (find_string.empty()) {
+-    find_string = find_tab_helper->GetInitialSearchText();
++  std::u16string find_string;
++  if (find_tab_helper->find_ui_active()) {
++    find_string = find_tab_helper->find_text();
+   }
+ 
+   // Update the find bar with existing results and search text, regardless of
+diff --git a/chrome/browser/ui/find_bar/find_bar_platform_helper_mac.mm b/chrome/browser/ui/find_bar/find_bar_platform_helper_mac.mm
+index 8c5aed33f5..b1fe6dcf25 100644
+--- a/chrome/browser/ui/find_bar/find_bar_platform_helper_mac.mm
++++ b/chrome/browser/ui/find_bar/find_bar_platform_helper_mac.mm
+@@ -97,5 +97,7 @@ void UpdateFindBarControllerFromPasteboard() {
+ // static
+ std::unique_ptr<FindBarPlatformHelper> FindBarPlatformHelper::Create(
+     FindBarController* find_bar_controller) {
+-  return std::make_unique<FindBarPlatformHelperMac>(find_bar_controller);
++  // Open Arc: Dia's find bar neither reads nor fills the system's shared find
++  // pasteboard.
++  return nullptr;
+ }
+diff --git a/chrome/browser/ui/views/find_bar_host.cc b/chrome/browser/ui/views/find_bar_host.cc
+index bd058a133b..0f3c05a9b0 100644
+--- a/chrome/browser/ui/views/find_bar_host.cc
++++ b/chrome/browser/ui/views/find_bar_host.cc
+@@ -433,11 +433,8 @@ void FindBarHost::RestoreSavedFocus() {
+ }
+ 
+ bool FindBarHost::HasGlobalFindPasteboard() const {
+-#if BUILDFLAG(IS_MAC)
+-  return true;
+-#else
++  // Open Arc: see FindBarPlatformHelper::Create().
+   return false;
+-#endif
+ }
+ 
+ void FindBarHost::UpdateFindBarForChangedWebContents() {
+diff --git a/chrome/browser/ui/views/find_bar_view.cc b/chrome/browser/ui/views/find_bar_view.cc
+index 4f006792e1..962341871f 100644
+--- a/chrome/browser/ui/views/find_bar_view.cc
++++ b/chrome/browser/ui/views/find_bar_view.cc
+@@ -26,6 +26,7 @@
+ #include "chrome/browser/ui/views/chrome_layout_provider.h"
+ #include "chrome/browser/ui/views/find_bar_host.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+ #include "chrome/browser/user_education/user_education_service.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/find_in_page/find_notification_details.h"
+@@ -46,19 +47,23 @@
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/events/event.h"
++#include "ui/gfx/color_utils.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/paint_vector_icon.h"
+ #include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/animation/ink_drop.h"
+ #include "ui/views/background.h"
+ #include "ui/views/border.h"
+ #include "ui/views/bubble/bubble_border.h"
+ #include "ui/views/controls/button/image_button_factory.h"
+ #include "ui/views/controls/button/md_text_button.h"
+ #include "ui/views/controls/highlight_path_generator.h"
++#include "ui/views/controls/image_view.h"
+ #include "ui/views/controls/label.h"
+ #include "ui/views/controls/separator.h"
+ #include "ui/views/layout/box_layout.h"
+ #include "ui/views/layout/box_layout_view.h"
++#include "ui/views/layout/layout_manager.h"
+ #include "ui/views/layout/layout_provider.h"
+ #include "ui/views/metadata/view_factory.h"
+ #include "ui/views/painter.h"
+@@ -67,6 +72,125 @@
+ #include "ui/views/widget/widget.h"
+ 
+ namespace {
++
++// Open Arc: Dia's find bar, measured in points. Controls on the right are
++// placed by their centers, counted from the bar's right edge.
++constexpr int kDiaWidth = 298;
++constexpr int kDiaHeight = 32;
++constexpr float kDiaRadius = 10;
++constexpr int kDiaShadowElevation = 6;
++constexpr int kDiaSearchIconCenter = 15;
++constexpr int kDiaTextLeft = 31;
++// Room for the half of the 2pt caret that sits left of the text.
++constexpr int kDiaCaretOverhang = 1;
++constexpr int kDiaTextFontSize = 13;
++constexpr int kDiaCountRight = 92;
++constexpr int kDiaCountFontSize = 11;
++constexpr int kDiaPreviousCenter = 73;
++constexpr int kDiaNextCenter = 47;
++constexpr int kDiaSeparatorLeft = 30;
++constexpr int kDiaSeparatorHeight = 18;
++constexpr int kDiaCloseCenter = 14;
++constexpr int kDiaButtonSize = 22;
++constexpr int kDiaTextGap = 6;
++constexpr float kDiaSearchIconSize = 13;
++constexpr float kDiaArrowIconSize = 12;
++constexpr float kDiaCloseIconSize = 12;
++
++struct DiaFindBarColors {
++  SkColor background;
++  SkColor search_icon;
++  SkColor text;
++  SkColor controls;
++  SkColor controls_disabled;
++  SkColor separator;
++};
++
++DiaFindBarColors GetDiaFindBarColors(bool dark) {
++  if (dark) {
++    return {SkColorSetRGB(0x1D, 0x1D, 0x1D), SkColorSetRGB(0x9A, 0x9A, 0x9A),
++            SkColorSetRGB(0xD2, 0xD2, 0xD2), SkColorSetRGB(0xE4, 0xE5, 0xE8),
++            SkColorSetRGB(0x5E, 0x5E, 0x60), SkColorSetRGB(0x33, 0x33, 0x33)};
++  }
++  return {SkColorSetRGB(0xFC, 0xFC, 0xFC), SkColorSetRGB(0x7E, 0x7E, 0x7E),
++          SkColorSetRGB(0x25, 0x26, 0x27), SkColorSetRGB(0x3E, 0x3E, 0x3F),
++          SkColorSetRGB(0xB4, 0xB4, 0xB6), SkColorSetRGB(0xE3, 0xE3, 0xE3)};
++}
++
++// Places Dia's find bar controls at their measured offsets. Views that are
++// hidden give their room to the text field.
++class DiaFindBarLayout : public views::LayoutManager {
++ public:
++  DiaFindBarLayout(views::View* search_icon,
++                   views::View* text,
++                   views::View* count,
++                   views::View* previous,
++                   views::View* next,
++                   views::View* separator,
++                   views::View* close)
++      : search_icon_(search_icon),
++        text_(text),
++        count_(count),
++        previous_(previous),
++        next_(next),
++        separator_(separator),
++        close_(close) {}
++
++  // views::LayoutManager:
++  void Layout(views::View* host) override {
++    const int width = host->width();
++    const int center_y = host->height() / 2;
++    auto place_centered = [&](views::View* view, int center_x,
++                              const gfx::Size& size) {
++      view->SetBounds(center_x - size.width() / 2, center_y - size.height() / 2,
++                      size.width(), size.height());
++    };
++    place_centered(search_icon_, kDiaSearchIconCenter,
++                   search_icon_->GetPreferredSize());
++    // Dia sets the magnifier a point above the bar's middle.
++    search_icon_->SetY(search_icon_->y() - 1);
++    const gfx::Size button(kDiaButtonSize, kDiaButtonSize);
++    place_centered(close_, width - kDiaCloseCenter, button);
++    place_centered(next_, width - kDiaNextCenter, button);
++    place_centered(previous_, width - kDiaPreviousCenter, button);
++    separator_->SetBounds(width - kDiaSeparatorLeft,
++                          center_y - kDiaSeparatorHeight / 2, 1,
++                          kDiaSeparatorHeight);
++
++    int text_right = close_->x();
++    if (count_->GetVisible()) {
++      const gfx::Size count_size = count_->GetPreferredSize();
++      const int count_x = width - kDiaCountRight - count_size.width();
++      count_->SetBounds(count_x, center_y - count_size.height() / 2,
++                        count_size.width(), count_size.height());
++      text_right = count_x;
++    }
++    const int text_height = text_->GetPreferredSize().height();
++    const int text_x = kDiaTextLeft - kDiaCaretOverhang;
++    text_->SetBounds(text_x, center_y - text_height / 2,
++                     std::max(0, text_right - kDiaTextGap - text_x),
++                     text_height);
++  }
++
++  gfx::Size GetPreferredSize(const views::View* host) const override {
++    return gfx::Size(kDiaWidth, kDiaHeight);
++  }
++  gfx::Size GetPreferredSize(
++      const views::View* host,
++      const views::SizeBounds& available_size) const override {
++    return GetPreferredSize(host);
++  }
++
++ private:
++  raw_ptr<views::View> search_icon_;
++  raw_ptr<views::View> text_;
++  raw_ptr<views::View> count_;
++  raw_ptr<views::View> previous_;
++  raw_ptr<views::View> next_;
++  raw_ptr<views::View> separator_;
++  raw_ptr<views::View> close_;
++};
++
+ void SetCommonButtonAttributes(views::ImageButton* button,
+                                const gfx::VectorIcon& icon) {
+   views::ConfigureVectorImageButton(button);
+@@ -197,11 +321,6 @@ FindBarView::FindBarView(FindBarHost* host) {
+   const auto image_button_margins =
+       toast_control_vertical_margin + vector_button_horizontal_margin;
+ 
+-  // Align separator with textbox.
+-  const auto chrome_refresh_separator_vertical_margin =
+-      gfx::Insets::VH(layout_provider->GetDistanceMetric(
+-                          views::DISTANCE_CONTROL_VERTICAL_TEXT_PADDING),
+-                      0);
+   // In ChromeRefresh we have a hover state for Textfield. We will
+   // match the horizontal hover insets to that of the vector button
+   // and take this into account when calculating the margins and Textfield
+@@ -212,12 +331,11 @@ FindBarView::FindBarView(FindBarHost* host) {
+   textfield_hover_padding.set_top_bottom(0, 0);
+ 
+   auto main_container =
+-      views::Builder<views::BoxLayoutView>()
+-          .SetOrientation(views::BoxLayout::Orientation::kHorizontal)
+-          .SetInsideBorderInsets(
+-              gfx::Insets(layout_provider->GetInsetsMetric(INSETS_TOAST) -
+-                          horizontal_margin))
++      views::Builder<views::View>()
+           .AddChildren(
++              views::Builder<views::ImageView>()
++                  .CopyAddressTo(&search_icon_)
++                  .SetCanProcessEventsWithinSubtree(false),
+               views::Builder<views::Textfield>()
+                   .CopyAddressTo(&find_text_)
+                   .SetAccessibleName(
+@@ -240,14 +358,9 @@ FindBarView::FindBarView(FindBarHost* host) {
+                   .SetProperty(views::kMarginsKey,
+                                gfx::Insets(toast_label_vertical_margin +
+                                            horizontal_margin)),
+-              views::Builder<views::Separator>()
++              views::Builder<views::View>()
+                   .CopyAddressTo(&separator_)
+-                  .SetCanProcessEventsWithinSubtree(false)
+-                  .SetColorId(ui::kColorSeparator)
+-                  .SetProperty(
+-                      views::kMarginsKey,
+-                      gfx::Insets(horizontal_margin +
+-                                  chrome_refresh_separator_vertical_margin)),
++                  .SetCanProcessEventsWithinSubtree(false),
+               views::Builder<views::ImageButton>()
+                   .CopyAddressTo(&find_previous_button_)
+                   .SetAccessibleName(
+@@ -336,7 +449,12 @@ FindBarView::FindBarView(FindBarHost* host) {
+                   .SetProperty(views::kMarginsKey, image_button_margins))
+           .Build();
+ 
+-  main_container->SetFlexForView(find_text_, 1, true);
++  main_container->SetLayoutManager(std::make_unique<DiaFindBarLayout>(
++      search_icon_, find_text_, match_count_text_, find_previous_button_,
++      find_next_button_, separator_, close_button_));
++  find_previous_outside_viewport_button_->SetVisible(false);
++  find_next_outside_viewport_button_->SetVisible(false);
++  match_case_button_->SetVisible(false);
+ 
+   SetOrientation(views::BoxLayout::Orientation::kVertical);
+   SetHost(host);
+@@ -344,23 +462,29 @@ FindBarView::FindBarView(FindBarHost* host) {
+   SetProperty(views::kElementIdentifierKey, kElementId);
+   AddChildView(std::move(main_container));
+ 
+-  const float corner_radius = layout_provider->GetCornerRadiusMetric(
+-      ChromeShapeContextTokens::kFindBarViewRadius);
+   {
+     auto border = std::make_unique<views::BubbleBorder>(
+         views::BubbleBorder::NONE, views::BubbleBorder::STANDARD_SHADOW);
+     border->set_background_color(kColorFindBarBackground);
+-    border->set_md_shadow_elevation(
+-        layout_provider->GetCornerRadiusMetric(views::Emphasis::kHigh));
+-    border->set_rounded_corners(gfx::RoundedCornersF(corner_radius));
++    border->set_md_shadow_elevation(kDiaShadowElevation);
++    border->set_rounded_corners(gfx::RoundedCornersF(kDiaRadius));
+ 
+     SetBackground(std::make_unique<views::BubbleBackground>(border.get()));
+     SetBorder(std::move(border));
+   }
+ 
+-  find_text_->SetFontList(
+-      views::Textfield::GetDefaultFontList().DeriveWithWeight(
+-          gfx::Font::Weight::MEDIUM));
++  find_text_->SetFontList(gfx::FontList({}, gfx::Font::NORMAL, kDiaTextFontSize,
++                                        gfx::Font::Weight::NORMAL));
++  find_text_->SetBorder(
++      views::CreateEmptyBorder(gfx::Insets::TLBR(0, kDiaCaretOverhang, 0, 0)));
++  find_text_->SetBackgroundEnabled(false);
++  find_text_->SetCursorWidth(2);
++  find_text_->SetPlaceholderText(
++      l10n_util::GetStringUTF16(IDS_OPEN_ARC_FIND_IN_PAGE_PLACEHOLDER));
++  match_count_text_->SetFontList(gfx::FontList(
++      {}, gfx::Font::NORMAL, kDiaCountFontSize, gfx::Font::Weight::MEDIUM));
++  match_count_text_->SetBackgroundColor(SK_ColorTRANSPARENT);
++  UpdateResultControlsVisibility();
+   SetCommonButtonAttributes(find_previous_button_,
+                             features::IsRoundedIconsEnabled()
+                                 ? vector_icons::kKeyboardArrowUpIcon
+@@ -377,9 +501,8 @@ FindBarView::FindBarView(FindBarHost* host) {
+   views::SetToggledImageFromVectorIconWithColor(
+       match_case_button_, kMatchCaseIcon,
+       {ui::kColorSysOnTonalContainer, kColorFindBarButtonIconDisabled});
+-  const ui::ImageModel toggled_hovered_image =
+-      ui::ImageModel::FromVectorIcon(kMatchCaseIcon,
+-                                     ui::kColorSysOnTonalContainer);
++  const ui::ImageModel toggled_hovered_image = ui::ImageModel::FromVectorIcon(
++      kMatchCaseIcon, ui::kColorSysOnTonalContainer);
+   match_case_button_->SetToggledImageModel(views::Button::STATE_HOVERED,
+                                            toggled_hovered_image);
+   match_case_button_->SetToggledImageModel(views::Button::STATE_PRESSED,
+@@ -390,6 +513,12 @@ FindBarView::FindBarView(FindBarHost* host) {
+   SetCommonButtonAttributes(close_button_, features::IsRoundedIconsEnabled()
+                                                ? kCloseSmallIcon
+                                                : kCloseChromeRefreshOldIcon);
++  // Dia's buttons don't highlight on hover or press.
++  for (views::ImageButton* button :
++       {find_previous_button_.get(), find_next_button_.get(),
++        close_button_.get()}) {
++    views::InkDrop::Get(button)->SetMode(views::InkDropHost::InkDropMode::OFF);
++  }
+ }
+ 
+ FindBarView::~FindBarView() = default;
+@@ -530,14 +659,47 @@ FindBarView::GetFindBarMatchCountLabelViewAccessibilityForTesting() {
+ 
+ gfx::Size FindBarView::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
+-  gfx::Size size = views::View::CalculatePreferredSize(available_size);
+-  // Ignore the preferred size for the match count label, and just let it take
+-  // up part of the space for the input textfield. This prevents the overall
+-  // width from changing every time the match count text changes.
+-  size.set_width(size.width() - match_count_text_->GetPreferredSize().width());
++  // Open Arc: Dia's bar keeps one size, whatever the match count says.
++  gfx::Size size(kDiaWidth, kDiaHeight);
++  size.Enlarge(GetInsets().width(), GetInsets().height());
+   return size;
+ }
+ 
++void FindBarView::OnThemeChanged() {
++  views::BoxLayoutView::OnThemeChanged();
++  const DiaFindBarColors colors = GetDiaFindBarColors(
++      color_utils::IsDark(GetColorProvider()->GetColor(kColorToolbar)));
++  static_cast<views::BubbleBorder*>(GetBorder())
++      ->set_background_color(colors.background);
++  search_icon_->SetImage(ui::ImageModel::FromImageSkia(open_arc::SymbolImage(
++      "magnifyingglass", kDiaSearchIconSize, colors.search_icon)));
++  find_text_->SetColor(colors.text);
++  find_text_->SetCursorColor(open_arc::ControlAccentColor());
++  find_text_->SetPlaceholderTextColor(colors.search_icon);
++  match_count_text_->SetEnabledColor(colors.controls);
++  separator_->SetBackground(views::CreateSolidBackground(colors.separator));
++  const auto set_icon = [&](views::ImageButton* button, const char* symbol,
++                            float size, gfx::Font::Weight weight) {
++    const ui::ImageModel image = ui::ImageModel::FromImageSkia(
++        open_arc::SymbolImage(symbol, size, colors.controls, weight));
++    for (const auto state :
++         {views::Button::STATE_NORMAL, views::Button::STATE_HOVERED,
++          views::Button::STATE_PRESSED}) {
++      button->SetImageModel(state, image);
++    }
++    button->SetImageModel(views::Button::STATE_DISABLED,
++                          ui::ImageModel::FromImageSkia(open_arc::SymbolImage(
++                              symbol, size, colors.controls_disabled, weight)));
++  };
++  set_icon(find_previous_button_, "arrow.up", kDiaArrowIconSize,
++           gfx::Font::Weight::MEDIUM);
++  set_icon(find_next_button_, "arrow.down", kDiaArrowIconSize,
++           gfx::Font::Weight::MEDIUM);
++  set_icon(close_button_, "xmark", kDiaCloseIconSize,
++           gfx::Font::Weight::SEMIBOLD);
++  SchedulePaint();
++}
++
+ ////////////////////////////////////////////////////////////////////////////////
+ // FindBarView, DropdownBarHostDelegate implementation:
+ 
+@@ -669,9 +831,8 @@ void FindBarView::Find(std::u16string_view search_text) {
+   controller->OnUserChangedFindText(search_text);
+ 
+   // Initiate a search (even though old searches might be in progress).
+-  find_tab_helper->StartFinding(
+-      last_searched_text_, /*forward_direction=*/true,
+-      IsMatchCase(), /*find_match=*/true);
++  find_tab_helper->StartFinding(last_searched_text_, /*forward_direction=*/true,
++                                IsMatchCase(), /*find_match=*/true);
+ }
+ 
+ void FindBarView::FindNext(bool reverse, bool skip_viewport) {
+@@ -697,7 +858,20 @@ void FindBarView::EndFindSession() {
+       find_in_page::SelectionAction::kKeep, find_in_page::ResultAction::kKeep);
+ }
+ 
++void FindBarView::UpdateResultControlsVisibility() {
++  const bool visible = !find_text_->GetText().empty();
++  for (views::View* view : std::initializer_list<views::View*>{
++           match_count_text_, find_previous_button_, find_next_button_,
++           separator_}) {
++    view->SetVisible(visible);
++  }
++  if (auto* container = find_text_->parent()) {
++    container->InvalidateLayout();
++  }
++}
++
+ void FindBarView::UpdateMatchCountAppearance(bool no_match) {
++  UpdateResultControlsVisibility();
+   bool enable_buttons = !find_text_->GetText().empty() && !no_match;
+   find_previous_button_->SetEnabled(enable_buttons);
+   find_next_button_->SetEnabled(enable_buttons);
+diff --git a/chrome/browser/ui/views/find_bar_view.h b/chrome/browser/ui/views/find_bar_view.h
+index 3ecfcd2564..6bbb6ee1b8 100644
+--- a/chrome/browser/ui/views/find_bar_view.h
++++ b/chrome/browser/ui/views/find_bar_view.h
+@@ -32,6 +32,7 @@ class Range;
+ }
+ 
+ namespace views {
++class ImageView;
+ class Painter;
+ class Separator;
+ class Textfield;
+@@ -106,6 +107,7 @@ class FindBarView : public views::BoxLayoutView,
+   bool OnMousePressed(const ui::MouseEvent& event) override;
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
++  void OnThemeChanged() override;
+ 
+   // views::TextfieldController:
+   bool HandleKeyEvent(views::Textfield* sender,
+@@ -139,6 +141,10 @@ class FindBarView : public views::BoxLayoutView,
+   // Updates the appearance for the match count label.
+   void UpdateMatchCountAppearance(bool no_match);
+ 
++  // Open Arc: shows Dia's count, arrows and separator only once there is
++  // something to find.
++  void UpdateResultControlsVisibility();
++
+   // Returns the color for the icons on the buttons per the current NativeTheme.
+   SkColor GetTextColorForIcon();
+ 
+@@ -151,10 +157,11 @@ class FindBarView : public views::BoxLayoutView,
+   std::u16string last_searched_text_;
+ 
+   // The controls in the window.
++  raw_ptr<views::ImageView> search_icon_;
+   raw_ptr<views::Textfield> find_text_;
+   std::unique_ptr<views::Painter> find_text_border_;
+   raw_ptr<FindBarMatchCountLabel> match_count_text_;
+-  raw_ptr<views::Separator> separator_;
++  raw_ptr<views::View> separator_;
+   raw_ptr<views::ImageButton> find_previous_button_;
+   raw_ptr<views::ImageButton> find_next_button_;
+   raw_ptr<views::ImageButton> find_previous_outside_viewport_button_;
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 2a8162c28b..6c42b92e0f 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -1258,6 +1258,12 @@ gfx::Rect BrowserView::GetFindBarBoundingBox() const {
+   gfx::Rect contents_bounds = multi_contents_view_->ConvertRectToWidget(
+       multi_contents_view_->GetLocalBounds());
+ 
++  // Open Arc: Dia floats its find bar over the page's top right corner.
++  contents_bounds.Inset(gfx::Insets::TLBR(11, 0, 0, 11));
++  if (!contents_bounds.IsEmpty()) {
++    return multi_contents_view_->GetMirroredRect(contents_bounds);
++  }
++
+   // If the location bar is visible use it to position the bounding box,
+   // otherwise use the contents container.
+   auto* const immersive_mode_controller =
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.h b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+index d3b8d23147..940e439154 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.h
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.h
+@@ -8,15 +8,22 @@
+ #include <string>
+ 
+ #include "third_party/skia/include/core/SkColor.h"
++#include "ui/gfx/font.h"
+ #include "ui/gfx/image/image_skia.h"
+ 
+ namespace open_arc {
+ 
+ // Draws the macOS system symbol `name` (an SF Symbol such as "star.fill") at
+-// `point_size` in `color`. Empty if the system has no such symbol.
+-gfx::ImageSkia SymbolImage(const std::string& name,
+-                           float point_size,
+-                           SkColor color);
++// `point_size` and `weight` in `color`. Empty if the system has no such
++// symbol.
++gfx::ImageSkia SymbolImage(
++    const std::string& name,
++    float point_size,
++    SkColor color,
++    gfx::Font::Weight weight = gfx::Font::Weight::NORMAL);
++
++// The user's accent color, which macOS draws text cursors in.
++SkColor ControlAccentColor();
+ 
+ // Whether native menus draw dark, following the app's effective appearance.
+ bool MenusAreDark();
+diff --git a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+index f216c7d7a2..1af6f96a18 100644
+--- a/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
++++ b/chrome/browser/ui/views/open_arc/symbol_image_mac.mm
+@@ -12,9 +12,27 @@
+ 
+ namespace open_arc {
+ 
++namespace {
++
++NSFontWeight ToNSFontWeight(gfx::Font::Weight weight) {
++  switch (weight) {
++    case gfx::Font::Weight::MEDIUM:
++      return NSFontWeightMedium;
++    case gfx::Font::Weight::SEMIBOLD:
++      return NSFontWeightSemibold;
++    case gfx::Font::Weight::BOLD:
++      return NSFontWeightBold;
++    default:
++      return NSFontWeightRegular;
++  }
++}
++
++}  // namespace
++
+ gfx::ImageSkia SymbolImage(const std::string& name,
+                            float point_size,
+-                           SkColor color) {
++                           SkColor color,
++                           gfx::Font::Weight weight) {
+   NSImage* const symbol =
+       [NSImage imageWithSystemSymbolName:base::SysUTF8ToNSString(name)
+                 accessibilityDescription:nil];
+@@ -27,7 +45,7 @@
+       [symbol imageWithSymbolConfiguration:
+                   [[NSImageSymbolConfiguration
+                       configurationWithPointSize:point_size
+-                                          weight:NSFontWeightRegular]
++                                          weight:ToNSFontWeight(weight)]
+                       configurationByApplyingConfiguration:
+                           [NSImageSymbolConfiguration
+                               configurationPreferringMonochrome]]];
+@@ -44,6 +62,14 @@
+   return gfx::ImageSkiaFromResizedNSImage(image, image.size);
+ }
+ 
++SkColor ControlAccentColor() {
++  NSColor* const color = [NSColor.controlAccentColor
++      colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
++  return SkColorSetRGB(color.redComponent * 255 + 0.5,
++                       color.greenComponent * 255 + 0.5,
++                       color.blueComponent * 255 + 0.5);
++}
++
+ bool MenusAreDark() {
+   NSAppearanceName name =
+       [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+diff --git a/components/find_in_page_strings.grdp b/components/find_in_page_strings.grdp
+index f9d42fd8d5..f4432ba7a2 100644
+--- a/components/find_in_page_strings.grdp
++++ b/components/find_in_page_strings.grdp
+@@ -5,6 +5,9 @@
+     Find in page
+     <ph name="PAGE_TITLE">$1<ex>Google Search</ex></ph>
+   </message>
++  <message name="IDS_OPEN_ARC_FIND_IN_PAGE_PLACEHOLDER" desc="Placeholder text in the empty find bar field.">
++    Find in page...
++  </message>
+   <message name="IDS_FIND_IN_PAGE_COUNT" desc="How many matches found and what item we are showing">
+     <ph name="ACTIVE_MATCH">$1</ph>/<ph name="TOTAL_MATCHCOUNT">$2</ph>
+   </message>
+diff --git a/ui/views/controls/textfield/textfield.cc b/ui/views/controls/textfield/textfield.cc
+index 7b7c6c4e50..fdf8a5a3b9 100644
+--- a/ui/views/controls/textfield/textfield.cc
++++ b/ui/views/controls/textfield/textfield.cc
+@@ -564,6 +564,9 @@ void Textfield::SetPlaceholderText(std::u16string_view text) {
+ }
+ 
+ SkColor Textfield::GetPlaceholderTextColor() const {
++  if (placeholder_text_color_) {
++    return *placeholder_text_color_;
++  }
+   if (placeholder_text_color_id_.has_value()) {
+     return GetColorProvider()->GetColor(placeholder_text_color_id_.value());
+   }
+@@ -634,9 +637,26 @@ size_t Textfield::GetCursorPosition() const {
+   return model_->GetCursorPosition();
+ }
+ 
++void Textfield::SetCursorColor(std::optional<SkColor> color) {
++  cursor_color_ = color;
++  cursor_view_->layer()->AsSolidColor()->SetColor(
++      SkColor4f::FromColor(cursor_color_.value_or(GetTextColor())));
++}
++
++void Textfield::SetCursorWidth(int width) {
++  cursor_width_ = width;
++  UpdateCursorViewPosition();
++}
++
++void Textfield::SetPlaceholderTextColor(std::optional<SkColor> color) {
++  placeholder_text_color_ = color;
++  SchedulePaint();
++}
++
+ void Textfield::SetColor(SkColor value) {
+   GetRenderText()->SetColor(value);
+-  cursor_view_->layer()->AsSolidColor()->SetColor(SkColor4f::FromColor(value));
++  cursor_view_->layer()->AsSolidColor()->SetColor(
++      SkColor4f::FromColor(cursor_color_.value_or(value)));
+   OnPropertyChanged(
+       ui::metadata::MakeUniquePropertyKey(&model_, kTextfieldTextColor),
+       PropertyEffects::kPaint);
+@@ -1290,7 +1310,7 @@ void Textfield::OnThemeChanged() {
+   render_text->set_selection_background_focused_color(
+       GetSelectionBackgroundColor());
+   cursor_view_->layer()->AsSolidColor()->SetColor(
+-      SkColor4f::FromColor(GetTextColor()));
++      SkColor4f::FromColor(cursor_color_.value_or(GetTextColor())));
+ }
+ 
+ ////////////////////////////////////////////////////////////////////////////////
+@@ -2989,6 +3009,11 @@ bool Textfield::IsMenuShowing() const {
+ gfx::Rect Textfield::CalculateCursorViewBounds() const {
+   gfx::Rect location(GetRenderText()->GetUpdatedCursorBounds());
+   location.set_x(GetMirroredXForRect(location));
++  if (cursor_width_ > location.width()) {
++    // A wide caret straddles the caret position, as AppKit's does.
++    location.set_x(location.x() - cursor_width_ / 2);
++    location.set_width(cursor_width_);
++  }
+   // Shrink the cursor bounds to fit within the view.
+   location.Intersect(GetLocalBounds());
+   return location;
+diff --git a/ui/views/controls/textfield/textfield.h b/ui/views/controls/textfield/textfield.h
+index eff544952a..49cc1719b5 100644
+--- a/ui/views/controls/textfield/textfield.h
++++ b/ui/views/controls/textfield/textfield.h
+@@ -334,6 +334,13 @@ class VIEWS_EXPORT Textfield : public View,
+   // Set the text color over the entire text or a logical character range.
+   // Empty and invalid ranges are ignored.
+   void SetColor(SkColor value);
++  // Open Arc: draws the cursor in `color` rather than the text color.
++  void SetCursorColor(std::optional<SkColor> color);
++  // Open Arc: draws the cursor `width` DIPs wide, like macOS's 2pt caret.
++  void SetCursorWidth(int width);
++  // Open Arc: draws the placeholder in `color`, taking precedence over any
++  // placeholder color ID.
++  void SetPlaceholderTextColor(std::optional<SkColor> color);
+   void ApplyColor(SkColor value, const gfx::Range& range);
+ 
+   // Set various text styles over the entire text or a logical character range.
+@@ -781,7 +788,6 @@ class VIEWS_EXPORT Textfield : public View,
+       ui::mojom::DragOperation& output_drag_op,
+       std::unique_ptr<ui::LayerTreeOwner> drag_image_layer_owner);
+ 
+-
+   // Prepares the Textfield for gesture scrolling by setting the drag start
+   // state.
+   void OnGestureScrollBegin(int drag_start_location_x);
+@@ -854,6 +860,9 @@ class VIEWS_EXPORT Textfield : public View,
+   // Text to display when empty and its color.
+   std::u16string placeholder_text_;
+   std::optional<ui::ColorId> placeholder_text_color_id_;
++  std::optional<SkColor> cursor_color_;
++  int cursor_width_ = 1;
++  std::optional<SkColor> placeholder_text_color_;
+ 
+   // The draw flags specified for |placeholder_text_|.
+   int placeholder_text_draw_flags_;
