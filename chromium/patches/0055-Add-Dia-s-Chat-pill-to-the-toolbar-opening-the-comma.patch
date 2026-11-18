@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 21:38:41 -0800
+Subject: [PATCH] Add Dia's Chat pill to the toolbar, opening the command bar
+
+Drawn to Dia's measurements (72x28, radius 8, message.fill, 13pt label).
+Open Arc has no AI, so it opens the command bar, which searches Google.
+The SF Symbol helper moves to the toolbar target so the button can use it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/frame/BUILD.gn        |  2 -
+ .../browser/ui/views/open_arc/chat_button.cc  | 84 +++++++++++++++++++
+ .../browser/ui/views/open_arc/chat_button.h   | 40 +++++++++
+ chrome/browser/ui/views/toolbar/BUILD.gn      |  4 +
+ .../browser/ui/views/toolbar/toolbar_view.cc  |  6 ++
+ 5 files changed, 134 insertions(+), 2 deletions(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/chat_button.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/chat_button.h
+
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index a16efa0086..370326f683 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -767,8 +767,6 @@ source_set("browser_view") {
+       "../open_arc/emoji_data.inc",
+       "../open_arc/profile_move.cc",
+       "../open_arc/profile_move.h",
+-      "../open_arc/symbol_image_mac.h",
+-      "../open_arc/symbol_image_mac.mm",
+       "../open_arc/tab_group_color_row_mac.h",
+       "../open_arc/tab_group_color_row_mac.mm",
+       "../open_arc/tab_group_menu.cc",
+diff --git a/chrome/browser/ui/views/open_arc/chat_button.cc b/chrome/browser/ui/views/open_arc/chat_button.cc
+new file mode 100644
+index 0000000000..490fb57655
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/chat_button.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/chat_button.h"
++
++#include "base/functional/bind.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/app/chrome_command_ids.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/color_utils.h"
++#include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/views/accessibility/view_accessibility.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's toolbar, in points.
++constexpr int kWidth = 72;
++constexpr int kHeight = 28;
++constexpr float kRadius = 8;
++constexpr int kIconLeft = 9;
++constexpr float kIconSize = 13;
++constexpr int kTextLeft = 32;
++constexpr int kFontSize = 13;
++// Dia's P3 blue #479FEA, in sRGB.
++constexpr SkColor kIconColor = SkColorSetRGB(0x00, 0xA2, 0xF1);
++
++constexpr char16_t kLabel[] = u"Chat";
++
++}  // namespace
++
++ChatButton::ChatButton(BrowserWindowInterface* browser)
++    : views::Button(base::BindRepeating(&ChatButton::OpenCommandBar,
++                                        base::Unretained(this))),
++      browser_(browser) {
++  GetViewAccessibility().SetName(kLabel);
++}
++
++ChatButton::~ChatButton() = default;
++
++gfx::Size ChatButton::CalculatePreferredSize(
++    const views::SizeBounds& available_size) const {
++  return gfx::Size(kWidth, kHeight);
++}
++
++void ChatButton::PaintButtonContents(gfx::Canvas* canvas) {
++  const bool dark =
++      color_utils::IsDark(GetColorProvider()->GetColor(kColorToolbar));
++  const bool hovered =
++      GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
++  cc::PaintFlags flags;
++  flags.setAntiAlias(true);
++  flags.setColor(
++      SkColorSetA(dark ? SK_ColorWHITE : SK_ColorBLACK, hovered ? 0x1A : 0x0F));
++  canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRadius, flags);
++
++  const gfx::ImageSkia icon =
++      SymbolImage("message.fill", kIconSize, kIconColor);
++  canvas->DrawImageInt(icon, kIconLeft, (height() - icon.height()) / 2);
++
++  const gfx::FontList font({}, gfx::Font::NORMAL, kFontSize,
++                           gfx::Font::Weight::NORMAL);
++  canvas->DrawStringRect(
++      kLabel, font,
++      dark ? SkColorSetRGB(0xBE, 0xBE, 0xBE) : SkColorSetRGB(0x55, 0x55, 0x55),
++      gfx::Rect(kTextLeft, 0, width() - kTextLeft, height()));
++}
++
++void ChatButton::OpenCommandBar() {
++  chrome::ExecuteCommand(browser_, IDC_FOCUS_LOCATION);
++}
++
++BEGIN_METADATA(ChatButton)
++END_METADATA
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/chat_button.h b/chrome/browser/ui/views/open_arc/chat_button.h
+new file mode 100644
+index 0000000000..405148581e
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/chat_button.h
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_CHAT_BUTTON_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_CHAT_BUTTON_H_
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/button/button.h"
++
++class BrowserWindowInterface;
++
++namespace open_arc {
++
++// The "Chat" pill that ends Dia's toolbar. Open Arc has no AI, so it opens
++// the command bar, which searches Google.
++class ChatButton : public views::Button {
++  METADATA_HEADER(ChatButton, views::Button)
++
++ public:
++  explicit ChatButton(BrowserWindowInterface* browser);
++  ChatButton(const ChatButton&) = delete;
++  ChatButton& operator=(const ChatButton&) = delete;
++  ~ChatButton() override;
++
++  // views::Button:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override;
++  void PaintButtonContents(gfx::Canvas* canvas) override;
++
++ private:
++  void OpenCommandBar();
++
++  const raw_ptr<BrowserWindowInterface> browser_;
++};
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_CHAT_BUTTON_H_
+diff --git a/chrome/browser/ui/views/toolbar/BUILD.gn b/chrome/browser/ui/views/toolbar/BUILD.gn
+index c62b339fd5..8c4ba8a591 100644
+--- a/chrome/browser/ui/views/toolbar/BUILD.gn
++++ b/chrome/browser/ui/views/toolbar/BUILD.gn
+@@ -224,6 +224,10 @@ source_set("impl") {
+ 
+   if (is_mac) {
+     sources += [
++      "../open_arc/chat_button.cc",
++      "../open_arc/chat_button.h",
++      "../open_arc/symbol_image_mac.h",
++      "../open_arc/symbol_image_mac.mm",
+       "webui_toolbar_web_view_util_mac.h",
+       "webui_toolbar_web_view_util_mac.mm",
+     ]
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 57c438f07b..c4d68ff0d6 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -88,6 +88,7 @@
+ #include "chrome/browser/ui/views/global_media_controls/media_toolbar_button_view.h"
+ #include "chrome/browser/ui/views/intent_picker_bubble_view.h"
+ #include "chrome/browser/ui/views/location_bar/webui_location_bar.h"
++#include "chrome/browser/ui/views/open_arc/chat_button.h"
+ #include "chrome/browser/ui/views/open_arc/sidebar_toggle_button.h"
+ #include "chrome/browser/ui/views/open_arc/split_close_button.h"
+ #include "chrome/browser/ui/views/page_action/page_action_container_view.h"
+@@ -641,6 +642,11 @@ void ToolbarView::Init() {
+     app_menu_button_->SetVisible(false);
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: Dia's "Chat" pill ends the toolbar.
++  AddChildView(std::make_unique<open_arc::ChatButton>(browser_));
++#endif
++
+   // Open Arc: in a split, the toolbar ends with a button to close its side.
+   AddChildView(std::make_unique<open_arc::SplitCloseButton>(browser_));
+ 
