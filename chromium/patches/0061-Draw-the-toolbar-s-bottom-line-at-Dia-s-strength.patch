@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 17 Nov 2026 22:26:52 -0800
+Subject: [PATCH] Draw the toolbar's bottom line at Dia's strength
+
+Dia mixes 3.5% white (dark) or black (light) into the page color, measured
+side by side on example.com: #2A on #22, #E6 on #EE.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/open_arc_page_tint.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_page_tint.h b/chrome/browser/ui/color/open_arc_page_tint.h
+index fad917c9b3..fcedb1d515 100644
+--- a/chrome/browser/ui/color/open_arc_page_tint.h
++++ b/chrome/browser/ui/color/open_arc_page_tint.h
+@@ -20,7 +20,7 @@ struct PageTint {
+     auto mix = [&](float amount) {
+       return color_utils::AlphaBlend(ink, page, amount);
+     };
+-    separator = mix(dark ? 0.1f : 0.05f);
++    separator = mix(0.035f);
+     icon = mix(0.8f);
+     icon_inactive = mix(0.4f);
+     text = mix(0.8f);
