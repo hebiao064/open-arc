@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 22:39:33 -0800
+Subject: [PATCH] Match Dia's new tab page in light mode
+
+The page lightens a little toward the bottom, as Dia's does in both
+modes, and the search box casts a faint shadow; in light mode its
+placeholder, magnifier and arrow take Dia's lighter grays.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/resources/new_tab_page/app.css        | 12 ++++++++++--
+ .../browser/resources/new_tab_page/ntp_searchbox.css |  2 +-
+ chrome/browser/ui/color/open_arc_color_mixer.cc      |  2 +-
+ 3 files changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index f5b00179ea..99fe500f46 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -212,7 +212,8 @@ ntp-searchbox {
+   --cr-searchbox-results-search-icon-size: 16px;
+   --cr-searchbox-match-padding-inline-start: 6px;
+   --cr-searchbox-match-text-padding-inline-start: 2px;
+-  --cr-searchbox-shadow: none;
++  /* Open Arc: Dia's box casts a faint shadow. */
++  --cr-searchbox-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.09);
+   --cr-searchbox-border: 0.5px solid var(--color-searchbox-border);
+   visibility: hidden;
+ }
+@@ -586,6 +587,13 @@ ntp-lens-upload-dialog {
+ }
+ 
+ :host(:not([show-background-image_])) #rhsContent {
+-  background-color: var(--color-new-tab-page-background);
++  /* Open Arc: Dia's page lightens a little toward the bottom. */
++  background: linear-gradient(#eff3f8, #f5f7fa);
++}
++
++@media (prefers-color-scheme: dark) {
++  :host(:not([show-background-image_])) #rhsContent {
++    background: linear-gradient(#1f262a, #232a30);
++  }
+ }
+ 
+diff --git a/chrome/browser/resources/new_tab_page/ntp_searchbox.css b/chrome/browser/resources/new_tab_page/ntp_searchbox.css
+index 64ef13f573..d5b6c886da 100644
+--- a/chrome/browser/resources/new_tab_page/ntp_searchbox.css
++++ b/chrome/browser/resources/new_tab_page/ntp_searchbox.css
+@@ -434,7 +434,7 @@ cr-searchbox-input {
+   background: rgba(0, 0, 0, 0.06);
+   border: none;
+   border-radius: 16px;
+-  color: #8a8a8a;
++  color: #b3b4b4;
+   cursor: default;
+   display: flex;
+   font: inherit;
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 0bc03a1370..91edf0a07a 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -148,7 +148,7 @@ constexpr Palette kLight = {
+     .search_box = SK_ColorWHITE,
+     .search_box_outline = SkColorSetRGB(0xEB, 0xEC, 0xEE),
+     .search_box_text = SkColorSetRGB(0x25, 0x25, 0x25),
+-    .search_box_placeholder = SkColorSetRGB(0x80, 0x86, 0x8B),
++    .search_box_placeholder = SkColorSetRGB(0x98, 0x99, 0x99),
+     .results_selected = SkColorSetRGB(0xC6, 0xC6, 0xD0),
+     .results_text = SkColorSetRGB(0x11, 0x18, 0x2B),
+     .results_url = SkColorSetRGB(0x70, 0x74, 0x80),
