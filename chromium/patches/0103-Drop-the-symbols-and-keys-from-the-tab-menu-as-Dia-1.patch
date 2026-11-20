@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:35:33 -0800
+Subject: [PATCH] Drop the symbols and keys from the tab menu, as Dia 1.58 did
+
+Dia 1.58's tab menu lists the same commands in the same order, with no
+symbols before them and no shortcuts after, which makes it 210 wide.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/open_arc/tab_menu.cc | 45 ++++----------------
+ 1 file changed, 8 insertions(+), 37 deletions(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/tab_menu.cc b/chrome/browser/ui/views/open_arc/tab_menu.cc
+index cc968c7438..307b18d718 100644
+--- a/chrome/browser/ui/views/open_arc/tab_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_menu.cc
+@@ -112,14 +112,9 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+         profiles_(this),
+         folders_(this) {
+     auto icon = [](const char* symbol) { return MenuIcon(symbol); };
++    // Dia 1.58's items have neither symbols nor shortcuts beside them.
+     auto add = [&](int command, int string_id, const char* symbol) {
+       model_.AddItemWithStringId(command, string_id);
+-      const size_t index = model_.GetIndexOfCommandId(command).value();
+-      model_.SetIcon(index, icon(symbol));
+-      ui::Accelerator accelerator;
+-      if (GetAcceleratorForCommandId(command, &accelerator)) {
+-        model_.SetForceShowAcceleratorForItemAt(index, true);
+-      }
+     };
+ 
+     add(kPin,
+@@ -161,8 +156,8 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+     profiles_.AddItemWithStringId(kNewProfile, IDS_OPEN_ARC_NEW_PROFILE_MAC);
+     profiles_.SetIcon(profiles_.GetIndexOfCommandId(kNewProfile).value(),
+                       icon("plus"));
+-    model_.AddSubMenuWithStringIdAndIcon(0, IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC,
+-                                         &profiles_, icon("person"));
++    model_.AddSubMenuWithStringId(0, IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC,
++                                  &profiles_);
+ 
+     for (BrowserWindowInterface* const other :
+          GetAllBrowserWindowInterfaces()) {
+@@ -181,8 +176,8 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+       windows_.AddSeparator(ui::NORMAL_SEPARATOR);
+     }
+     windows_.AddItemWithStringId(kNewWindow, IDS_NEW_WINDOW_MAC);
+-    model_.AddSubMenuWithStringIdAndIcon(0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC,
+-                                         &windows_, icon("macwindow"));
++    model_.AddSubMenuWithStringId(0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC,
++                                  &windows_);
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+     add(kBookmark, IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC, "bookmark");
+@@ -204,8 +199,8 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+       folders_.AddSeparator(ui::NORMAL_SEPARATOR);
+     }
+     folders_.AddItemWithStringId(kNewFolder, IDS_OPEN_ARC_NEW_FOLDER_MAC);
+-    model_.AddSubMenuWithStringIdAndIcon(
+-        0, IDS_OPEN_ARC_ADD_BOOKMARK_TO_FOLDER_MAC, &folders_, icon(nullptr));
++    model_.AddSubMenuWithStringId(0, IDS_OPEN_ARC_ADD_BOOKMARK_TO_FOLDER_MAC,
++                                  &folders_);
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+ 
+     add(kCopyLink, IDS_OPEN_ARC_COPY_LINK, "link");
+@@ -234,31 +229,7 @@ class TabMenu : public ui::SimpleMenuModel::Delegate {
+   // ui::SimpleMenuModel::Delegate:
+   bool GetAcceleratorForCommandId(int command_id,
+                                   ui::Accelerator* accelerator) const override {
+-    // The keys Dia shows, which act on the active tab.
+-    constexpr int kCommand = ui::EF_COMMAND_DOWN;
+-    switch (command_id) {
+-      case kPin:
+-        *accelerator =
+-            ui::Accelerator(ui::VKEY_D, ui::EF_SHIFT_DOWN | kCommand);
+-        return true;
+-      case kChat:
+-        *accelerator = ui::Accelerator(ui::VKEY_E, kCommand);
+-        return true;
+-      case kNewGroup:
+-        *accelerator =
+-            ui::Accelerator(ui::VKEY_N, ui::EF_CONTROL_DOWN | kCommand);
+-        return true;
+-      case kBookmark:
+-        *accelerator = ui::Accelerator(ui::VKEY_D, kCommand);
+-        return true;
+-      case kCopyLink:
+-        *accelerator =
+-            ui::Accelerator(ui::VKEY_C, ui::EF_SHIFT_DOWN | kCommand);
+-        return true;
+-      case kClose:
+-        *accelerator = ui::Accelerator(ui::VKEY_W, kCommand);
+-        return true;
+-    }
++    // Dia 1.58's menu shows no keys.
+     return false;
+   }
+ 
