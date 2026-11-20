@@ -1,0 +1,749 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 22:36:34 -0800
+Subject: [PATCH] Ask for permissions in Dia's popover
+
+A site asking for the user's location, notifications, camera or
+microphone gets Dia's popover in place of Chromium's bubble: it hangs
+from the address field's Site menu icon, the field showing meanwhile,
+and asks "Allow <site> to ...?" beside the permission's symbol, over
+Block, Not now and Allow. Return allows; Escape puts it off. Its sizes,
+positions and colors are measured from Dia's. Other kinds of request,
+and two at once, keep Chromium's prompt.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  21 +
+ chrome/browser/ui/views/location_bar/BUILD.gn |   2 +
+ .../views/location_bar/location_bar_view.cc   |  13 +
+ .../ui/views/location_bar/location_bar_view.h |   8 +
+ .../ui/views/open_arc/address_actions.cc      |  13 +
+ .../ui/views/open_arc/address_actions.h       |  10 +-
+ .../ui/views/open_arc/permission_popover.cc   | 502 ++++++++++++++++++
+ .../ui/views/open_arc/permission_popover.h    |  28 +
+ .../permissions/permission_prompt_factory.cc  |   9 +
+ 9 files changed, 605 insertions(+), 1 deletion(-)
+ create mode 100644 chrome/browser/ui/views/open_arc/permission_popover.cc
+ create mode 100644 chrome/browser/ui/views/open_arc/permission_popover.h
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 76291f7c85..0c8566809a 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10706,6 +10706,27 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_SHARE_MAC" desc="In Title Case: The File menu item with a submenu of ways to share the page.">
+         Share…
+       </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_LOCATION" desc="Question in the permission popover when a site asks for the user's location.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your location?
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_NOTIFICATIONS" desc="Question in the permission popover when a site asks to show notifications.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to send you notifications?
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_CAMERA" desc="Question in the permission popover when a site asks to use the camera.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to use your camera?
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_MICROPHONE" desc="Question in the permission popover when a site asks to use the microphone.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to use your microphone?
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_BLOCK" desc="Button in the permission popover that refuses the site's request for good.">
++        Block
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_NOT_NOW" desc="Button in the permission popover that puts off the site's request.">
++        Not now
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_ALLOW" desc="Button in the permission popover that grants the site's request.">
++        Allow
++      </message>
+       <message name="IDS_OPEN_ARC_INCOGNITO" desc="Title atop the sidebar of an incognito window, where a regular window shows the profile's name.">
+         Incognito
+       </message>
+diff --git a/chrome/browser/ui/views/location_bar/BUILD.gn b/chrome/browser/ui/views/location_bar/BUILD.gn
+index 174f88aa96..a83b715389 100644
+--- a/chrome/browser/ui/views/location_bar/BUILD.gn
++++ b/chrome/browser/ui/views/location_bar/BUILD.gn
+@@ -115,6 +115,8 @@ source_set("impl") {
+         "../open_arc/downloads_button.h",
+         "../open_arc/downloads_popover.cc",
+         "../open_arc/downloads_popover.h",
++        "../open_arc/permission_popover.cc",
++        "../open_arc/permission_popover.h",
+         "../open_arc/menu_icon.cc",
+         "../open_arc/menu_icon.h",
+         "../open_arc/menu_popup_mac.h",
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 1a5fc31ad2..34e661e711 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -2252,6 +2252,19 @@ bool LocationBarView::ShowOpenArcBookmarkPopover(const GURL& url,
+ #endif
+ }
+ 
++views::View* LocationBarView::HoldOpenArcFieldForPrompt() {
++  if (!address_actions_ || !breadcrumb_->GetVisible()) {
++    return nullptr;
++  }
++  return address_actions_->HoldFieldForPrompt();
++}
++
++void LocationBarView::ReleaseOpenArcFieldForPrompt() {
++  if (address_actions_) {
++    address_actions_->ReleaseFieldForPrompt();
++  }
++}
++
+ void LocationBarView::UpdateOpenArcField() {
+   if (!address_actions_) {
+     return;
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.h b/chrome/browser/ui/views/location_bar/location_bar_view.h
+index bfbc00245b..4a42b70f3a 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.h
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.h
+@@ -291,6 +291,14 @@ class LocationBarView
+   // showing the field for it. Returns false if the address is being edited,
+   // so there's no field to show.
+   bool ShowOpenArcBookmarkPopover(const GURL& url, bool already_bookmarked);
++  // Open Arc: shows the field for Dia's permission popover and returns the
++  // Site menu icon for it to point at, or null if the address is being
++  // edited. The field stays until ReleaseOpenArcFieldForPrompt().
++  views::View* HoldOpenArcFieldForPrompt();
++  void ReleaseOpenArcFieldForPrompt();
++  base::WeakPtr<LocationBarView> GetWeakPtr() {
++    return weak_factory_.GetWeakPtr();
++  }
+   // Returns true if Full WebUI Omnibox is enabled and ready to handle focus.
+   bool IsFullWebUiOmniboxReady() const;
+   // Returns whether the toolbar containing this location bar is visible.
+diff --git a/chrome/browser/ui/views/open_arc/address_actions.cc b/chrome/browser/ui/views/open_arc/address_actions.cc
+index e114bde83e..a41d7d06de 100644
+--- a/chrome/browser/ui/views/open_arc/address_actions.cc
++++ b/chrome/browser/ui/views/open_arc/address_actions.cc
+@@ -223,6 +223,19 @@ void AddressActions::ShowBookmarkPopover(const GURL& url,
+                                                weak_factory_.GetWeakPtr()));
+ }
+ 
++views::View* AddressActions::HoldFieldForPrompt() {
++  prompt_showing_ = true;
++  // Show the field, and lay it out to point at.
++  on_menu_closed_.Run();
++  GetWidget()->LayoutRootViewIfNecessary();
++  return site_menu_;
++}
++
++void AddressActions::ReleaseFieldForPrompt() {
++  prompt_showing_ = false;
++  on_menu_closed_.Run();
++}
++
+ void AddressActions::OnPopoverClosed() {
+   popover_showing_ = false;
+   on_menu_closed_.Run();
+diff --git a/chrome/browser/ui/views/open_arc/address_actions.h b/chrome/browser/ui/views/open_arc/address_actions.h
+index 44d201fd6f..8d8bde7008 100644
+--- a/chrome/browser/ui/views/open_arc/address_actions.h
++++ b/chrome/browser/ui/views/open_arc/address_actions.h
+@@ -47,12 +47,19 @@ class AddressActions : public views::View,
+ 
+   // Whether the Site menu or the bookmark popover is open, which keeps the
+   // field showing.
+-  bool IsMenuShowing() const { return menu_showing_ || popover_showing_; }
++  bool IsMenuShowing() const {
++    return menu_showing_ || popover_showing_ || prompt_showing_;
++  }
+ 
+   // Opens Dia's bookmark popover for `url` from the bookmark icon. The
+   // field must be showing.
+   void ShowBookmarkPopover(const GURL& url, bool already_bookmarked);
+ 
++  // Keeps the field showing for a permission prompt, and returns the Site
++  // menu icon for it to point at, until ReleaseFieldForPrompt().
++  views::View* HoldFieldForPrompt();
++  void ReleaseFieldForPrompt();
++
+   // views::View:
+   gfx::Size CalculatePreferredSize(
+       const views::SizeBounds& available_size) const override;
+@@ -74,6 +81,7 @@ class AddressActions : public views::View,
+   std::optional<PageTint> tint_;
+   bool menu_showing_ = false;
+   bool popover_showing_ = false;
++  bool prompt_showing_ = false;
+   ToolbarTooltip tooltip_;
+   base::ScopedObservation<bookmarks::BookmarkModel,
+                           bookmarks::BaseBookmarkModelObserver>
+diff --git a/chrome/browser/ui/views/open_arc/permission_popover.cc b/chrome/browser/ui/views/open_arc/permission_popover.cc
+new file mode 100644
+index 0000000000..c0c0603712
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/permission_popover.cc
+@@ -0,0 +1,502 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/open_arc/permission_popover.h"
++
++#include <algorithm>
++#include <cmath>
++#include <optional>
++#include <string>
++#include <utility>
++#include <variant>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/i18n/case_conversion.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/strings/strcat.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/ui/views/open_arc/popover_backdrop_mac.h"
++#include "chrome/browser/ui/views/open_arc/popover_frame.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/permissions/permission_request.h"
++#include "components/permissions/permission_uma_constants.h"
++#include "components/permissions/request_type.h"
++#include "components/tabs/public/tab_interface.h"
++#include "components/url_formatter/elide_url.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/l10n/l10n_util.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/scoped_canvas.h"
++#include "ui/gfx/text_elider.h"
++#include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/button/button.h"
++#include "ui/views/view_tracker.h"
++#include "ui/views/widget/widget.h"
++#include "ui/views/widget/widget_observer.h"
++#include "url/gurl.h"
++
++namespace open_arc {
++
++namespace {
++
++// Measured from Dia's popover, in points. The box, under its arrow, is 300
++// wide; its height follows the lines of its question.
++constexpr int kWidth = 300;
++constexpr int kBoxTop = kPopoverArrowHeight;
++// The badge: a circle 32 across holding the permission's symbol.
++constexpr float kBadgeCenterX = 26;
++constexpr float kBadgeCenterY = 26.5f;
++constexpr float kBadgeRadius = 16;
++constexpr float kBadgeSymbolSize = 14.5f;
++// The question: 13.8pt, from 51 in, its lines 17 apart and the first's
++// baseline 24 down. The buttons' labels are 13.6pt bold.
++constexpr int kTextLeft = 51;
++constexpr int kTextRight = 24;
++constexpr float kTextSize = 13.8f;
++constexpr float kButtonTextSize = 13.6f;
++constexpr float kFirstBaseline = 24;
++constexpr int kLineHeight = 17;
++// System text's ascent, as a share of its size.
++constexpr float kAscent = 0.952f;
++// The buttons: three, 88 by 32, 8 apart and 10 in from the sides, their tops
++// 19.5 below the second line's baseline and 9.5 above the box's bottom.
++constexpr int kButtonLeft = 10;
++constexpr int kButtonWidth = 88;
++constexpr int kButtonHeight = 32;
++constexpr int kButtonGap = 8;
++constexpr float kButtonRadius = 8;
++constexpr float kButtonsBelowText = 19.5f;
++constexpr float kButtonsBottom = 9.5f;
++
++struct Colors {
++  SkColor rim;
++  // The fill, over the system's popover material.
++  SkColor fill;
++  SkColor text;
++  SkColor badge;
++  SkColor button;
++  SkColor button_hovered;
++  // Allow, the default.
++  SkColor allow;
++  SkColor allow_hovered;
++  SkColor allow_rim;
++  SkColor allow_text;
++};
++
++constexpr Colors kDark = {
++    .rim = SkColorSetRGB(0x80, 0x80, 0x80),
++    .fill = SkColorSetARGB(0x5E, 0x18, 0x19, 0x1A),
++    .text = SkColorSetRGB(0xC7, 0xC7, 0xC7),
++    .badge = SkColorSetA(SK_ColorWHITE, 0x0E),
++    .button = SkColorSetA(SK_ColorWHITE, 0x0E),
++    .button_hovered = SkColorSetA(SK_ColorWHITE, 0x1C),
++    .allow = SkColorSetA(SK_ColorWHITE, 0x40),
++    .allow_hovered = SkColorSetA(SK_ColorWHITE, 0x4E),
++    .allow_rim = SkColorSetA(SK_ColorBLACK, 0x26),
++    .allow_text = SkColorSetRGB(0xD3, 0xD3, 0xD3),
++};
++
++constexpr Colors kLight = {
++    .rim = SkColorSetRGB(0xFD, 0xFF, 0xFF),
++    .fill = SkColorSetA(SK_ColorWHITE, 0x6B),
++    .text = SkColorSetRGB(0x3A, 0x3A, 0x3A),
++    .badge = SkColorSetA(SK_ColorBLACK, 0x0E),
++    .button = SkColorSetA(SK_ColorBLACK, 0x0E),
++    .button_hovered = SkColorSetA(SK_ColorBLACK, 0x1C),
++    .allow = SkColorSetA(SK_ColorBLACK, 0x26),
++    .allow_hovered = SkColorSetA(SK_ColorBLACK, 0x34),
++    .allow_rim = SkColorSetA(SK_ColorBLACK, 0x18),
++    .allow_text = SK_ColorBLACK,
++};
++
++const Colors& GetColors() {
++  return MenusAreDark() ? kDark : kLight;
++}
++
++// What the site wants, to follow "Allow <site> to", and its symbol.
++struct Ask {
++  int message_id;
++  const char* symbol;
++};
++
++std::optional<Ask> AskFor(permissions::RequestType type) {
++  switch (type) {
++    case permissions::RequestType::kGeolocation:
++      return Ask{IDS_OPEN_ARC_PERMISSION_LOCATION, "location.fill"};
++    case permissions::RequestType::kNotifications:
++      return Ask{IDS_OPEN_ARC_PERMISSION_NOTIFICATIONS, "bell.fill"};
++    case permissions::RequestType::kCameraStream:
++      return Ask{IDS_OPEN_ARC_PERMISSION_CAMERA, "video.fill"};
++    case permissions::RequestType::kMicStream:
++      return Ask{IDS_OPEN_ARC_PERMISSION_MICROPHONE, "mic.fill"};
++    default:
++      return std::nullopt;
++  }
++}
++
++// Breaks `text` into lines no wider than `width` at the question's size.
++std::vector<std::u16string> WrapQuestion(const std::u16string& text,
++                                         int width) {
++  std::vector<std::u16string> lines;
++  std::u16string line;
++  size_t start = 0;
++  while (start <= text.size()) {
++    size_t end = text.find(u' ', start);
++    if (end == std::u16string::npos) {
++      end = text.size();
++    }
++    const std::u16string word = text.substr(start, end - start);
++    const std::u16string longer = line.empty() ? word : line + u" " + word;
++    if (!line.empty() &&
++        TextImage({{longer, SK_ColorBLACK}}, kTextSize, 10 * width).width() >
++            width) {
++      lines.push_back(line);
++      line = word;
++    } else {
++      line = longer;
++    }
++    start = end + 1;
++  }
++  if (!line.empty()) {
++    lines.push_back(line);
++  }
++  return lines;
++}
++
++void DrawCentered(gfx::Canvas* canvas,
++                  const gfx::ImageSkia& image,
++                  float x,
++                  float y) {
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->sk_canvas()->translate(x - image.width() / 2.f,
++                                 y - image.height() / 2.f);
++  canvas->DrawImageInt(image, 0, 0);
++}
++
++// One of the popover's three buttons.
++class AnswerButton : public views::Button {
++  METADATA_HEADER(AnswerButton, views::Button)
++
++ public:
++  AnswerButton(PressedCallback callback, int message_id, bool is_default)
++      : views::Button(std::move(callback)), is_default_(is_default) {
++    GetViewAccessibility().SetName(l10n_util::GetStringUTF16(message_id));
++  }
++
++  void PaintButtonContents(gfx::Canvas* canvas) override {
++    const Colors& colors = GetColors();
++    const bool hovered =
++        GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(is_default_
++                       ? (hovered ? colors.allow_hovered : colors.allow)
++                       : (hovered ? colors.button_hovered : colors.button));
++    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kButtonRadius, flags);
++    if (is_default_) {
++      flags.setStyle(cc::PaintFlags::kStroke_Style);
++      flags.setStrokeWidth(1);
++      flags.setColor(colors.allow_rim);
++      gfx::RectF rim(GetLocalBounds());
++      rim.Inset(0.5f);
++      canvas->DrawRoundRect(rim, kButtonRadius - 0.5f, flags);
++    }
++    DrawCentered(canvas,
++                 TextImage({{GetViewAccessibility().GetCachedName(),
++                             is_default_ ? colors.allow_text : colors.text}},
++                           kButtonTextSize, width(), gfx::Font::Weight::BOLD),
++                 width() / 2.f, height() / 2.f);
++  }
++
++ private:
++  const bool is_default_;
++};
++
++BEGIN_METADATA(AnswerButton)
++END_METADATA
++
++class PopoverView;
++
++// The prompt: owns the popover's widget, and answers the request through
++// its delegate, which then destroys it.
++class PermissionPopover : public permissions::PermissionPrompt,
++                          public views::WidgetObserver {
++ public:
++  PermissionPopover(LocationBarView* location_bar,
++                    views::View* anchor,
++                    Delegate* delegate,
++                    const std::u16string& question,
++                    const std::string& symbol);
++  PermissionPopover(const PermissionPopover&) = delete;
++  PermissionPopover& operator=(const PermissionPopover&) = delete;
++  ~PermissionPopover() override;
++
++  void Allow() {
++    if (delegate_) {
++      delegate_->Accept(/*prompt_options=*/std::monostate());
++    }
++  }
++  void Block() {
++    if (delegate_) {
++      delegate_->Deny(/*prompt_options=*/std::monostate());
++    }
++  }
++  void NotNow() {
++    if (delegate_) {
++      delegate_->Dismiss(/*prompt_options=*/std::monostate());
++    }
++  }
++
++  // permissions::PermissionPrompt:
++  // Follows the icon; recreating the prompt instead would lay the window
++  // out again, which asks this again.
++  bool UpdateAnchor() override;
++  TabSwitchingBehavior GetTabSwitchingBehavior() override {
++    return kDestroyPromptButKeepRequestPending;
++  }
++  permissions::PermissionPromptDisposition GetPromptDisposition()
++      const override {
++    return permissions::PermissionPromptDisposition::ANCHORED_BUBBLE;
++  }
++  bool IsAskPrompt() const override { return true; }
++  std::optional<gfx::Rect> GetViewBoundsInScreen() const override {
++    return widget_
++               ? std::optional<gfx::Rect>(widget_->GetWindowBoundsInScreen())
++               : std::nullopt;
++  }
++  std::vector<permissions::ElementAnchoredBubbleVariant> GetPromptVariants()
++      const override {
++    return {};
++  }
++  std::optional<permissions::feature_params::PermissionElementPromptPosition>
++  GetPromptPosition() const override {
++    return std::nullopt;
++  }
++
++  // views::WidgetObserver:
++  void OnWidgetDestroying(views::Widget* widget) override {
++    observation_.Reset();
++  }
++
++ private:
++  base::WeakPtr<Delegate> delegate_;
++  base::WeakPtr<LocationBarView> location_bar_;
++  views::ViewTracker anchor_;
++  std::unique_ptr<views::Widget> widget_;
++  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{
++      this};
++};
++
++class PopoverView : public views::View {
++  METADATA_HEADER(PopoverView, views::View)
++
++ public:
++  PopoverView(PermissionPopover* prompt,
++              float arrow_x,
++              const std::u16string& question,
++              const std::string& symbol)
++      : prompt_(prompt),
++        arrow_x_(arrow_x),
++        lines_(WrapQuestion(question, kWidth - kTextLeft - kTextRight)),
++        symbol_(symbol) {
++    block_ = AddChildView(std::make_unique<AnswerButton>(
++        base::BindRepeating(&PermissionPopover::Block,
++                            base::Unretained(prompt)),
++        IDS_OPEN_ARC_PERMISSION_BLOCK, /*is_default=*/false));
++    not_now_ = AddChildView(std::make_unique<AnswerButton>(
++        base::BindRepeating(&PermissionPopover::NotNow,
++                            base::Unretained(prompt)),
++        IDS_OPEN_ARC_PERMISSION_NOT_NOW, /*is_default=*/false));
++    allow_ = AddChildView(std::make_unique<AnswerButton>(
++        base::BindRepeating(&PermissionPopover::Allow,
++                            base::Unretained(prompt)),
++        IDS_OPEN_ARC_PERMISSION_ALLOW, /*is_default=*/true));
++    AddAccelerator(ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE));
++    AddAccelerator(ui::Accelerator(ui::VKEY_RETURN, ui::EF_NONE));
++  }
++
++  // The box's height: the question's lines over the buttons.
++  int BoxHeight() const {
++    return std::ceil(ButtonsTop() + kButtonHeight + kButtonsBottom);
++  }
++
++  SkPath Shape() const {
++    return PopoverShape(gfx::RectF(0, kBoxTop, kWidth, BoxHeight()), arrow_x_);
++  }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(kWidth, kBoxTop + BoxHeight());
++  }
++
++  void Layout(PassKey) override {
++    const int y = kBoxTop + std::round(ButtonsTop());
++    int x = kButtonLeft;
++    for (views::View* button : {block_.get(), not_now_.get(), allow_.get()}) {
++      button->SetBounds(x, y, kButtonWidth, kButtonHeight);
++      x += kButtonWidth + kButtonGap;
++    }
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    const Colors& colors = GetColors();
++    PaintPopoverFrame(canvas, gfx::RectF(0, kBoxTop, kWidth, BoxHeight()),
++                      arrow_x_, colors.fill, colors.fill, colors.rim);
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(colors.badge);
++    canvas->DrawCircle(gfx::PointF(kBadgeCenterX, kBoxTop + kBadgeCenterY),
++                       kBadgeRadius, flags);
++    DrawCentered(canvas, SymbolImage(symbol_, kBadgeSymbolSize, colors.text),
++                 kBadgeCenterX, kBoxTop + kBadgeCenterY);
++    float baseline = kBoxTop + kFirstBaseline;
++    for (const std::u16string& line : lines_) {
++      gfx::ScopedCanvas scoped(canvas);
++      canvas->sk_canvas()->translate(kTextLeft, baseline - kAscent * kTextSize);
++      canvas->DrawImageInt(
++          TextImage({{line, colors.text}}, kTextSize, kWidth - kTextLeft), 0,
++          0);
++      baseline += kLineHeight;
++    }
++  }
++
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override {
++    if (accelerator.key_code() == ui::VKEY_RETURN) {
++      prompt_->Allow();
++    } else {
++      prompt_->NotNow();
++    }
++    return true;
++  }
++
++ private:
++  // Where the buttons start below the box's top. Dia's question is two
++  // lines; one line leaves the room of two.
++  float ButtonsTop() const {
++    const size_t lines = std::max<size_t>(lines_.size(), 2);
++    return kFirstBaseline + (lines - 1) * kLineHeight + kButtonsBelowText;
++  }
++
++  const raw_ptr<PermissionPopover> prompt_;
++  const float arrow_x_;
++  const std::vector<std::u16string> lines_;
++  const std::string symbol_;
++  raw_ptr<AnswerButton> block_;
++  raw_ptr<AnswerButton> not_now_;
++  raw_ptr<AnswerButton> allow_;
++};
++
++BEGIN_METADATA(PopoverView)
++END_METADATA
++
++PermissionPopover::PermissionPopover(LocationBarView* location_bar,
++                                     views::View* anchor,
++                                     Delegate* delegate,
++                                     const std::u16string& question,
++                                     const std::string& symbol)
++    : delegate_(delegate->GetWeakPtr()),
++      location_bar_(location_bar->GetWeakPtr()),
++      anchor_(anchor) {
++  views::Widget* const parent = anchor->GetWidget();
++  const gfx::Rect anchor_bounds = anchor->GetBoundsInScreen();
++  // Like an NSPopover, it's centered on the icon.
++  const float center = anchor_bounds.x() + anchor_bounds.width() / 2.f;
++  const int x = std::round(center - kWidth / 2.f);
++  auto view = std::make_unique<PopoverView>(this, center - x, question, symbol);
++  const int height = kBoxTop + view->BoxHeight();
++
++  widget_ = std::make_unique<views::Widget>();
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_POPUP);
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kDrop;
++  params.activatable = views::Widget::InitParams::Activatable::kYes;
++  params.parent = parent->GetNativeView();
++  // The arrow's tip, half a point down the widget, is 2.5 below the icon.
++  params.bounds = gfx::Rect(x, anchor_bounds.bottom() + 2, kWidth, height);
++  params.name = "OpenArcPermissionPopover";
++  widget_->Init(std::move(params));
++  observation_.Observe(widget_.get());
++  PopoverView* const shown = widget_->SetContentsView(std::move(view));
++  // Dia's popover is an NSPopover, blurring what's behind it.
++  SetPopoverBackdrop(widget_.get(), shown->Shape());
++  widget_->Show();
++}
++
++bool PermissionPopover::UpdateAnchor() {
++  if (widget_ && anchor_.view() && anchor_.view()->GetWidget()) {
++    const gfx::Rect anchor_bounds = anchor_.view()->GetBoundsInScreen();
++    gfx::Rect bounds = widget_->GetWindowBoundsInScreen();
++    bounds.set_origin(
++        gfx::Point(std::round(anchor_bounds.x() + anchor_bounds.width() / 2.f -
++                              kWidth / 2.f),
++                   anchor_bounds.bottom() + 2));
++    if (bounds != widget_->GetWindowBoundsInScreen()) {
++      widget_->SetBounds(bounds);
++    }
++  }
++  return true;
++}
++
++PermissionPopover::~PermissionPopover() {
++  observation_.Reset();
++  if (widget_) {
++    widget_->CloseNow();
++  }
++  if (location_bar_) {
++    location_bar_->ReleaseOpenArcFieldForPrompt();
++  }
++}
++
++}  // namespace
++
++std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPopover(
++    content::WebContents* web_contents,
++    permissions::PermissionPrompt::Delegate* delegate) {
++  // Dia words one request at a time; a pair (camera with microphone) or a
++  // kind it wasn't seen asking for keeps Chromium's prompt.
++  const auto& requests = delegate->Requests();
++  if (requests.size() != 1) {
++    return nullptr;
++  }
++  const std::optional<Ask> ask = AskFor(requests.front()->request_type());
++  if (!ask) {
++    return nullptr;
++  }
++  tabs::TabInterface* const tab =
++      tabs::TabInterface::MaybeGetFromContents(web_contents);
++  BrowserWindowInterface* const browser =
++      tab ? tab->GetBrowserWindowInterface() : nullptr;
++  BrowserView* const browser_view =
++      browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
++  LocationBarView* const location_bar =
++      browser_view ? browser_view->GetLocationBarView() : nullptr;
++  if (!location_bar || !location_bar->IsDrawn()) {
++    return nullptr;
++  }
++  views::View* const anchor = location_bar->HoldOpenArcFieldForPrompt();
++  if (!anchor) {
++    return nullptr;
++  }
++  const std::u16string site = url_formatter::FormatUrlForSecurityDisplay(
++      delegate->GetRequestingOrigin());
++  return std::make_unique<PermissionPopover>(
++      location_bar, anchor, delegate,
++      l10n_util::GetStringFUTF16(ask->message_id, site), ask->symbol);
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/open_arc/permission_popover.h b/chrome/browser/ui/views/open_arc/permission_popover.h
+new file mode 100644
+index 0000000000..572f700c5d
+--- /dev/null
++++ b/chrome/browser/ui/views/open_arc/permission_popover.h
+@@ -0,0 +1,28 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PERMISSION_POPOVER_H_
++#define CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PERMISSION_POPOVER_H_
++
++#include <memory>
++
++#include "components/permissions/permission_prompt.h"
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace open_arc {
++
++// Dia's permission prompt: a popover under the address field's Site menu
++// icon that asks "Allow <site> to <do something>?" over Block, Not now and
++// Allow. Null if `web_contents`'s window has no idle address field to hang
++// it from, in which case Chromium's own prompt serves.
++std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPopover(
++    content::WebContents* web_contents,
++    permissions::PermissionPrompt::Delegate* delegate);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_VIEWS_OPEN_ARC_PERMISSION_POPOVER_H_
+diff --git a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+index 5f858c7bc0..4669627155 100644
+--- a/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
++++ b/chrome/browser/ui/views/permissions/permission_prompt_factory.cc
+@@ -8,6 +8,7 @@
+ #include <memory>
+ 
+ #include "base/command_line.h"
++#include "build/build_config.h"
+ #include "base/memory/raw_ptr.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+@@ -19,6 +20,7 @@
+ #include "chrome/browser/ui/tabs/public/tab_features.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
++#include "chrome/browser/ui/views/open_arc/permission_popover.h"
+ #include "chrome/browser/ui/views/permissions/embedded_permission_prompt.h"
+ #include "chrome/browser/ui/views/permissions/embedded_permission_prompt_content_scrim_view.h"
+ #include "chrome/browser/ui/views/permissions/exclusive_access_permission_prompt.h"
+@@ -346,6 +348,13 @@ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPrompt(
+     }
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: Dia's popover, where it has one for the request.
++  if (auto popover = open_arc::CreatePermissionPopover(web_contents, delegate)) {
++    return popover;
++  }
++#endif
++
+   auto prompt = CreateNormalPrompt(web_contents, delegate);
+ 
+   if (!prompt && has_mic_request) {
