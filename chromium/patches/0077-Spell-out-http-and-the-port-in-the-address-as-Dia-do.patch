@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 20:30:55 -0800
+Subject: [PATCH] Spell out http:// and the port in the address, as Dia does
+
+A page not served securely now leads with a dimmed "http://", and a
+front page's port follows the site dimmed, as does the port in the
+hovered URL.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/views/open_arc/location_breadcrumb.cc  | 27 ++++++++++++++-----
+ .../ui/views/open_arc/location_breadcrumb.h   |  5 +++-
+ 2 files changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index c96b97c97d..75ceeca034 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -28,6 +28,7 @@
+ #include "ui/gfx/text_elider.h"
+ #include "ui/gfx/text_utils.h"
+ #include "url/gurl.h"
++#include "url/url_constants.h"
+ 
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
+@@ -128,14 +129,18 @@ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+   // Dia draws the address with AppKit, which sets text slightly tighter than
+   // Chromium does; drawing it the same way gives the same widths.
+   if (!field_color_) {
+-    draw_text(TextImage({{site_, site_color}, {tail_, tail_color}}, kFontSize,
+-                        bounds.width()),
+-              bounds.x());
++    draw_text(
++        TextImage(
++            {{lead_, tail_color}, {site_, site_color}, {tail_, tail_color}},
++            kFontSize, bounds.width()),
++        bounds.x());
+     return;
+   }
+   if (search_engine_.empty()) {
+     // Hovered, the address reads as the URL: site, then path and query.
+-    draw_text(TextImage({{site_for_url_, site_color}, {url_tail_, tail_color}},
++    draw_text(TextImage({{lead_, tail_color},
++                         {site_for_url_, site_color},
++                         {url_tail_, tail_color}},
+                         kFontSize, bounds.width()),
+               bounds.x());
+     return;
+@@ -203,6 +208,7 @@ void LocationBreadcrumb::TitleWasSet(content::NavigationEntry* entry) {
+ }
+ 
+ void LocationBreadcrumb::Refresh() {
++  lead_.clear();
+   site_.clear();
+   tail_.clear();
+   site_for_url_.clear();
+@@ -225,6 +231,9 @@ void LocationBreadcrumb::Refresh() {
+       const TemplateURL* engine =
+           search ? search->GetDefaultSearchProvider() : nullptr;
+       std::u16string search_terms;
++      const std::u16string port = url.SchemeIsHTTPOrHTTPS() && url.has_port()
++                                      ? u":" + base::UTF8ToUTF16(url.port())
++                                      : std::u16string();
+       if (engine && search->IsSearchResultsPageFromDefaultSearchProvider(url) &&
+           engine->ExtractSearchTermsFromURL(url, search->search_terms_data(),
+                                             &search_terms) &&
+@@ -235,9 +244,15 @@ void LocationBreadcrumb::Refresh() {
+         search_terms_ = search_terms;
+       } else {
+         site_ = SiteForUrl(url);
++        // Dia spells out the scheme of a page not served securely, and a
++        // front page's port.
++        if (url.SchemeIs(url::kHttpScheme)) {
++          lead_ = u"http://";
++        }
+         if (url.SchemeIsHTTPOrHTTPS() && url.path() == "/") {
++          tail_ = port;
+           if (url.has_query()) {
+-            tail_ = u"/?" + base::UTF8ToUTF16(url.query());
++            tail_ += u"/?" + base::UTF8ToUTF16(url.query());
+           }
+         } else {
+           const std::u16string& title = contents->GetTitle();
+@@ -254,7 +269,7 @@ void LocationBreadcrumb::Refresh() {
+         if (path.ends_with('/')) {
+           path.pop_back();
+         }
+-        url_tail_ = base::UTF8ToUTF16(path);
++        url_tail_ = port + base::UTF8ToUTF16(path);
+         if (url.has_query()) {
+           url_tail_ += u"?" + base::UTF8ToUTF16(url.query());
+         }
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index c8c4ee243d..9eb0ba5659 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -59,8 +59,11 @@ class LocationBreadcrumb : public views::View,
+ 
+   void Refresh();
+ 
++  // Dimmed text before the site: "http://" on a page not served securely.
++  std::u16string lead_;
+   std::u16string site_;
+-  // Dimmed text after the site: " / title", or a front page's "/?query".
++  // Dimmed text after the site: " / title", or a front page's port and
++  // "/?query".
+   std::u16string tail_;
+   // The hovered text: the site and the URL's path and query, or on a results
+   // page the engine and the search.
