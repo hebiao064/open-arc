@@ -1,0 +1,253 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:04:47 -0800
+Subject: [PATCH] Add the settings window's Profiles pane and back and forward
+ buttons
+
+The Profiles pane lists the profiles, each with a button that opens it,
+under Dia's note on what profiles are for. Back and forward, in Dia's
+capsule beside the pane's title, step through the panes that were
+shown.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/cocoa/open_arc_settings_window.mm      | 172 +++++++++++++++++-
+ 1 file changed, 171 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.mm b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+index 688c662a66..2175e9058e 100644
+--- a/chrome/browser/ui/cocoa/open_arc_settings_window.mm
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+@@ -6,11 +6,17 @@
+ 
+ #import <Cocoa/Cocoa.h>
+ 
++#include "base/files/file_path.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/strings/sys_string_conversions.h"
+ #include "chrome/browser/browser_process.h"
+ #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+ #include "chrome/browser/prefs/session_startup_pref.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/profiles/profile_window.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/chrome_pages.h"
+@@ -108,6 +114,31 @@ - (void)changed:(id)sender {
+ }
+ @end
+ 
++// A button that runs a block.
++@interface OpenArcSettingsActionButton : NSButton
++@property(nonatomic, copy) void (^onClick)(void);
++@end
++
++@implementation OpenArcSettingsActionButton
++@synthesize onClick = _onClick;
++- (instancetype)initWithTitle:(NSString*)title onClick:(void (^)(void))onClick {
++  if ((self = [super initWithFrame:NSZeroRect])) {
++    self.title = title;
++    self.bezelStyle = NSBezelStyleRounded;
++    self.onClick = onClick;
++    self.target = self;
++    self.action = @selector(clicked:);
++    [self sizeToFit];
++  }
++  return self;
++}
++- (void)clicked:(id)sender {
++  if (self.onClick) {
++    self.onClick();
++  }
++}
++@end
++
+ // A group of the form: a rounded box of rows parted by hairlines.
+ @interface OpenArcSettingsGroup : NSView
+ @property(nonatomic) NSInteger rowCount;
+@@ -169,6 +200,12 @@ @implementation OpenArcSettingsWindowController {
+   NSArray<NSDictionary*>* _panes;
+   NSTableView* __strong _sidebar;
+   NSTextField* __strong _title;
++  // The panes shown, to go back and forward through, and where in them.
++  NSMutableArray<NSNumber*>* __strong _history;
++  NSInteger _historyIndex;
++  BOOL _navigating;
++  NSButton* __strong _back;
++  NSButton* __strong _forward;
+   NSScrollView* __strong _scroll;
+   OpenArcSettingsForm* __strong _form;
+   CGFloat _formY;
+@@ -192,6 +229,7 @@ - (instancetype)initWithProfile:(Profile*)profile {
+     _panes = @[
+       @{@"title" : @"Tabs", @"symbol" : @"macwindow"},
+       @{@"title" : @"Privacy", @"symbol" : @"shield.lefthalf.filled"},
++      @{@"title" : @"Profiles", @"symbol" : @"person.2"},
+       @{@"title" : @"Shortcuts", @"symbol" : @"keyboard"},
+       @{@"title" : @"Advanced", @"symbol" : @"gearshape.2"},
+     ];
+@@ -264,6 +302,28 @@ - (void)buildWindow {
+   list.autoresizingMask = NSViewHeightSizable;
+   [sidebar addSubview:list];
+ 
++  // Dia's back and forward buttons share a capsule, 68 by 35, 11 right of
++  // the sidebar.
++  NSBox* capsule =
++      [[NSBox alloc] initWithFrame:NSMakeRect(kSidebarWidth + 11,
++                                              kWindowHeight - 43.5, 68, 35)];
++  capsule.boxType = NSBoxCustom;
++  capsule.titlePosition = NSNoTitle;
++  capsule.borderWidth = 0.5;
++  capsule.borderColor = [NSColor colorWithWhite:0.5 alpha:0.25];
++  capsule.cornerRadius = 17.5;
++  capsule.fillColor = GroupFillColor();
++  capsule.autoresizingMask = NSViewMinYMargin;
++  [content addSubview:capsule];
++  _back = [self navigationButton:@"chevron.left"
++                          action:@selector(goBack:)
++                               x:kSidebarWidth + 11];
++  _forward = [self navigationButton:@"chevron.right"
++                             action:@selector(goForward:)
++                                  x:kSidebarWidth + 11 + 34];
++  [content addSubview:_back];
++  [content addSubview:_forward];
++
+   const CGFloat detail_width = kWindowWidth - kSidebarWidth;
+   _title = [NSTextField labelWithString:@""];
+   _title.font = [NSFont systemFontOfSize:15 weight:NSFontWeightBold];
+@@ -324,7 +384,65 @@ - (NSTableRowView*)tableView:(NSTableView*)tableView
+ }
+ 
+ - (void)tableViewSelectionDidChange:(NSNotification*)notification {
+-  [self showPane:_sidebar.selectedRow];
++  const NSInteger pane = _sidebar.selectedRow;
++  if (pane >= 0 && !_navigating) {
++    // Choosing a pane drops what could have been gone forward to.
++    if (!_history) {
++      _history = [NSMutableArray array];
++      _historyIndex = -1;
++    }
++    [_history
++        removeObjectsInRange:NSMakeRange(_historyIndex + 1,
++                                         _history.count - (_historyIndex + 1))];
++    [_history addObject:@(pane)];
++    _historyIndex = _history.count - 1;
++  }
++  [self updateNavigation];
++  [self showPane:pane];
++}
++
++- (void)updateNavigation {
++  _back.enabled = _historyIndex > 0;
++  _forward.enabled =
++      _historyIndex >= 0 && _historyIndex + 1 < (NSInteger)_history.count;
++}
++
++- (void)goTo:(NSInteger)index {
++  _historyIndex = index;
++  _navigating = YES;
++  [_sidebar selectRowIndexes:[NSIndexSet
++                                 indexSetWithIndex:_history[index].integerValue]
++        byExtendingSelection:NO];
++  _navigating = NO;
++}
++
++- (void)goBack:(id)sender {
++  if (_historyIndex > 0) {
++    [self goTo:_historyIndex - 1];
++  }
++}
++
++- (void)goForward:(id)sender {
++  if (_historyIndex + 1 < (NSInteger)_history.count) {
++    [self goTo:_historyIndex + 1];
++  }
++}
++
++- (NSButton*)navigationButton:(NSString*)symbol
++                       action:(SEL)action
++                            x:(CGFloat)x {
++  NSButton* button =
++      [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol
++                                          accessibilityDescription:nil]
++                         target:self
++                         action:action];
++  button.bordered = NO;
++  button.symbolConfiguration = [NSImageSymbolConfiguration
++      configurationWithPointSize:15
++                          weight:NSFontWeightRegular];
++  button.frame = NSMakeRect(x, kWindowHeight - 43.5, 34, 35);
++  button.autoresizingMask = NSViewMinYMargin;
++  return button;
+ }
+ 
+ #pragma mark - Form
+@@ -400,6 +518,8 @@ - (void)showPane:(NSInteger)pane {
+     [self buildTabsPane];
+   } else if ([title isEqualToString:@"Privacy"]) {
+     [self buildPrivacyPane];
++  } else if ([title isEqualToString:@"Profiles"]) {
++    [self buildProfilesPane];
+   } else if ([title isEqualToString:@"Shortcuts"]) {
+     [self buildShortcutsPane];
+   } else {
+@@ -498,6 +618,56 @@ - (void)openAdvanced:(id)sender {
+   chrome::ShowSettingsSubPageForProfile(_profile.get(), "privacy");
+ }
+ 
++- (void)buildProfilesPane {
++  // Dia's note on what profiles are for.
++  NSTextField* note = [NSTextField
++      wrappingLabelWithString:
++          @"Profiles keep your browsing organized — keep history, logins, "
++          @"cookies, and extensions separate per profile."];
++  note.font = [NSFont systemFontOfSize:13];
++  note.textColor = NSColor.secondaryLabelColor;
++  note.frame = NSMakeRect(kFormInset + kRowInset, 0,
++                          [self formWidth] - 2 * kRowInset, 34);
++  [_form addSubview:note];
++  _formY = 40;
++
++  ProfileManager* manager = g_browser_process->profile_manager();
++  if (!manager || !_profile) {
++    return;
++  }
++  const base::FilePath current = _profile->GetPath();
++  OpenArcSettingsGroup* group = [self addGroupWithHeader:@"Profiles"];
++  for (ProfileAttributesEntry* entry :
++       manager->GetProfileAttributesStorage()
++           .GetAllProfilesAttributesSortedForDisplay()) {
++    if (entry->IsOmitted()) {
++      continue;
++    }
++    const base::FilePath path = entry->GetPath();
++    NSView* control;
++    if (path == current) {
++      NSTextField* here = [NSTextField labelWithString:@"This window"];
++      here.font = [NSFont systemFontOfSize:13];
++      here.textColor = NSColor.secondaryLabelColor;
++      [here sizeToFit];
++      control = here;
++    } else {
++      OpenArcSettingsActionButton* open = [[OpenArcSettingsActionButton alloc]
++          initWithTitle:@"Open"
++                onClick:^{
++                  profiles::SwitchToProfile(path,
++                                            /*always_create=*/
++                                            false);
++                }];
++      control = open;
++    }
++    [self addRow:base::SysUTF16ToNSString(entry->GetLocalProfileName())
++         control:control
++         toGroup:group];
++  }
++  [self finishGroup:group];
++}
++
+ - (void)buildShortcutsPane {
+   // Dia lists the menus' commands with their shortcuts, menu by menu.
+   for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
