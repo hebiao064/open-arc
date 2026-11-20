@@ -1,0 +1,241 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 22:03:34 -0800
+Subject: [PATCH] Remake the new tab page's search box after Dia 1.58
+
+Dia 1.58's box is 648 wide and rounded by 20, with an input row 60 tall
+that reads "Ask anything...", its matches in rows 40 apart inset by 6,
+and a row below for its button: an arrow in a circle until there's
+input, then a pill reading where Return goes, which it does when
+clicked. The box starts two fifths of the way down the page and grows
+downward. Sizes, positions and colors are measured from Dia's.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/resources/new_tab_page/app.css | 24 +++++--
+ .../resources/new_tab_page/ntp_searchbox.css  | 64 +++++++++++++++++++
+ .../new_tab_page/ntp_searchbox.html.ts        | 17 +++++
+ .../resources/new_tab_page/ntp_searchbox.ts   | 23 ++++++-
+ .../searchbox/searchbox_input.css             |  5 +-
+ .../searchbox/searchbox_match.css             |  2 +-
+ 6 files changed, 124 insertions(+), 11 deletions(-)
+
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index 34331d18ce..f5b00179ea 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -198,10 +198,20 @@ cr-most-visited {
+ }
+ 
+ ntp-searchbox {
+-  /* Open Arc: Dia's search box. */
+-  --cr-searchbox-height: 61px;
+-  --cr-searchbox-width: min(652px, calc(100vw - 48px));
+-  --cr-searchbox-border-radius: 24px;
++  /* Open Arc: Dia's search box: an input row, the matches in rows 40 apart
++   * and inset by 6, and a row for its button. */
++  --cr-searchbox-height: 60px;
++  --cr-searchbox-width: min(648px, calc(100vw - 48px));
++  --cr-searchbox-border-radius: 20px;
++  --cr-searchbox-match-padding: 2px;
++  --cr-searchbox-match-margin-inline: 6px;
++  --cr-searchbox-results-margin-bottom: 0;
++  --cr-searchbox-results-padding-bottom: 8px;
++  --cr-searchbox-focused-placeholder-visibility: visible;
++  --cr-searchbox-icon-size-in-searchbox: 16px;
++  --cr-searchbox-results-search-icon-size: 16px;
++  --cr-searchbox-match-padding-inline-start: 6px;
++  --cr-searchbox-match-text-padding-inline-start: 2px;
+   --cr-searchbox-shadow: none;
+   --cr-searchbox-border: 0.5px solid var(--color-searchbox-border);
+   visibility: hidden;
+@@ -565,8 +575,10 @@ ntp-lens-upload-dialog {
+   display: flex;
+   flex-direction: column;
+   height: 100%;
+-  /* Open Arc: like Dia, the search box sits in the middle of the page. */
+-  justify-content: center;
++  /* Open Arc: like Dia, the search box starts two fifths of the way down
++   * the page, and grows downward. */
++  justify-content: flex-start;
++  padding-top: 39.5vh;
+   min-width: fit-content; /* Prevents OneGoogleBar cutoff at 500% zoom. */
+   overflow: auto;
+   position: relative;
+diff --git a/chrome/browser/resources/new_tab_page/ntp_searchbox.css b/chrome/browser/resources/new_tab_page/ntp_searchbox.css
+index 5f82fac495..64ef13f573 100644
+--- a/chrome/browser/resources/new_tab_page/ntp_searchbox.css
++++ b/chrome/browser/resources/new_tab_page/ntp_searchbox.css
+@@ -11,6 +11,8 @@
+  * #css_wrapper_metadata_end */
+ 
+ :host {
++  /* Open Arc: Dia's selected row. */
++  --color-searchbox-results-background-selected: #c6c6d0;
+   /* --ntp-search-box-width is defined by ntp-app (app.css) and varies with
+    * its container queries, so it's read here directly. */
+   --cr-searchbox-width: var(--ntp-search-box-width);
+@@ -49,6 +51,7 @@
+ }
+ 
+ :host([is-dark]) {
++  --color-searchbox-results-background-selected: #595e63;
+   --cr-searchbox-shadow: 0 2px 6px 0 var(--color-searchbox-shadow);
+ }
+ 
+@@ -404,3 +407,64 @@ cr-searchbox-dropdown::part(dropdown-content) {
+     outline-offset: 2px;
+   }
+ }
++
++/* Open Arc: Dia's input row is 60 tall, and sets the input 5 lower than
++ * its middle; its magnifier starts 21.5 in and its text 45 in. */
++cr-searchbox-input {
++  --cr-searchbox-icon-container-size: 19px;
++  --cr-searchbox-icon-left-position: 19px;
++  --cr-searchbox-icon-right-position: 4.5px;
++  --cr-searchbox-input-height: 60px;
++  transform: translateY(5px);
++}
++
++/* Open Arc: Dia's button row, 52 tall. Its button sits 12 from the right:
++ * a circle 32 across, or with input a pill 100 wide. */
++#openArcFooter {
++  box-sizing: border-box;
++  display: flex;
++  flex-shrink: 0;
++  height: 52px;
++  justify-content: flex-end;
++  padding: 6px 12px 0;
++}
++
++#openArcGo {
++  align-items: center;
++  background: rgba(0, 0, 0, 0.06);
++  border: none;
++  border-radius: 16px;
++  color: #8a8a8a;
++  cursor: default;
++  display: flex;
++  font: inherit;
++  font-size: 15px;
++  font-weight: 600;
++  gap: 7px;
++  height: 32px;
++  justify-content: center;
++  padding: 0;
++  width: 32px;
++}
++
++:host([is-dark]) #openArcGo {
++  background: #373737;
++  color: #686868;
++}
++
++#openArcGo[has-input] {
++  background: #0b0833;
++  color: white;
++  width: 100px;
++}
++
++:host([is-dark]) #openArcGo[has-input] {
++  /* Dia's P3 #D1E2F4, in sRGB. */
++  background: #cde3f6;
++  color: black;
++}
++
++#openArcReturn {
++  font-weight: 400;
++  opacity: 0.6;
++}
+diff --git a/chrome/browser/resources/new_tab_page/ntp_searchbox.html.ts b/chrome/browser/resources/new_tab_page/ntp_searchbox.html.ts
+index 4f19733b88..ab4493405b 100644
+--- a/chrome/browser/resources/new_tab_page/ntp_searchbox.html.ts
++++ b/chrome/browser/resources/new_tab_page/ntp_searchbox.html.ts
+@@ -95,6 +95,23 @@ export function getHtml(this: NtpSearchboxElement) {
+         ?hidden="${!this.dropdownIsVisible}">
+     </cr-searchbox-dropdown>
+   </div>
++  <!-- Open Arc: Dia's button row: an arrow until there's input, then where
++       Return goes. -->
++  <div id="openArcFooter">
++    <button id="openArcGo" tabindex="-1" ?has-input="${this.hasUserInput_}"
++        @mousedown="${this.onOpenArcGoMousedown_}"
++        @click="${this.onOpenArcGoClick_}">
++      ${this.hasUserInput_ ? html`
++        <span>${this.openArcGoLabel_()}</span><span id="openArcReturn">↩</span>
++      ` : html`
++        <svg viewBox="0 0 14 14" width="14" height="14">
++          <path d="M7 12.5V2M2.5 6.2 7 1.7l4.5 4.5" fill="none"
++              stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
++              stroke-linejoin="round"></path>
++        </svg>
++      `}
++    </button>
++  </div>
+ </div>
+ <!--_html_template_end_-->`;
+   // clang-format on
+diff --git a/chrome/browser/resources/new_tab_page/ntp_searchbox.ts b/chrome/browser/resources/new_tab_page/ntp_searchbox.ts
+index 3ce3c16d0d..f96fe3e107 100644
+--- a/chrome/browser/resources/new_tab_page/ntp_searchbox.ts
++++ b/chrome/browser/resources/new_tab_page/ntp_searchbox.ts
+@@ -890,8 +890,27 @@ export class NtpSearchboxElement extends NtpSearchboxElementBase implements
+     return true;
+   }
+ 
+-  protected computePlaceholderText_(placeholderText: string): string {
+-    return placeholderText || '';
++  protected computePlaceholderText_(_placeholderText: string): string {
++    // Open Arc: Dia's placeholder.
++    return 'Ask anything...';
++  }
++
++  // Open Arc: Dia's button reads where Return goes: a search, or a page.
++  protected openArcGoLabel_(): string {
++    const match = this.selectedMatch || this.result?.matches[0];
++    return match && !match.isSearchType ? 'Go' : 'Google';
++  }
++
++  // Open Arc: keeps the input's focus, and with it the matches.
++  protected onOpenArcGoMousedown_(e: MouseEvent) {
++    e.preventDefault();
++  }
++
++  protected onOpenArcGoClick_(e: MouseEvent) {
++    if (!this.hasUserInput_ || !this.result?.matches.length) {
++      return;
++    }
++    this.navigateToMatch(Math.max(this.selectedMatchIndex, 0), e);
+   }
+ 
+   protected async openTabPicker() {
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_input.css b/ui/webui/resources/cr_components/searchbox/searchbox_input.css
+index 820acd1739..9c49700d96 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_input.css
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_input.css
+@@ -238,8 +238,9 @@ input::-webkit-search-cancel-button {
+   /* Visually hide the placeholder on focus. The placeholder will still be
+    * read by screen readers. Using color: transparent or other ways of
+    * visually hiding the placeholder does not work well with 'Find in page...'
+-   * as the placeholder text can get highlighted. */
+-  visibility: hidden;
++   * as the placeholder text can get highlighted.
++   * Open Arc: Dia's new tab page keeps showing it. */
++  visibility: var(--cr-searchbox-focused-placeholder-visibility, hidden);
+ }
+ 
+ :host([in-keyword-mode]) :is(input, textarea):focus::placeholder {
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.css b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+index 204a4287ed..bd35ac45f6 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.css
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+@@ -79,7 +79,7 @@
+ 
+ :host(:not([is-lens-searchbox_])) .container:not(.actions) {
+   /* Open Arc: Dia's rows are inset pills. */
+-  margin-inline: 8px;
++  margin-inline: var(--cr-searchbox-match-margin-inline, 8px);
+   border-radius: 8px;
+ }
+ 
