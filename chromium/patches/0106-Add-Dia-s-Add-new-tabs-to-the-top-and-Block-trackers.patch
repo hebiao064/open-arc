@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:56:53 -0800
+Subject: [PATCH] Add Dia's "Add new tabs to the top" and "Block trackers"
+ settings
+
+The Tabs pane gains Dia's "Add new tabs to the top": with it on, a new
+tab that asks for no place of its own opens above the other unpinned
+tabs. The Privacy pane's one switch becomes Dia's "Block ads" and "Block
+trackers", the latter the browser's blocking of third-party cookies.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/download/download_prefs.cc     |  1 +
+ chrome/browser/ui/browser_tabstrip.cc         | 10 ++++++
+ .../ui/cocoa/open_arc_settings_window.mm      | 34 ++++++++++++++++++-
+ chrome/common/pref_names.h                    |  4 +++
+ 4 files changed, 48 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/download/download_prefs.cc b/chrome/browser/download/download_prefs.cc
+index 8b344ef428..1ac81bc263 100644
+--- a/chrome/browser/download/download_prefs.cc
++++ b/chrome/browser/download/download_prefs.cc
+@@ -363,6 +363,7 @@ void DownloadPrefs::RegisterProfilePrefs(
+   registry->RegisterTimePref(prefs::kOpenArcDownloadsClearedTime,
+                              base::Time());
+   registry->RegisterBooleanPref(prefs::kOpenArcExtendPageColor, true);
++  registry->RegisterBooleanPref(prefs::kOpenArcNewTabsAtTop, false);
+   registry->RegisterIntegerPref(prefs::kSaveFileType,
+                                 content::SAVE_PAGE_TYPE_AS_COMPLETE_HTML);
+   registry->RegisterIntegerPref(policy::policy_prefs::kDownloadRestrictions, 0);
+diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
+index 4c0c8dd3c1..2a28bc12b9 100644
+--- a/chrome/browser/ui/browser_tabstrip.cc
++++ b/chrome/browser/ui/browser_tabstrip.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -18,8 +19,10 @@
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
+ #include "chrome/common/chrome_switches.h"
++#include "chrome/common/pref_names.h"
+ #include "chrome/common/url_constants.h"
+ #include "chrome/common/webui_url_constants.h"
++#include "components/prefs/pref_service.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/render_view_host.h"
+@@ -56,6 +59,13 @@ content::WebContents* AddAndReturnTabAt(
+   if (window_action) {
+     params.window_action = window_action.value();
+   }
++  // Open Arc: Dia's "Add new tabs to the top" puts a new tab that asks for
++  // no place of its own above the other unpinned tabs.
++  if (idx < 0 && !group && !pinned &&
++      browser->GetProfile()->GetPrefs()->GetBoolean(
++          prefs::kOpenArcNewTabsAtTop)) {
++    idx = browser->GetTabStripModel()->IndexOfFirstNonPinnedTab();
++  }
+   params.tabstrip_index = idx;
+   params.group = group;
+   if (pinned) {
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.mm b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+index afb60c7537..09158b71d1 100644
+--- a/chrome/browser/ui/cocoa/open_arc_settings_window.mm
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+@@ -25,6 +25,8 @@
+ #include "components/content_settings/core/browser/host_content_settings_map.h"
+ #include "components/content_settings/core/common/content_settings.h"
+ #include "components/content_settings/core/common/content_settings_types.h"
++#include "components/content_settings/core/browser/cookie_settings.h"
++#include "components/content_settings/core/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "ui/views/widget/widget.h"
+ 
+@@ -794,6 +796,16 @@ - (void)buildTabsPane {
+                        }
+                      }]
+        toGroup:group];
++  [self addRow:@"Add new tabs to the top"
++       control:[[OpenArcSettingsSwitch alloc]
++                   initWithOn:prefs->GetBoolean(prefs::kOpenArcNewTabsAtTop)
++                     onChange:^(BOOL on) {
++                       if (profile) {
++                         profile->GetPrefs()->SetBoolean(
++                             prefs::kOpenArcNewTabsAtTop, on);
++                       }
++                     }]
++       toGroup:group];
+   [self finishGroup:group];
+ }
+ 
+@@ -802,7 +814,7 @@ - (void)buildPrivacyPane {
+   HostContentSettingsMap* map =
+       HostContentSettingsMapFactory::GetForProfile(_profile.get());
+   OpenArcSettingsGroup* group = [self addGroupWithHeader:@"Content blocking"];
+-  [self addRow:@"Block ads and trackers"
++  [self addRow:@"Block ads"
+        control:[[OpenArcSettingsSwitch alloc]
+                    initWithOn:map->GetDefaultContentSetting(
+                                   ContentSettingsType::ADS) !=
+@@ -818,6 +830,26 @@ - (void)buildPrivacyPane {
+                        }
+                      }]
+        toGroup:group];
++  // Dia's Block trackers, as the browser's blocking of third-party cookies.
++  PrefService* prefs = _profile->GetPrefs();
++  [self addRow:@"Block trackers"
++       control:[[OpenArcSettingsSwitch alloc]
++                   initWithOn:prefs->GetInteger(prefs::kCookieControlsMode) ==
++                              static_cast<int>(
++                                  content_settings::CookieControlsMode::
++                                      kBlockThirdParty)
++                     onChange:^(BOOL on) {
++                       if (profile) {
++                         profile->GetPrefs()->SetInteger(
++                             prefs::kCookieControlsMode,
++                             static_cast<int>(
++                                 on ? content_settings::CookieControlsMode::
++                                          kBlockThirdParty
++                                    : content_settings::CookieControlsMode::
++                                          kIncognitoOnly));
++                       }
++                     }]
++       toGroup:group];
+   [self finishGroup:group];
+ 
+   // Dia's Advanced Settings button, which leads on to the browser's own
+diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
+index d6f320f1cb..7a084e9808 100644
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -79,6 +79,10 @@ inline constexpr char kDownloadBubblePartialViewImpressions[] =
+ inline constexpr char kOpenArcExtendPageColor[] =
+     "open_arc.extend_page_color";
+ 
++// Open Arc: whether new tabs open above the others rather than below, Dia's
++// "Add new tabs to the top".
++inline constexpr char kOpenArcNewTabsAtTop[] = "open_arc.new_tabs_at_top";
++
+ // Open Arc: when the sidebar's recent downloads list was last cleared.
+ inline constexpr char kOpenArcDownloadsClearedTime[] =
+     "open_arc.downloads_cleared_time";
