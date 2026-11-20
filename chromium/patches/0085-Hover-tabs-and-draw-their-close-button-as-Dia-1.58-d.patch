@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 22:12:15 -0800
+Subject: [PATCH] Hover tabs and draw their close button as Dia 1.58 does
+
+A hovered tab fills with white at 16% over the sidebar, and its close
+button is a thin cross 10 across, a little brighter than the title.
+Both match Dia's pixels.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/color/open_arc_color_mixer.cc  |  3 +-
+ .../ui/views/tabs/tab/tab_close_button.cc     | 57 +++++++++++++------
+ 2 files changed, 43 insertions(+), 17 deletions(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index e3d3f6e6f2..0bc03a1370 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -77,7 +77,8 @@ constexpr Palette kDark = {
+     // Dia 1.58 dropped the glow for a faint shadow.
+     .active_tab_glow = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .sidebar_inactive = SkColorSetRGB(0x2A, 0x36, 0x3F),
+-    .sidebar_hover = SkColorSetRGB(0x37, 0x45, 0x4F),
++    // Dia 1.58 hovers a tab in white at 16% over the sidebar.
++    .sidebar_hover = SkColorSetA(SK_ColorWHITE, 0x29),
+     .page = SkColorSetRGB(0x20, 0x27, 0x2B),
+     // Dia 1.58's active tab is white at 20% over the sidebar, with a rim of
+     // white at 14% over that.
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+index 775a64fad9..e0b0f6d45c 100644
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <memory>
+ 
++#include "cc/paint/paint_flags.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/ui/layout_constants.h"
+ #include "chrome/browser/ui/views/tabs/tab.h"
+@@ -13,12 +14,15 @@
+ #include "components/strings/grit/components_strings.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/color_utils.h"
+ #include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/geometry/skia_conversions.h"
++#include "ui/gfx/image/canvas_image_source.h"
+ #include "ui/gfx/image/image_skia_operations.h"
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/animation/ink_drop.h"
+@@ -42,6 +46,31 @@ gfx::Size GetButtonSize() {
+   return gfx::Size(button_size, button_size);
+ }
+ 
++// Open Arc: Dia's cross, drawn in a `size` box.
++class OpenArcCross : public gfx::CanvasImageSource {
++ public:
++  OpenArcCross(int size, SkColor color)
++      : gfx::CanvasImageSource(gfx::Size(size, size)), color_(color) {}
++
++  // gfx::CanvasImageSource:
++  void Draw(gfx::Canvas* canvas) override {
++    constexpr float kSpan = 10;
++    constexpr float kStroke = 1.2f;
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color_);
++    flags.setStrokeWidth(kStroke);
++    flags.setStrokeCap(cc::PaintFlags::kRound_Cap);
++    const float inset = (size().width() - kSpan + kStroke) / 2;
++    const float far = size().width() - inset;
++    canvas->DrawLine(gfx::PointF(inset, inset), gfx::PointF(far, far), flags);
++    canvas->DrawLine(gfx::PointF(far, inset), gfx::PointF(inset, far), flags);
++  }
++
++ private:
++  const SkColor color_;
++};
++
+ }  // namespace
+ 
+ TabCloseButton::TabCloseButton(PressedCallback pressed_callback,
+@@ -206,22 +235,18 @@ bool TabCloseButton::GetHitTestMask(SkPath* mask) const {
+   return true;
+ }
+ void TabCloseButton::UpdateIcon() {
+-  const auto& icon = features::IsRoundedIconsEnabled()
+-                         ? kCloseWeight500CustomIcon
+-                         : kCloseTabChromeRefreshOldIcon;
+-
+-  SetImageModel(views::Button::STATE_NORMAL,
+-                ui::ImageModel::FromVectorIcon(
+-                    icon, colors_.foreground_color,
+-                    GetLayoutConstant(LayoutConstant::kTabCloseButtonSize)));
+-  SetImageModel(views::Button::STATE_HOVERED,
+-                ui::ImageModel::FromVectorIcon(
+-                    icon, colors_.foreground_color,
+-                    GetLayoutConstant(LayoutConstant::kTabCloseButtonSize)));
+-  SetImageModel(views::Button::STATE_PRESSED,
+-                ui::ImageModel::FromVectorIcon(
+-                    icon, colors_.foreground_color,
+-                    GetLayoutConstant(LayoutConstant::kTabCloseButtonSize)));
++  // Open Arc: Dia's close button is a thin cross 10 across, a little
++  // brighter than the title on its dark sidebar.
++  const SkColor color = color_utils::GetLuma(colors_.foreground_color) > 128
++                            ? color_utils::AlphaBlend(
++                                  SK_ColorWHITE, colors_.foreground_color, 0.4f)
++                            : colors_.foreground_color;
++  const int size = GetLayoutConstant(LayoutConstant::kTabCloseButtonSize);
++  const ui::ImageModel image = ui::ImageModel::FromImageSkia(
++      gfx::CanvasImageSource::MakeImageSkia<OpenArcCross>(size, color));
++  SetImageModel(views::Button::STATE_NORMAL, image);
++  SetImageModel(views::Button::STATE_HOVERED, image);
++  SetImageModel(views::Button::STATE_PRESSED, image);
+ }
+ 
+ BEGIN_METADATA(TabCloseButton)
