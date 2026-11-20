@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:19:02 -0800
+Subject: [PATCH] Hover tabs in light mode as Dia 1.58 does
+
+A hovered tab on the light sidebar fills with white at 56%, and its
+close button is a little darker than the title, as Dia's are.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/ui/color/open_arc_color_mixer.cc      |  3 ++-
+ chrome/browser/ui/views/tabs/tab/tab_close_button.cc | 10 +++++-----
+ 2 files changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 91edf0a07a..e72fd1f7e8 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -130,7 +130,8 @@ constexpr Palette kLight = {
+     .sidebar_bottom = SkColorSetRGB(0xDB, 0xE5, 0xEE),
+     .active_tab_glow = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .sidebar_inactive = SkColorSetRGB(0xD6, 0xE2, 0xED),
+-    .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
++    // Dia 1.58 hovers a tab in white at 56% over the sidebar.
++    .sidebar_hover = SkColorSetA(SK_ColorWHITE, 0x8F),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+     .active_tab = SkColorSetRGB(0xF0, 0xF4, 0xF8),
+     .tab_outline = SK_ColorWHITE,
+diff --git a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+index e0b0f6d45c..ebb9fadc0c 100644
+--- a/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
++++ b/chrome/browser/ui/views/tabs/tab/tab_close_button.cc
+@@ -236,11 +236,11 @@ bool TabCloseButton::GetHitTestMask(SkPath* mask) const {
+ }
+ void TabCloseButton::UpdateIcon() {
+   // Open Arc: Dia's close button is a thin cross 10 across, a little
+-  // brighter than the title on its dark sidebar.
+-  const SkColor color = color_utils::GetLuma(colors_.foreground_color) > 128
+-                            ? color_utils::AlphaBlend(
+-                                  SK_ColorWHITE, colors_.foreground_color, 0.4f)
+-                            : colors_.foreground_color;
++  // brighter than the title on its dark sidebar and darker on its light one.
++  const SkColor color = color_utils::AlphaBlend(
++      color_utils::GetLuma(colors_.foreground_color) > 128 ? SK_ColorWHITE
++                                                           : SK_ColorBLACK,
++      colors_.foreground_color, 0.4f);
+   const int size = GetLayoutConstant(LayoutConstant::kTabCloseButtonSize);
+   const ui::ImageModel image = ui::ImageModel::FromImageSkia(
+       gfx::CanvasImageSource::MakeImageSkia<OpenArcCross>(size, color));
