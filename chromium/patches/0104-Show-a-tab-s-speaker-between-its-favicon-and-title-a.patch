@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:41:07 -0800
+Subject: [PATCH] Show a tab's speaker between its favicon and title, as Dia
+ does
+
+Chromium ends a vertical tab's row with the speaker of a tab playing
+sound. Dia sets it after the favicon, the title following.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../views/tabs/common/tab_view_vertical_layout.cc  | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+index 5d312b848c..1385007ffb 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -22,6 +22,8 @@ constexpr int kTitleMinWidth = 10;
+ // Open Arc: Dia's titles start 7 after the favicon.
+ constexpr int kHorizontalInset = 7;
+ constexpr int kDefaultPadding = 4;
++constexpr int kOpenArcAlertWidth = 22;
++constexpr int kOpenArcAlertPadding = 10;
+ }  // namespace
+ 
+ TabViewVerticalLayout::TabViewVerticalLayout() = default;
+@@ -33,14 +35,16 @@ void TabViewVerticalLayout::OnInstalled(views::View* host) {
+       TabChildConfig(TabView().close_button_, kIconDesignWidth, kDefaultPadding,
+                      /*align_leading=*/false,
+                      /*expand=*/false),
+-      TabChildConfig(TabView().alert_indicator_, kIconDesignWidth,
+-                     kDefaultPadding,
+-                     /*align_leading=*/false,
+-                     /*expand=*/false,
+-                     /*decorate_on_collapse=*/true),
+       TabChildConfig(TabView().icon_, kIconDesignWidth, kHorizontalInset,
+                      /*align_leading=*/true,
+                      /*expand=*/false),
++      // Open Arc: Dia shows a tab's speaker between its favicon and its
++      // title, 10.5 after the one and 13 before the other.
++      TabChildConfig(TabView().alert_indicator_, kOpenArcAlertWidth,
++                     kOpenArcAlertPadding,
++                     /*align_leading=*/true,
++                     /*expand=*/false,
++                     /*decorate_on_collapse=*/true),
+       TabChildConfig(TabView().title_, kTitleMinWidth, kDefaultPadding,
+                      /*align_leading=*/true,
+                      /*expand=*/true)};
