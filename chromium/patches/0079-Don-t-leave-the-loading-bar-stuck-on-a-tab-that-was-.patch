@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 20:50:45 -0800
+Subject: [PATCH] Don't leave the loading bar stuck on a tab that was already
+ loading
+
+Switching to a tab mid-load showed the bar without starting its timer,
+so it never ran on to the end or faded; a new tab's page showed it for
+good. The timer now starts whenever the bar shows, and idles while the
+page makes no progress.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/ui/views/open_arc/location_breadcrumb.cc | 9 +++++++++
+ chrome/browser/ui/views/open_arc/location_breadcrumb.h  | 1 +
+ 2 files changed, 10 insertions(+)
+
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 462290e7c9..29329fd4b0 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -110,6 +110,7 @@ void LocationBreadcrumb::SetWebContents(content::WebContents* contents) {
+     if (contents && contents->IsLoading() && contents->ShouldShowLoadingUI()) {
+       loading_target_ = contents->GetLoadProgress();
+       loading_shown_ = loading_target_;
++      StartLoadingTimer();
+     }
+     SchedulePaintLoadingBar();
+   }
+@@ -374,6 +375,10 @@ void LocationBreadcrumb::DidStartLoading() {
+   loading_done_ = false;
+   loading_opacity_ = 1;
+   loading_target_ = contents->GetLoadProgress();
++  StartLoadingTimer();
++}
++
++void LocationBreadcrumb::StartLoadingTimer() {
+   if (!loading_timer_.IsRunning()) {
+     loading_tick_ = base::TimeTicks::Now();
+     loading_timer_.Start(FROM_HERE, kLoadingFrame, this,
+@@ -387,6 +392,7 @@ void LocationBreadcrumb::DidStopLoading() {
+   }
+   loading_target_ = 1;
+   loading_done_ = true;
++  StartLoadingTimer();
+ }
+ 
+ void LocationBreadcrumb::LoadProgressChanged(double progress) {
+@@ -403,6 +409,9 @@ void LocationBreadcrumb::StepLoadingBar() {
+     loading_timer_.Stop();
+     return;
+   }
++  if (!loading_done_ && std::abs(loading_target_ - *loading_shown_) < 0.0005f) {
++    return;  // Waiting on the page; nothing to redraw.
++  }
+   // Closes most of the gap to the target every `kLoadingEase`.
+   *loading_shown_ += (loading_target_ - *loading_shown_) *
+                      (1 - std::exp(-elapsed / kLoadingEase.InSecondsF()));
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index 5b03c3c7e3..dda3ce45be 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -78,6 +78,7 @@ class LocationBreadcrumb : public views::View,
+   // Steps the loading bar toward the page's progress, and once the page has
+   // loaded, fades it out.
+   void StepLoadingBar();
++  void StartLoadingTimer();
+   void SchedulePaintLoadingBar();
+ 
+   void Refresh();
