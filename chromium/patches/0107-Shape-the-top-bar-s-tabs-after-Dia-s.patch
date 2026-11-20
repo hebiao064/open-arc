@@ -1,0 +1,385 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:12:47 -0800
+Subject: [PATCH] Shape the top bar's tabs after Dia's
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+With its tabs along the top, Dia's bar is 42 tall. Its tabs are 171 wide
+and 177 apart, bare on the bar but for the active one, which reaches from
+3 below the window's top down into the toolbar, takes the toolbar's color
+and flares out 11 at its foot. A tab under the pointer takes a fill 32
+tall and shows its close button, which is otherwise hidden. No lines part
+the tabs. The plus is a bare button 32 square, and the ⌄ ends the bar.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/color/open_arc_color_mixer.cc  | 13 +++--
+ chrome/browser/ui/layout_constants.cc         |  6 ++-
+ chrome/browser/ui/tabs/tab_style.cc           | 25 ++++-----
+ .../frame/horizontal_tab_strip_region_view.cc | 52 ++++++++++++-------
+ .../tabs/common/horizontal_tab_style_views.cc | 32 +++++++-----
+ chrome/browser/ui/views/tabs/tab.cc           |  5 +-
+ .../ui/views/tabs/tab_strip_control_button.cc |  5 +-
+ 7 files changed, 87 insertions(+), 51 deletions(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index e72fd1f7e8..ad29d7c048 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -333,8 +333,13 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorSearchboxResultsIconFocusedOutline] = {p.search_box_outline};
+ 
+   // The new tab button is a plain row.
+-  mixer[kColorNewTabButtonCRBackgroundFrameActive] = {p.sidebar};
+-  mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {p.sidebar_inactive};
++  // Dia's top bar buttons lie bare on it, and take a tab's hover fill.
++  mixer[kColorNewTabButtonCRBackgroundFrameActive] = {SK_ColorTRANSPARENT};
++  mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {SK_ColorTRANSPARENT};
++  mixer[kColorNewTabButtonBackgroundFrameActive] = {SK_ColorTRANSPARENT};
++  mixer[kColorNewTabButtonBackgroundFrameInactive] = {SK_ColorTRANSPARENT};
++  mixer[kColorTabStripControlButtonInkDrop] = {p.sidebar_hover};
++  mixer[kColorTabStripControlButtonInkDropFrameInactive] = {p.sidebar_hover};
+   mixer[kColorTabSearchButtonCRForegroundFrameActive] = {p.new_tab_text};
+   mixer[kColorTabSearchButtonCRForegroundFrameInactive] = {p.new_tab_text};
+ 
+@@ -352,8 +357,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+     mixer[kColorTabBackgroundInactiveFrameActive] = {kSidebar};
+     mixer[kColorTabBackgroundInactiveFrameInactive] = {kSidebar};
+     mixer[kColorOpenArcProfileName] = {SkColorSetRGB(0xDF, 0xE1, 0xE4)};
+-    mixer[kColorNewTabButtonCRBackgroundFrameActive] = {kSidebar};
+-    mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {kSidebar};
++    mixer[kColorNewTabButtonCRBackgroundFrameActive] = {SK_ColorTRANSPARENT};
++    mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {SK_ColorTRANSPARENT};
+     mixer[kColorTabSearchButtonCRForegroundFrameActive] = {kNewTabText};
+     mixer[kColorTabSearchButtonCRForegroundFrameInactive] = {kNewTabText};
+     if (!key.open_arc_page_color) {
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+index 39dbd0e2b2..76431fa277 100644
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -112,12 +112,14 @@ int GetLayoutConstant(LayoutConstant constant) {
+     case LayoutConstant::kTabCloseButtonSize:
+       return touch_ui ? 24 : (features::IsRoundedIconsEnabled() ? 14 : 16);
+     case LayoutConstant::kTabHeight:
+-      return 34 + GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
++      // Open Arc: Dia's top bar is 42 tall, its active tab reaching from 3
++      // below the window's top down to the toolbar.
++      return 39 + GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap);
+     case LayoutConstant::kTabStripHeight:
+       return GetLayoutConstant(LayoutConstant::kTabHeight) +
+              GetLayoutConstant(LayoutConstant::kTabStripPadding);
+     case LayoutConstant::kTabStripPadding:
+-      return 6;
++      return 3;
+     case LayoutConstant::kTabSeparatorHeight:
+       return touch_ui ? 24 : 20;
+     case LayoutConstant::kTabPreTitlePadding:
+diff --git a/chrome/browser/ui/tabs/tab_style.cc b/chrome/browser/ui/tabs/tab_style.cc
+index 52d26ae7db..dcf30d9520 100644
+--- a/chrome/browser/ui/tabs/tab_style.cc
++++ b/chrome/browser/ui/tabs/tab_style.cc
+@@ -24,8 +24,8 @@ constexpr int kSeparatorHorizontalMargin = 2;
+ constexpr int kSeparatorHeight = 16;
+ 
+ 
+-// The standard tab width is 232 DIP, excluding separators and overlap.
+-constexpr int kTabWidth = 232;
++// Open Arc: Dia's top bar tabs are 171 wide and 177 apart.
++constexpr int kTabWidth = 171;
+ 
+ }  // namespace
+ 
+@@ -99,7 +99,8 @@ int TabStyle::GetTopCornerRadius() const {
+ }
+ 
+ int TabStyle::GetBottomCornerRadius() const {
+-  return 12;
++  // Open Arc: Dia's active tab flares out 11 at its foot.
++  return 11;
+ }
+ 
+ int TabStyle::GetBottomExtensionWidth() const {
+@@ -329,15 +330,15 @@ SkColor TabStyle::GetCurrentTabBackgroundColor(
+ }
+ 
+ gfx::Insets TabStyle::GetContentsInsets() const {
+-  return gfx::Insets::TLBR(
+-      GetLayoutConstant(LayoutConstant::kTabVerticalPadding) +
+-          GetLayoutConstant(LayoutConstant::kTabStripPadding),
+-      GetBottomExtensionWidth() +
+-          GetLayoutConstant(LayoutConstant::kTabHorizontalPadding),
+-      GetLayoutConstant(LayoutConstant::kTabVerticalPadding) +
+-          GetLayoutConstant(LayoutConstant::kTabStripPadding),
+-      GetBottomExtensionWidth() +
+-          GetLayoutConstant(LayoutConstant::kTabHorizontalPadding));
++  // Open Arc: Dia's top bar centers a tab's contents 22 below the window's
++  // top, the favicon 10 in from the tab's side.
++  constexpr int kOpenArcContentsTop = 14;
++  constexpr int kOpenArcContentsBottom = 13;
++  constexpr int kOpenArcSidePadding = 9;
++  return gfx::Insets::TLBR(kOpenArcContentsTop,
++                           GetBottomExtensionWidth() + kOpenArcSidePadding,
++                           kOpenArcContentsBottom,
++                           GetBottomExtensionWidth() + kOpenArcSidePadding);
+ }
+ 
+ float TabStyle::GetSelectedTabOpacity() const {
+diff --git a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+index 1e8642e4cd..13a64f8b82 100644
+--- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+@@ -313,10 +313,6 @@ views::View::Views HorizontalTabStripRegionViewOld::GetChildrenInZOrder() {
+     children.emplace_back(new_tab_button_.get());
+   }
+ 
+-  if (combo_button_) {
+-    children.emplace_back(combo_button_.get());
+-  }
+-
+   if (tab_strip_action_container_) {
+     children.emplace_back(tab_strip_action_container_.get());
+   }
+@@ -325,9 +321,18 @@ views::View::Views HorizontalTabStripRegionViewOld::GetChildrenInZOrder() {
+     children.emplace_back(reserved_grab_handle_space_.get());
+   }
+ 
++  // Open Arc: the ⌄ sits at the bar's end, over the grab handle.
++  if (combo_button_) {
++    children.emplace_back(combo_button_.get());
++  }
++
+   return children;
+ }
+ 
++namespace {
++constexpr int kOpenArcTrailingButtonInset = 9;
++}  // namespace
++
+ // The TabSearchButton need bounds that overlap the TabStripContainer, which
+ // FlexLayout doesn't currently support. Because of this the TSB bounds are
+ // manually calculated.
+@@ -340,7 +345,12 @@ void HorizontalTabStripRegionViewOld::Layout(PassKey) {
+   LayoutSuperclass<views::AccessiblePaneView>(this);
+ 
+   if (combo_button_) {
+-    AdjustViewBoundsRect(combo_button_, 0);
++    // Open Arc: Dia's ⌄ ends the top bar, its center 22 from the window's
++    // side.
++    const gfx::Size size = combo_button_->GetPreferredSize();
++    combo_button_->SetBoundsRect(
++        gfx::Rect(width() - kOpenArcTrailingButtonInset - size.width(),
++                  GetInsets().top(), size.width(), size.height()));
+   }
+ 
+   views::View* button_to_paint_to_layer = new_tab_button_;
+@@ -605,11 +615,13 @@ void HorizontalTabStripRegionViewOld::UpdateButtonBorders() {
+ 
+ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
+ #if BUILDFLAG(IS_MAC)
++  // Open Arc: the ⌄ sits at the bar's end, as Dia's does; keep the tabs
++  // clear of it.
+   if (HasLeadingButtons()) {
+-    // When leading buttons are present, maintain a consistent 12px gap from
+-    // the caption buttons on Mac.
+     SetProperty(views::kInternalPaddingKey,
+-                gfx::Insets::TLBR(0, kTabStripRegionInternalPaddingMac, 0, 0));
++                gfx::Insets::TLBR(0, 0, 0,
++                                  combo_button_->GetPreferredSize().width() +
++                                      2 * kOpenArcTrailingButtonInset));
+   } else {
+     ClearProperty(views::kInternalPaddingKey);
+   }
+@@ -643,9 +655,6 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
+                          combo_button_->end_button()->GetVisible()))) {
+     combo_button_->SetPaintToLayer();
+     combo_button_->layer()->SetFillsBoundsOpaquely(false);
+-    current_leading_width +=
+-        combo_button_->GetPreferredSize().width() +
+-        GetLayoutConstant(LayoutConstant::kTabStripPadding);
+   }
+ 
+   if (current_leading_width > 0) {
+@@ -746,6 +755,9 @@ HorizontalTabStripRegionViewNew::HorizontalTabStripRegionViewNew(
+         TabStripControlButton::kIconSize,
+         TabStripControlButton::kButtonSize.width() / 2.0f);
+     new_tab_button->SetPaintTransparent(true);
++    // Open Arc: Dia's thin plus, with a tab's hover fill.
++    new_tab_button->SetDiaNewTabStyle();
++    new_tab_button->SetPreferredSize(TabStripControlButton::kButtonSize);
+     new_tab_button_ = AddChildView(std::move(new_tab_button));
+     new_tab_button_->SetProperty(views::kCrossAxisAlignmentKey,
+                                  views::LayoutAlignment::kCenter);
+@@ -844,7 +856,12 @@ void HorizontalTabStripRegionViewNew::Layout(PassKey) {
+   LayoutSuperclass<BaseTabStripRegionView>(this);
+ 
+   if (combo_button_) {
+-    AdjustViewBoundsRect(combo_button_, 0);
++    // Open Arc: Dia's ⌄ ends the top bar, its center 22 from the window's
++    // side.
++    const gfx::Size size = combo_button_->GetPreferredSize();
++    combo_button_->SetBoundsRect(
++        gfx::Rect(width() - kOpenArcTrailingButtonInset - size.width(),
++                  GetInsets().top(), size.width(), size.height()));
+   }
+ }
+ 
+@@ -1020,11 +1037,13 @@ void HorizontalTabStripRegionViewNew::UpdateButtonBorders() {
+ 
+ void HorizontalTabStripRegionViewNew::UpdateTabStripMargin() {
+ #if BUILDFLAG(IS_MAC)
++  // Open Arc: the ⌄ sits at the bar's end, as Dia's does; keep the tabs
++  // clear of it.
+   if (HasLeadingButtons()) {
+-    // When leading buttons are present, maintain a consistent 12px gap from
+-    // the caption buttons on Mac.
+     SetProperty(views::kInternalPaddingKey,
+-                gfx::Insets::TLBR(0, kTabStripRegionInternalPaddingMac, 0, 0));
++                gfx::Insets::TLBR(0, 0, 0,
++                                  combo_button_->GetPreferredSize().width() +
++                                      2 * kOpenArcTrailingButtonInset));
+   } else {
+     ClearProperty(views::kInternalPaddingKey);
+   }
+@@ -1039,9 +1058,6 @@ void HorizontalTabStripRegionViewNew::UpdateTabStripMargin() {
+                          combo_button_->end_button()->GetVisible()))) {
+     combo_button_->SetPaintToLayer();
+     combo_button_->layer()->SetFillsBoundsOpaquely(false);
+-    current_leading_width +=
+-        combo_button_->GetPreferredSize().width() +
+-        GetLayoutConstant(LayoutConstant::kTabStripPadding);
+   }
+ 
+   if (current_leading_width > 0) {
+diff --git a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+index cd28bdde26..b647608a37 100644
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -49,6 +49,11 @@ HorizontalTabStyleViews::HorizontalTabStyleViews(
+ 
+ HorizontalTabStyleViews::~HorizontalTabStyleViews() = default;
+ 
++namespace {
++constexpr int kOpenArcHighlightInset = 2;
++constexpr int kOpenArcHighlightHeight = 32;
++}  // namespace
++
+ const TabStyleViewDelegate* HorizontalTabStyleViews::delegate() const {
+   return delegate_.get();
+ }
+@@ -99,9 +104,8 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
+ 
+     // The hit test extends the full height to make it easier to select tabs.
+     if (path_type != TabStyle::PathType::kHitTest) {
+-      tab_height -= GetLayoutConstant(LayoutConstant::kTabStripPadding) * scale;
+-      tab_height -=
+-          GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap) * scale;
++      // Open Arc: Dia's hover fill is 32 tall, from 5 below the window's top.
++      tab_height = kOpenArcHighlightHeight * scale;
+     }
+ 
+     // Don't round the bottom corners to avoid creating dead space between tabs.
+@@ -113,6 +117,9 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
+     float left = aligned_bounds.x() + extension_corner_radius;
+     float top = aligned_bounds.y() +
+                 GetLayoutConstant(LayoutConstant::kTabStripPadding) * scale;
++    if (path_type != TabStyle::PathType::kHitTest) {
++      top += kOpenArcHighlightInset * scale;
++    }
+ 
+     float right = aligned_bounds.right() - extension_corner_radius;
+     const int bottom = top + tab_height;
+@@ -700,15 +707,8 @@ bool HorizontalTabStyleViews::ShouldPaintTabBackgroundColor(
+     return true;
+   }
+ 
+-  if (has_custom_background) {
+-    return false;
+-  }
+-
+-  if (delegate_->IsGlassFrame()) {
+-    return false;
+-  }
+-
+-  return delegate_->ShouldPaintTabBackgroundColor();
++  // Open Arc: like Dia's, the other tabs lie bare on the top bar.
++  return false;
+ }
+ 
+ SkColor HorizontalTabStyleViews::GetTabSeparatorColor() const {
+@@ -731,6 +731,10 @@ SkColor HorizontalTabStyleViews::GetCurrentTabBackgroundColor(
+           ? delegate_->GetView()->GetWidget()->ShouldPaintAsActive()
+           : true;
+   const bool frame_glass = delegate_->IsGlassFrame();
++  // Open Arc: Dia's active tab is of a piece with the toolbar below it.
++  if (selection_state == TabStyle::TabSelectionState::kActive) {
++    return delegate_->GetView()->GetColorProvider()->GetColor(kColorToolbar);
++  }
+   return tab_style()->GetCurrentTabBackgroundColor(
+       selection_state, hovered, GetHoverAnimationValue(), frame_active,
+       frame_glass, delegate_->GetView()->GetColorProvider());
+@@ -861,6 +865,10 @@ void HorizontalTabStyleViews::PaintBackgroundStroke(
+ }
+ 
+ void HorizontalTabStyleViews::PaintSeparators(gfx::Canvas* canvas) const {
++  // Open Arc: Dia draws no lines between its tabs.
++  if ((true)) {
++    return;
++  }
+   const auto separator_opacities = GetSeparatorOpacities(false);
+   if (!separator_opacities.left && !separator_opacities.right) {
+     return;
+diff --git a/chrome/browser/ui/views/tabs/tab.cc b/chrome/browser/ui/views/tabs/tab.cc
+index 5db520967f..e565651c1d 100644
+--- a/chrome/browser/ui/views/tabs/tab.cc
++++ b/chrome/browser/ui/views/tabs/tab.cc
+@@ -861,6 +861,7 @@ void Tab::OnMouseExited(const ui::MouseEvent& event) {
+     return;
+   }
+   mouse_hovered_ = false;
++  InvalidateLayout();
+   controller_->HideHover(this, TabStyle::HideHoverStyle::kGradual);
+ }
+ 
+@@ -1379,7 +1380,8 @@ void Tab::UpdateIconVisibility() {
+   const bool should_show_close_button =
+       !IsLockedForOnTask(controller_->GetBrowserWindowInterface());
+ #else
+-  const bool should_show_close_button = true;
++  // Open Arc: like Dia, a tab's close button shows only under the pointer.
++  const bool should_show_close_button = mouse_hovered_;
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+   if (IsActive()) {
+@@ -1528,6 +1530,7 @@ void Tab::MaybeUpdateHoverStatus(const ui::MouseEvent& event) {
+ #endif
+ 
+   mouse_hovered_ = true;
++  InvalidateLayout();
+   controller_->ShowHover(this, TabStyle::ShowHoverStyle::kSubtle);
+   if (g_show_hover_card_on_mouse_hover) {
+     controller_->UpdateHoverCard(
+diff --git a/chrome/browser/ui/views/tabs/tab_strip_control_button.cc b/chrome/browser/ui/views/tabs/tab_strip_control_button.cc
+index dfd8e94c70..13cfa67b14 100644
+--- a/chrome/browser/ui/views/tabs/tab_strip_control_button.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip_control_button.cc
+@@ -61,7 +61,8 @@ class ControlButtonHighlightPathGenerator
+ }  // namespace
+ 
+ const int TabStripControlButton::kIconSize = 16;
+-const gfx::Size TabStripControlButton::kButtonSize{28, 28};
++// Open Arc: Dia's top bar buttons are 32 square, their corners rounded 10.
++const gfx::Size TabStripControlButton::kButtonSize{32, 32};
+ 
+ TabStripControlButton::TabStripControlButton(
+     BrowserWindowInterface* browser_window_interface,
+@@ -194,7 +195,7 @@ void TabStripControlButton::UpdateIcon() {
+ }
+ 
+ int TabStripControlButton::GetCornerRadius() const {
+-  return TabStripControlButton::kButtonSize.width() / 2;
++  return 10;
+ }
+ 
+ int TabStripControlButton::GetFlatCornerRadius() const {
