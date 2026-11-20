@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:13:17 -0800
+Subject: [PATCH] Show the URL in the idle address with View > Show Full URL
+
+Dia's Show Full URL makes the idle address read as the URL, site then
+dimmed path and query, as it does when hovered. Ours checked the item
+without changing the address.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/views/open_arc/location_breadcrumb.cc  | 11 +++++++++--
+ .../browser/ui/views/open_arc/location_breadcrumb.h   |  2 ++
+ 2 files changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 29329fd4b0..95bb84e1b4 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -17,6 +17,8 @@
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/common/webui_url_constants.h"
++#include "components/omnibox/browser/omnibox_prefs.h"
++#include "components/prefs/pref_service.h"
+ #include "components/search_engines/template_url.h"
+ #include "components/search_engines/template_url_service.h"
+ #include "components/url_formatter/url_formatter.h"
+@@ -171,7 +173,7 @@ void LocationBreadcrumb::PaintAddress(gfx::Canvas* canvas) {
+   };
+   // Dia draws the address with AppKit, which sets text slightly tighter than
+   // Chromium does; drawing it the same way gives the same widths.
+-  if (!field_color_) {
++  if (!field_color_ && !show_full_url_) {
+     draw_text(
+         TextImage(
+             {{lead_, tail_color}, {site_, site_color}, {tail_, tail_color}},
+@@ -179,7 +181,8 @@ void LocationBreadcrumb::PaintAddress(gfx::Canvas* canvas) {
+         bounds.x());
+     return;
+   }
+-  if (search_engine_.empty()) {
++  // Idle with View > Show Full URL, the address reads as the URL too.
++  if (search_engine_.empty() || !field_color_) {
+     // Hovered, the address reads as the URL: site, then path and query.
+     draw_text(TextImage({{lead_, tail_color},
+                          {site_for_url_, site_color},
+@@ -452,7 +455,11 @@ void LocationBreadcrumb::Refresh() {
+   search_engine_.clear();
+   search_terms_.clear();
+   is_new_tab_page_ = false;
++  show_full_url_ = false;
+   if (content::WebContents* contents = web_contents()) {
++    show_full_url_ = Profile::FromBrowserContext(contents->GetBrowserContext())
++                         ->GetPrefs()
++                         ->GetBoolean(omnibox::kPreventUrlElisionsInOmnibox);
+     // Like Dia, keeps to the page that's showing while the next one loads.
+     const GURL& url = contents->GetLastCommittedURL().is_valid()
+                           ? contents->GetLastCommittedURL()
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index dda3ce45be..737eff1012 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -97,6 +97,8 @@ class LocationBreadcrumb : public views::View,
+   std::u16string search_engine_;
+   std::u16string search_terms_;
+   bool is_new_tab_page_ = false;
++  // View > Show Full URL: the idle address reads as the URL too.
++  bool show_full_url_ = false;
+   std::optional<PageTint> tint_;
+   std::optional<SkColor> field_color_;
+   int field_height_ = 0;
