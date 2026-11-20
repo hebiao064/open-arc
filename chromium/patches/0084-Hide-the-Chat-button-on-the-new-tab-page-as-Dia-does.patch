@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 22:08:16 -0800
+Subject: [PATCH] Hide the Chat button on the new tab page, as Dia does
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/views/toolbar/toolbar_view.cc  | 23 ++++++++++++++++++-
+ .../browser/ui/views/toolbar/toolbar_view.h   |  2 ++
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index b7cbd97276..f70b59c413 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -140,8 +140,10 @@
+ #include "components/send_tab_to_self/features.h"
+ #include "components/signin/public/base/signin_buildflags.h"
+ #include "components/strings/grit/components_strings.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/render_view_host.h"
+ #include "content/public/browser/web_contents.h"
++#include "content/public/common/url_constants.h"
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "third_party/skia/include/core/SkPathBuilder.h"
+ #include "ui/accessibility/ax_node_data.h"
+@@ -177,6 +179,7 @@
+ #include "ui/views/view_utils.h"
+ #include "ui/views/widget/tooltip_manager.h"
+ #include "ui/views/widget/widget.h"
++#include "url/gurl.h"
+ 
+ #if defined(USE_AURA)
+ #include <array>
+@@ -653,7 +656,8 @@ void ToolbarView::Init() {
+ #if BUILDFLAG(IS_MAC)
+   // Open Arc: Dia's "Chat" pill ends the toolbar, except in incognito.
+   if (!browser_->GetProfile()->IsIncognitoProfile()) {
+-    AddChildView(std::make_unique<open_arc::ChatButton>(browser_));
++    open_arc_chat_button_ =
++        AddChildView(std::make_unique<open_arc::ChatButton>(browser_));
+   }
+ #endif
+ 
+@@ -1232,6 +1236,23 @@ void ToolbarView::Update(WebContents* tab) {
+     location_bar_->Update(tab);
+   }
+ 
++  // Open Arc: like Dia's, the Chat pill isn't on the new tab page.
++  if (open_arc_chat_button_) {
++    content::WebContents* const contents =
++        tab ? tab
++        : browser_->GetActiveTabInterface()
++            ? browser_->GetActiveTabInterface()->GetContents()
++            : nullptr;
++    const GURL url = contents ? contents->GetLastCommittedURL().is_valid()
++                                    ? contents->GetLastCommittedURL()
++                                    : contents->GetVisibleURL()
++                              : GURL();
++    open_arc_chat_button_->SetVisible(
++        !(url.SchemeIs(content::kChromeUIScheme) &&
++          (url.host() == chrome::kChromeUINewTabHost ||
++           url.host() == chrome::kChromeUINewTabPageHost)));
++  }
++
+   if (custom_tab_bar_) {
+     custom_tab_bar_->UpdateContents();
+   }
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.h b/chrome/browser/ui/views/toolbar/toolbar_view.h
+index 22564ea4a1..d81286e358 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.h
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.h
+@@ -437,6 +437,8 @@ class ToolbarView : public views::AccessiblePaneView,
+   raw_ptr<AvatarToolbarButton> avatar_ = nullptr;
+   raw_ptr<MediaToolbarButton> media_button_ = nullptr;
+   raw_ptr<BrowserAppMenuButton> app_menu_button_ = nullptr;
++  // Open Arc: Dia's "Chat" pill, which it hides on the new tab page.
++  raw_ptr<views::View> open_arc_chat_button_ = nullptr;
+ 
+   // The button currently holding the lock to be shown/hidden.
+   raw_ptr<glic::GlicButtonInterface> locked_expansion_button_ = nullptr;
