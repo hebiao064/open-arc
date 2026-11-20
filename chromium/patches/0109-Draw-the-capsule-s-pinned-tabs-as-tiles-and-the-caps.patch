@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:22:26 -0800
+Subject: [PATCH] Draw the capsule's pinned tabs as tiles, and the capsule for
+ light mode
+
+In Dia's top bar the active pinned tab does not join the toolbar: it is
+a brighter tile 32 by 30 inside the capsule, and a hovered one takes the
+hover fill in the same shape. In light mode the capsule is a little
+darker than the bar, with a darker rim.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../frame/horizontal_tab_strip_region_view.cc | 14 +++++---
+ .../tabs/common/horizontal_tab_style_views.cc | 35 ++++++++++++++++++-
+ 2 files changed, 44 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+index 9193c89cf6..a6153c764c 100644
+--- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+@@ -51,6 +51,7 @@
+ #include "chrome/browser/profiles/profile_attributes_storage.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "ui/gfx/color_utils.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/views/controls/label.h"
+ #include "chrome/grit/generated_resources.h"
+@@ -775,7 +776,7 @@ gfx::RectF HorizontalTabStripRegionViewOld::OpenArcCapsuleBounds() const {
+   if (pinned > 0) {
+     // The pinned tabs sit 36 apart, the first centered 26 into the tab
+     // strip; the capsule ends 14 after the last one's center.
+-    right = tab_strip_->x() + 36 * pinned + 4;
++    right = tab_strip_->x() + 36 * pinned + 5;
+   }
+   return gfx::RectF(left, 5, right - left, 32);
+ }
+@@ -786,17 +787,22 @@ void HorizontalTabStripRegionViewOld::OnPaint(gfx::Canvas* canvas) {
+   if (capsule.IsEmpty()) {
+     return;
+   }
+-  // Dia's capsule: white at 10% over the bar, rimmed a little brighter.
++  // Dia's capsule: in the dark, white at 10% over the bar, rimmed a little
++  // brighter; in the light, black at 5%, rimmed darker.
+   constexpr float kRadius = 8;
++  const bool dark = color_utils::IsDark(
++      GetColorProvider()->GetColor(kColorTabBackgroundInactiveFrameActive));
+   cc::PaintFlags fill;
+   fill.setAntiAlias(true);
+-  fill.setColor(SkColorSetA(SK_ColorWHITE, 0x1A));
++  fill.setColor(dark ? SkColorSetA(SK_ColorWHITE, 0x1A)
++                     : SkColorSetA(SK_ColorBLACK, 0x0D));
+   canvas->DrawRoundRect(capsule, kRadius, fill);
+   cc::PaintFlags rim;
+   rim.setAntiAlias(true);
+   rim.setStyle(cc::PaintFlags::kStroke_Style);
+   rim.setStrokeWidth(0.5f);
+-  rim.setColor(SkColorSetA(SK_ColorWHITE, 0x24));
++  rim.setColor(dark ? SkColorSetA(SK_ColorWHITE, 0x24)
++                    : SkColorSetA(SK_ColorBLACK, 0x38));
+   gfx::RectF inner = capsule;
+   inner.Inset(0.25f);
+   canvas->DrawRoundRect(inner, kRadius - 0.25f, rim);
+diff --git a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+index b647608a37..4ce46464cb 100644
+--- a/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
++++ b/chrome/browser/ui/views/tabs/common/horizontal_tab_style_views.cc
+@@ -30,6 +30,7 @@
+ #include "third_party/skia/include/core/SkPathBuilder.h"
+ #include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/base/theme_provider.h"
++#include "ui/gfx/color_utils.h"
+ #include "ui/gfx/animation/tween.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/favicon_size.h"
+@@ -52,6 +53,10 @@ HorizontalTabStyleViews::~HorizontalTabStyleViews() = default;
+ namespace {
+ constexpr int kOpenArcHighlightInset = 2;
+ constexpr int kOpenArcHighlightHeight = 32;
++constexpr float kOpenArcPinnedTileWidth = 32;
++constexpr float kOpenArcPinnedTileHeight = 30;
++constexpr float kOpenArcPinnedTileTop = 6;
++constexpr float kOpenArcPinnedTileRadius = 8;
+ }  // namespace
+ 
+ const TabStyleViewDelegate* HorizontalTabStyleViews::delegate() const {
+@@ -75,6 +80,23 @@ SkPath HorizontalTabStyleViews::GetPath(TabStyle::PathType path_type,
+     return GetPinnedPath(path_type, scale, flags).value_or(SkPath());
+   }
+ 
++  // Open Arc: in Dia's capsule a pinned tab's fill, active or hovered, is a
++  // tile 32 wide and 30 tall around its favicon.
++  if (delegate_->IsPinned() && path_type != TabStyle::PathType::kHitTest) {
++    const float width = delegate_->GetView()->width();
++    SkPathBuilder tile;
++    tile.addRRect(SkRRect::MakeRectXY(
++        SkRect::MakeXYWH((width - kOpenArcPinnedTileWidth) / 2 * scale,
++                         kOpenArcPinnedTileTop * scale,
++                         kOpenArcPinnedTileWidth * scale,
++                         kOpenArcPinnedTileHeight * scale),
++        kOpenArcPinnedTileRadius * scale, kOpenArcPinnedTileRadius * scale));
++    if (flags.render_units == TabStyle::RenderUnits::kDips && scale != 1.0f) {
++      tile.transform(SkMatrix::Scale(1.0f / scale, 1.0f / scale));
++    }
++    return tile.detach();
++  }
++
+   const int stroke_thickness = GetStrokeThickness();
+ 
+   // We'll do the entire path calculation in aligned pixels.
+@@ -733,7 +755,18 @@ SkColor HorizontalTabStyleViews::GetCurrentTabBackgroundColor(
+   const bool frame_glass = delegate_->IsGlassFrame();
+   // Open Arc: Dia's active tab is of a piece with the toolbar below it.
+   if (selection_state == TabStyle::TabSelectionState::kActive) {
+-    return delegate_->GetView()->GetColorProvider()->GetColor(kColorToolbar);
++    const ui::ColorProvider* const provider =
++        delegate_->GetView()->GetColorProvider();
++    if (delegate_->IsPinned()) {
++      // The active pinned tab's tile: white at 26% in the dark, the hover
++      // fill in the light.
++      return color_utils::IsDark(
++                 provider->GetColor(kColorTabBackgroundInactiveFrameActive))
++                 ? SkColorSetA(SK_ColorWHITE, 0x42)
++                 : provider->GetColor(
++                       kColorTabBackgroundInactiveHoverFrameActive);
++    }
++    return provider->GetColor(kColorToolbar);
+   }
+   return tab_style()->GetCurrentTabBackgroundColor(
+       selection_state, hovered, GetHoverAnimationValue(), frame_active,
