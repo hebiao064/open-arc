@@ -1,0 +1,428 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:59:38 -0800
+Subject: [PATCH] Make the tab hover card Dia's
+
+Dia's card is 170 wide: the tab's title and site over a row of buttons
+that pin the tab, bookmark it and show it in a split. Chromium's showed
+memory usage and took no clicks. The card now takes them on Mac, and
+stays while the pointer is over it or on its way from the tab; it no
+longer shows memory usage. Its text and buttons are placed to Dia's
+measurements. Dia's fourth button, which starts a chat, is left out.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../hovercard/tab_hover_card_bubble_view.cc   | 203 +++++++++++++++++-
+ .../hovercard/tab_hover_card_controller.cc    |  35 +++
+ .../hovercard/tab_hover_card_controller.h     |   6 +
+ 3 files changed, 243 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc
+index e582c70239..fb5e30575a 100644
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_bubble_view.cc
+@@ -11,24 +11,38 @@
+ #include <string_view>
+ 
+ #include "base/byte_size.h"
++#include "base/functional/bind.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/field_trial_params.h"
++#include "base/task/sequenced_task_runner.h"
+ #include "build/build_config.h"
++#include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
+ #include "chrome/browser/ui/tabs/saved_tab_groups/collaboration_messaging_tab_data.h"
++#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+ #include "chrome/browser/ui/tabs/tab_data.h"
+ #include "chrome/browser/ui/tabs/tab_group_data.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "chrome/browser/ui/tabs/tab_style.h"
+ #include "chrome/browser/ui/thumbnails/thumbnail_image.h"
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/chrome_typography.h"
++#include "chrome/browser/ui/views/open_arc/symbol_image_mac.h"
++#include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/hovercard/fade_label_view.h"
+ #include "chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.h"
++#include "chrome/grit/generated_resources.h"
++#include "components/split_tabs/split_tab_visual_data.h"
++#include "components/tabs/public/tab_interface.h"
+ #include "ui/accessibility/ax_enums.mojom.h"
++#include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/base/models/image_model.h"
+ #include "ui/base/mojom/dialog_button.mojom.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider.h"
+@@ -43,11 +57,13 @@
+ #include "ui/views/background.h"
+ #include "ui/views/border.h"
+ #include "ui/views/bubble/bubble_frame_view.h"
++#include "ui/views/controls/button/image_button.h"
+ #include "ui/views/controls/image_view.h"
+ #include "ui/views/layout/fill_layout.h"
+ #include "ui/views/layout/flex_layout.h"
+ #include "ui/views/style/typography.h"
+ #include "ui/views/view_class_properties.h"
++#include "ui/views/view_utils.h"
+ #include "ui/views/widget/widget.h"
+ 
+ namespace {
+@@ -369,6 +385,143 @@ class TabHoverCardBubbleView::ThumbnailView
+ BEGIN_METADATA(TabHoverCardBubbleView, ThumbnailView)
+ END_METADATA
+ 
++#if BUILDFLAG(IS_MAC)
++// Open Arc: the row of buttons at the foot of Dia's hover card, which pin
++// the tab, bookmark it and show it in a split. (Dia's fourth starts a chat
++// about it.) Measured from Dia's card: 40 tall, the symbols 13pt and 41.5
++// apart from 22.5 in.
++class OpenArcTabActions : public views::View {
++  METADATA_HEADER(OpenArcTabActions, views::View)
++
++ public:
++  OpenArcTabActions() {
++    AddButton("pin", IDS_TAB_CXMENU_PIN_TAB, &OpenArcTabActions::Pin);
++    AddButton("bookmark", IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC,
++              &OpenArcTabActions::Bookmark);
++    AddButton("rectangle.righthalf.inset.filled", IDS_OPEN_ARC_OPEN_AS_SPLIT,
++              &OpenArcTabActions::Split);
++  }
++
++  void SetTab(tabs::TabHandle tab) { tab_ = tab; }
++
++  // views::View:
++  gfx::Size CalculatePreferredSize(
++      const views::SizeBounds& available_size) const override {
++    return gfx::Size(kWidth, kHeight);
++  }
++
++  void Layout(PassKey) override {
++    float center = kFirstCenter;
++    for (views::View* button : children()) {
++      button->SetBounds(std::round(center - kButtonSize / 2.f),
++                        (kHeight - kButtonSize) / 2, kButtonSize, kButtonSize);
++      center += kPitch;
++    }
++  }
++
++  void OnThemeChanged() override {
++    views::View::OnThemeChanged();
++    const SkColor color =
++        GetColorProvider()->GetColor(kColorTabHoverCardSecondaryText);
++    for (size_t i = 0; i < children().size(); ++i) {
++      static_cast<views::ImageButton*>(children()[i])
++          ->SetImageModel(views::Button::STATE_NORMAL,
++                          ui::ImageModel::FromImageSkia(open_arc::SymbolImage(
++                              symbols_[i], kSymbolSize, color)));
++    }
++  }
++
++ private:
++  static constexpr int kWidth = 170;
++  static constexpr int kHeight = 40;
++  static constexpr int kButtonSize = 28;
++  static constexpr float kSymbolSize = 13;
++  static constexpr float kFirstCenter = 22.5f;
++  static constexpr float kPitch = 41.5f;
++
++  void AddButton(const char* symbol,
++                 int name_id,
++                 void (OpenArcTabActions::*action)()) {
++    auto button = std::make_unique<views::ImageButton>(
++        base::BindRepeating(action, base::Unretained(this)));
++    button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
++    button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
++    button->GetViewAccessibility().SetName(l10n_util::GetStringUTF16(name_id));
++    button->SetTooltipText(l10n_util::GetStringUTF16(name_id));
++    AddChildView(std::move(button));
++    symbols_.push_back(symbol);
++  }
++
++  // The tab and its strip, if the tab is still there.
++  TabStripModel* Model(int* index) {
++    tabs::TabInterface* const tab = tab_.Get();
++    if (!tab || !tab->GetBrowserWindowInterface()) {
++      return nullptr;
++    }
++    TabStripModel* const model =
++        tab->GetBrowserWindowInterface()->GetTabStripModel();
++    *index = model->GetIndexOfTab(tab);
++    return *index == TabStripModel::kNoTab ? nullptr : model;
++  }
++
++  void Done() {
++    if (GetWidget()) {
++      GetWidget()->Close();
++    }
++  }
++
++  void Pin() {
++    int index;
++    if (TabStripModel* const model = Model(&index)) {
++      model->ExecuteContextMenuCommand(index, tabs::CommandTogglePinned);
++    }
++    Done();
++  }
++
++  void Bookmark() {
++    int index;
++    if (TabStripModel* const model = Model(&index)) {
++      BrowserWindowInterface* const browser =
++          tab_.Get()->GetBrowserWindowInterface();
++      model->ActivateTabAt(index);
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(
++                         [](base::WeakPtr<BrowserWindowInterface> browser) {
++                           if (browser) {
++                             chrome::ExecuteCommand(browser.get(),
++                                                    IDC_BOOKMARK_THIS_TAB);
++                           }
++                         },
++                         browser->GetWeakPtr()));
++    }
++    Done();
++  }
++
++  void Split() {
++    int index;
++    if (TabStripModel* const model = Model(&index)) {
++      // Like Dia's tab menu: beside the active tab, or on the active tab
++      // itself, beside a new one.
++      if (index != model->active_index() && !tab_.Get()->IsSplit() &&
++          !model->GetActiveTab()->IsSplit()) {
++        model->AddToNewSplit(
++            {index}, split_tabs::SplitTabVisualData(),
++            split_tabs::SplitTabCreatedSource::kTabContextMenu);
++      } else {
++        model->ExecuteContextMenuCommand(index, tabs::CommandAddToSplit);
++      }
++    }
++    Done();
++  }
++
++  tabs::TabHandle tab_;
++  std::vector<std::string> symbols_;
++};
++
++BEGIN_METADATA(OpenArcTabActions)
++END_METADATA
++#endif  // BUILDFLAG(IS_MAC)
++
+ // TabHoverCardBubbleView::TabCardView
+ // ----------------------------------------------------------
+ class TabHoverCardBubbleView::TabCardView : public views::View {
+@@ -403,6 +556,11 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+             footer_view_->flex_layout()->GetDefaultFlexRule())
+             .WithWeight(0));
+ 
++#if BUILDFLAG(IS_MAC)
++    // Open Arc: Dia's row of buttons that act on the tab.
++    open_arc_actions_ = AddChildView(std::make_unique<OpenArcTabActions>());
++#endif
++
+     // Set up layout.
+     views::FlexLayout* const layout =
+         SetLayoutManager(std::make_unique<views::FlexLayout>());
+@@ -427,6 +585,9 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+     }
+ 
+     title_label_->SetProperty(views::kMarginsKey, title_margins);
++#if BUILDFLAG(IS_MAC)
++    OpenArcSetMargins();
++#endif
+     title_label_->SetProperty(
+         views::kFlexBehaviorKey,
+         views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+@@ -445,6 +606,16 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+   void UpdateContent(const HoverCardAnchorTarget* anchor_target) {
+     CHECK(std::holds_alternative<TabCardData>(anchor_target->data()));
+     const TabCardData& card_data = std::get<TabCardData>(anchor_target->data());
++#if BUILDFLAG(IS_MAC)
++    if (open_arc_actions_) {
++      const TabView* const tab_view =
++          views::AsViewClass<TabView>(anchor_target->GetView());
++      const tabs::TabInterface* const tab =
++          tab_view ? tab_view->GetTabInterface() : nullptr;
++      open_arc_actions_->SetTab(tab ? tab->GetHandle() : tabs::TabHandle());
++      open_arc_actions_->SetVisible(tab != nullptr);
++    }
++#endif
+ 
+     // Preview image is never visible for the active tab.
+     if (thumbnail_view_) {
+@@ -469,6 +640,9 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+         title_margins.set_bottom(0);
+       }
+       title_label_->SetProperty(views::kMarginsKey, title_margins);
++#if BUILDFLAG(IS_MAC)
++      OpenArcSetMargins();
++#endif
+     }
+ 
+     footer_view_->SetAlertData(card_data.alert_data);
+@@ -489,11 +663,16 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+     // if the memory usage in hover cards pref is disabled.
+     // However, collaboration messaging takes precedence over memory usage for
+     // shared tabs.
++#if BUILDFLAG(IS_MAC)
++    // Open Arc: Dia's card has no memory row.
++    const bool show_memory_usage = false;
++#else
+     const bool show_memory_usage =
+         ((tab_memory_usage.is_positive() &&
+           bubble_view_->bubble_params().show_memory_usage) ||
+          is_high_memory_usage) &&
+         !show_collaboration_messaging && !card_data.show_discard_status;
++#endif
+ 
+     footer_view_->SetPerformanceData(
+         {show_memory_usage, is_high_memory_usage, tab_memory_usage});
+@@ -521,6 +700,17 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+     }
+   }
+ 
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: Dia's card sets its text 14 in, the title's middle 25 down
++  // and the domain's 42, with its buttons below.
++  void OpenArcSetMargins() {
++    title_label_->SetProperty(views::kMarginsKey,
++                              gfx::Insets::TLBR(15, 14, 0, 14));
++    domain_label_->SetProperty(views::kMarginsKey,
++                               gfx::Insets::TLBR(0, 14, 0, 14));
++  }
++#endif
++
+   ThumbnailView* thumbnail_view() { return thumbnail_view_; }
+   FadeLabelView* title_label() { return title_label_; }
+   FadeLabelView* domain_label() { return domain_label_; }
+@@ -536,6 +726,9 @@ class TabHoverCardBubbleView::TabCardView : public views::View {
+   raw_ptr<FadeLabelView> title_label_ = nullptr;
+   raw_ptr<FadeLabelView> domain_label_ = nullptr;
+   raw_ptr<FooterView> footer_view_ = nullptr;
++#if BUILDFLAG(IS_MAC)
++  raw_ptr<OpenArcTabActions> open_arc_actions_ = nullptr;
++#endif
+   raw_ptr<ThumbnailView> thumbnail_view_ = nullptr;
+   const raw_ptr<TabHoverCardBubbleView> bubble_view_;
+ };
+@@ -662,9 +855,10 @@ TabHoverCardBubbleView::TabHoverCardBubbleView(
+   // not become active. Setting this to false creates the need to explicitly
+   // hide the hovercard on press, touch, and keyboard events.
+   SetCanActivate(false);
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   set_accept_events(false);
+ #endif
++  // Open Arc: on Mac the card takes clicks, for Dia's row of buttons.
+   set_accept_drag_drop(false);
+ 
+   // Set so that the tab hover card is not focus traversable when keyboard
+@@ -801,7 +995,9 @@ void TabHoverCardBubbleView::AddedToWidget() {
+   set_adjust_if_offscreen(true);
+   GetBubbleFrameView()->SetPreferredArrowAdjustment(
+       views::BubbleFrameView::PreferredArrowAdjustment::kOffset);
++#if !BUILDFLAG(IS_MAC)
+   GetBubbleFrameView()->set_hit_test_transparent(true);
++#endif
+ 
+   GetBubbleFrameView()->SetRoundedCorners(gfx::RoundedCornersF(corner_radius_));
+ 
+@@ -813,7 +1009,12 @@ void TabHoverCardBubbleView::AddedToWidget() {
+ 
+ gfx::Size TabHoverCardBubbleView::CalculatePreferredSize(
+     const views::SizeBounds& available_size) const {
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: Dia's card is 170 wide.
++  const int width = 170;
++#else
+   const int width = tab_style_->GetPreviewImageSize().width();
++#endif
+   const int height =
+       GetLayoutManager()->GetPreferredHeightForWidth(this, width);
+   const gfx::Size preferred_size(width, height);
+diff --git a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
+index 2358db3c42..a1b6f4916f 100644
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc
+@@ -31,9 +31,11 @@
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
++#include "ui/display/screen.h"
+ #include "ui/events/event.h"
+ #include "ui/events/event_observer.h"
+ #include "ui/events/types/event_type.h"
++#include "ui/gfx/geometry/outsets.h"
+ #include "ui/views/event_monitor.h"
+ #include "ui/views/view.h"
+ #include "ui/views/widget/widget.h"
+@@ -358,12 +360,45 @@ void TabHoverCardController::UpdateHoverCard(
+   }
+ 
+   if (anchor_target) {
++    open_arc_linger_timer_.Stop();
+     UpdateOrShowCard(anchor_target, update_type);
+   } else {
++#if BUILDFLAG(IS_MAC)
++    // Open Arc: Dia's card has buttons, so it stays while the pointer is on
++    // its way from the tab to it, or over it.
++    if (update_type == TabSlotController::HoverCardUpdateType::kHover &&
++        OpenArcPointerNearCard()) {
++      open_arc_linger_timer_.Start(
++          FROM_HERE, base::Milliseconds(120),
++          base::BindRepeating(&TabHoverCardController::OpenArcLinger,
++                              base::Unretained(this)));
++      return;
++    }
++#endif
++    open_arc_linger_timer_.Stop();
+     HideHoverCard();
+   }
+ }
+ 
++bool TabHoverCardController::OpenArcPointerNearCard() const {
++  if (!hover_card_ || GetCardWidget()->IsClosed()) {
++    return false;
++  }
++  // The card, and the gap the pointer crosses to reach it from the tab.
++  gfx::Rect bounds = GetCardWidget()->GetWindowBoundsInScreen();
++  bounds.Outset(gfx::Outsets::TLBR(4, 28, 4, 4));
++  return bounds.Contains(display::Screen::Get()->GetCursorScreenPoint());
++}
++
++void TabHoverCardController::OpenArcLinger() {
++  if (target_tab_ || !OpenArcPointerNearCard()) {
++    open_arc_linger_timer_.Stop();
++    if (!target_tab_) {
++      HideHoverCard();
++    }
++  }
++}
++
+ void TabHoverCardController::PreventImmediateReshow() {
+   last_mouse_exit_timestamp_ = base::TimeTicks();
+ }
+diff --git a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h
+index 4f73bfe2c7..33172e640e 100644
+--- a/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h
++++ b/chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h
+@@ -233,6 +233,12 @@ class TabHoverCardController : public views::ViewObserver,
+ 
+   // Ensure that this timer is destroyed before anything else is cleaned up.
+   base::OneShotTimer delayed_show_timer_;
++
++  // Open Arc: keeps the card while the pointer is near it, checking back
++  // until it leaves.
++  bool OpenArcPointerNearCard() const;
++  void OpenArcLinger();
++  base::RepeatingTimer open_arc_linger_timer_;
+   base::WeakPtrFactory<TabHoverCardController> weak_ptr_factory_{this};
+ };
+ 
