@@ -1,0 +1,767 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:45:27 -0800
+Subject: [PATCH] Give the browser Dia's settings window
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Settings… opens a window of its own, as in Dia, in place of Chromium's
+settings page: 778 by 600, with the panes listed in a panel down its
+side and the chosen pane's settings in grouped rows. This first cut has
+the panes whose settings the browser has: Tabs (tab layout, and a new
+preference for the toolbar taking on the page's color), Privacy (ad and
+tracker blocking, and a button on to Chromium's settings), Shortcuts
+(the menus' commands and their keys, to read) and Advanced (warning
+before quitting, and what quitting keeps). The frame, the pane list and
+the form's boxes, rows, headers and switches are laid out to Dia's
+measurements.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/download/download_prefs.cc     |   1 +
+ chrome/browser/ui/chrome_pages.cc             |  12 +
+ chrome/browser/ui/cocoa/BUILD.gn              |   2 +
+ .../ui/cocoa/open_arc_settings_window.h       |  19 +
+ .../ui/cocoa/open_arc_settings_window.mm      | 602 ++++++++++++++++++
+ .../browser/ui/views/frame/browser_widget.cc  |   6 +-
+ chrome/common/pref_names.h                    |   5 +
+ 7 files changed, 646 insertions(+), 1 deletion(-)
+ create mode 100644 chrome/browser/ui/cocoa/open_arc_settings_window.h
+ create mode 100644 chrome/browser/ui/cocoa/open_arc_settings_window.mm
+
+diff --git a/chrome/browser/download/download_prefs.cc b/chrome/browser/download/download_prefs.cc
+index f77299d29a..8b344ef428 100644
+--- a/chrome/browser/download/download_prefs.cc
++++ b/chrome/browser/download/download_prefs.cc
+@@ -362,6 +362,7 @@ void DownloadPrefs::RegisterProfilePrefs(
+   registry->RegisterBooleanPref(prefs::kDownloadDirUpgraded, false);
+   registry->RegisterTimePref(prefs::kOpenArcDownloadsClearedTime,
+                              base::Time());
++  registry->RegisterBooleanPref(prefs::kOpenArcExtendPageColor, true);
+   registry->RegisterIntegerPref(prefs::kSaveFileType,
+                                 content::SAVE_PAGE_TYPE_AS_COMPLETE_HTML);
+   registry->RegisterIntegerPref(policy::policy_prefs::kDownloadRestrictions, 0);
+diff --git a/chrome/browser/ui/chrome_pages.cc b/chrome/browser/ui/chrome_pages.cc
+index 4bce0a2276..8657b10ec9 100644
+--- a/chrome/browser/ui/chrome_pages.cc
++++ b/chrome/browser/ui/chrome_pages.cc
+@@ -95,6 +95,10 @@
+ 
+ using base::UserMetricsAction;
+ 
++#if BUILDFLAG(IS_MAC)
++#include "chrome/browser/ui/cocoa/open_arc_settings_window.h"
++#endif
++
+ namespace chrome {
+ namespace {
+ 
+@@ -462,6 +466,14 @@ bool IsTrustedPopupWindowWithScheme(const BrowserWindowInterface* browser,
+ }
+ 
+ void ShowSettings(BrowserWindowInterface* browser) {
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: like Dia's, the settings are a window of their own. Chromium's
++  // settings pages remain behind its Advanced Settings button.
++  if (!browser->GetProfile()->IsOffTheRecord()) {
++    open_arc::ShowSettingsWindow(browser->GetProfile());
++    return;
++  }
++#endif
+   ShowSettingsSubPage(browser, std::string());
+ }
+ 
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index 6f2b1ef130..38e7174de7 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -80,6 +80,8 @@ source_set("cocoa") {
+     "chrome_command_dispatcher_delegate.mm",
+     "confirm_quit.cc",
+     "confirm_quit_panel_controller.mm",
++    "open_arc_settings_window.h",
++    "open_arc_settings_window.mm",
+     "dock_icon.mm",
+     "fullscreen/fullscreen_menubar_tracker.mm",
+     "fullscreen/fullscreen_toolbar_animation_controller.h",
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.h b/chrome/browser/ui/cocoa/open_arc_settings_window.h
+new file mode 100644
+index 0000000000..87bdb99d93
+--- /dev/null
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_COCOA_OPEN_ARC_SETTINGS_WINDOW_H_
++#define CHROME_BROWSER_UI_COCOA_OPEN_ARC_SETTINGS_WINDOW_H_
++
++class Profile;
++
++namespace open_arc {
++
++// Shows Dia's settings window for `profile`: a window of its own with a list
++// of panes down its side and the chosen pane's settings in grouped rows. One
++// window serves the app; showing it again brings it forward.
++void ShowSettingsWindow(Profile* profile);
++
++}  // namespace open_arc
++
++#endif  // CHROME_BROWSER_UI_COCOA_OPEN_ARC_SETTINGS_WINDOW_H_
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.mm b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+new file mode 100644
+index 0000000000..688c662a66
+--- /dev/null
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+@@ -0,0 +1,602 @@
++// Copyright 2026 The Open Arc Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "chrome/browser/ui/cocoa/open_arc_settings_window.h"
++
++#import <Cocoa/Cocoa.h>
++
++#include "base/memory/weak_ptr.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
++#include "chrome/browser/prefs/session_startup_pref.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/browser/ui/chrome_pages.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "chrome/common/pref_names.h"
++#include "components/content_settings/core/browser/host_content_settings_map.h"
++#include "components/content_settings/core/common/content_settings.h"
++#include "components/content_settings/core/common/content_settings_types.h"
++#include "components/prefs/pref_service.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++// Measured from Dia's settings window, in points.
++constexpr CGFloat kWindowWidth = 778;
++constexpr CGFloat kWindowHeight = 600;
++constexpr CGFloat kSidebarWidth = 204;
++constexpr CGFloat kSidebarRowHeight = 30;
++// The pane's title, and the form below it: groups of rows 42.5 tall in
++// boxes rounded by 10, from 20.5 right of the sidebar to 20.5 short of the
++// window's edge.
++constexpr CGFloat kTitleBaselineFromTop = 32;
++constexpr CGFloat kFormTop = 72.5;
++constexpr CGFloat kFormInset = 20.5;
++constexpr CGFloat kRowHeight = 42.5;
++constexpr CGFloat kRowInset = 10;
++constexpr CGFloat kGroupRadius = 10;
++constexpr CGFloat kGroupGap = 20;
++
++NSColor* GroupFillColor() {
++  return [NSColor colorWithName:nil
++                dynamicProvider:^NSColor*(NSAppearance* appearance) {
++                  const bool dark =
++                      [[appearance bestMatchFromAppearancesWithNames:@[
++                        NSAppearanceNameAqua, NSAppearanceNameDarkAqua
++                      ]] isEqualToString:NSAppearanceNameDarkAqua];
++                  return dark ? [NSColor colorWithWhite:1 alpha:0.04]
++                              : [NSColor colorWithWhite:0 alpha:0.03];
++                }];
++}
++
++}  // namespace
++
++// A switch that reports its changes to a block.
++@interface OpenArcSettingsSwitch : NSSwitch
++@property(nonatomic, copy) void (^onChange)(BOOL on);
++@end
++
++@implementation OpenArcSettingsSwitch
++@synthesize onChange = _onChange;
++- (instancetype)initWithOn:(BOOL)on onChange:(void (^)(BOOL))onChange {
++  if ((self = [super initWithFrame:NSZeroRect])) {
++    self.state = on ? NSControlStateValueOn : NSControlStateValueOff;
++    // Dia's switches are the small size.
++    self.controlSize = NSControlSizeMini;
++    self.onChange = onChange;
++    self.target = self;
++    self.action = @selector(changed:);
++    [self sizeToFit];
++  }
++  return self;
++}
++- (void)changed:(id)sender {
++  if (self.onChange) {
++    self.onChange(self.state == NSControlStateValueOn);
++  }
++}
++@end
++
++// A pop-up that reports the chosen item's index to a block.
++@interface OpenArcSettingsPopUp : NSPopUpButton
++@property(nonatomic, copy) void (^onChange)(NSInteger index);
++@end
++
++@implementation OpenArcSettingsPopUp
++@synthesize onChange = _onChange;
++- (instancetype)initWithTitles:(NSArray<NSString*>*)titles
++                      selected:(NSInteger)selected
++                      onChange:(void (^)(NSInteger))onChange {
++  if ((self = [super initWithFrame:NSZeroRect pullsDown:NO])) {
++    [self addItemsWithTitles:titles];
++    [self selectItemAtIndex:selected];
++    self.bordered = NO;
++    self.onChange = onChange;
++    self.target = self;
++    self.action = @selector(changed:);
++    [self sizeToFit];
++  }
++  return self;
++}
++- (void)changed:(id)sender {
++  if (self.onChange) {
++    self.onChange(self.indexOfSelectedItem);
++  }
++}
++@end
++
++// A group of the form: a rounded box of rows parted by hairlines.
++@interface OpenArcSettingsGroup : NSView
++@property(nonatomic) NSInteger rowCount;
++@end
++
++@implementation OpenArcSettingsGroup
++@synthesize rowCount = _rowCount;
++- (BOOL)isFlipped {
++  return YES;
++}
++- (void)drawRect:(NSRect)dirtyRect {
++  [GroupFillColor() setFill];
++  [[NSBezierPath bezierPathWithRoundedRect:self.bounds
++                                   xRadius:kGroupRadius
++                                   yRadius:kGroupRadius] fill];
++  [[NSColor separatorColor] setFill];
++  for (NSInteger row = 1; row < self.rowCount; ++row) {
++    NSRectFill(NSMakeRect(kRowInset, std::floor(row * kRowHeight),
++                          NSWidth(self.bounds) - 2 * kRowInset, 0.5));
++  }
++}
++@end
++
++// A row of the pane list. Dia's selection is a pill in the accent color,
++// 9.5 in from the panel's sides.
++@interface OpenArcSettingsRowView : NSTableRowView
++@end
++
++@implementation OpenArcSettingsRowView
++- (void)drawSelectionInRect:(NSRect)dirtyRect {
++  [[NSColor controlAccentColor] setFill];
++  [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 9.5, 0)
++                                   xRadius:8
++                                   yRadius:8] fill];
++}
++- (BOOL)isEmphasized {
++  return YES;
++}
++@end
++
++// The form's document view, laid out from the top.
++@interface OpenArcSettingsForm : NSView
++@end
++
++@implementation OpenArcSettingsForm
++- (BOOL)isFlipped {
++  return YES;
++}
++@end
++
++@interface OpenArcSettingsWindowController
++    : NSWindowController <NSTableViewDataSource, NSTableViewDelegate>
++- (instancetype)initWithProfile:(Profile*)profile;
++- (void)setProfile:(Profile*)profile;
++@end
++
++@implementation OpenArcSettingsWindowController {
++  base::WeakPtr<Profile> _profile;
++  NSArray<NSDictionary*>* _panes;
++  NSTableView* __strong _sidebar;
++  NSTextField* __strong _title;
++  NSScrollView* __strong _scroll;
++  OpenArcSettingsForm* __strong _form;
++  CGFloat _formY;
++}
++
++- (instancetype)initWithProfile:(Profile*)profile {
++  NSWindow* window = [[NSWindow alloc]
++      initWithContentRect:NSMakeRect(0, 0, kWindowWidth, kWindowHeight)
++                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
++                          NSWindowStyleMaskFullSizeContentView
++                  backing:NSBackingStoreBuffered
++                    defer:NO];
++  window.titlebarAppearsTransparent = YES;
++  window.titleVisibility = NSWindowTitleHidden;
++  // A unified toolbar sets the window's buttons in as far as Dia's.
++  window.toolbar = [[NSToolbar alloc] initWithIdentifier:@"OpenArcSettings"];
++  window.toolbarStyle = NSWindowToolbarStyleUnified;
++  window.releasedWhenClosed = NO;
++  if ((self = [super initWithWindow:window])) {
++    _profile = profile->GetWeakPtr();
++    _panes = @[
++      @{@"title" : @"Tabs", @"symbol" : @"macwindow"},
++      @{@"title" : @"Privacy", @"symbol" : @"shield.lefthalf.filled"},
++      @{@"title" : @"Shortcuts", @"symbol" : @"keyboard"},
++      @{@"title" : @"Advanced", @"symbol" : @"gearshape.2"},
++    ];
++    [self buildWindow];
++    [window center];
++    [_sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:0]
++          byExtendingSelection:NO];
++    // The list keeps the focus, so its selection shows in the accent color.
++    [window makeFirstResponder:_sidebar];
++  }
++  return self;
++}
++
++- (void)setProfile:(Profile*)profile {
++  _profile = profile->GetWeakPtr();
++  [self showPane:_sidebar.selectedRow];
++}
++
++- (void)buildWindow {
++  NSView* content = self.window.contentView;
++
++  // Dia's sidebar is a rounded panel set into the window, 8.5 from its
++  // edges.
++  constexpr CGFloat kPanelInset = 8.5;
++  constexpr CGFloat kPanelRadius = 20;
++  // The first row's middle is 79.5 below the window's top.
++  constexpr CGFloat kListTop = 79.5 - kSidebarRowHeight / 2 - kPanelInset;
++  NSBox* sidebar =
++      [[NSBox alloc] initWithFrame:NSMakeRect(kPanelInset, kPanelInset,
++                                              kSidebarWidth - kPanelInset,
++                                              kWindowHeight - 2 * kPanelInset)];
++  sidebar.boxType = NSBoxCustom;
++  sidebar.titlePosition = NSNoTitle;
++  sidebar.borderWidth = 0;
++  sidebar.contentViewMargins = NSZeroSize;
++  // A shade darker than the window in dark mode, lighter in light.
++  sidebar.fillColor = [NSColor
++        colorWithName:nil
++      dynamicProvider:^NSColor*(NSAppearance* appearance) {
++        const bool dark = [[appearance bestMatchFromAppearancesWithNames:@[
++          NSAppearanceNameAqua, NSAppearanceNameDarkAqua
++        ]] isEqualToString:NSAppearanceNameDarkAqua];
++        return dark ? [NSColor colorWithWhite:0 alpha:0.18]
++                    : [NSColor colorWithWhite:1 alpha:0.6];
++      }];
++  sidebar.wantsLayer = YES;
++  sidebar.layer.cornerRadius = kPanelRadius;
++  sidebar.layer.masksToBounds = YES;
++  sidebar.layer.borderWidth = 0.5;
++  sidebar.layer.borderColor = [NSColor colorWithWhite:0.5 alpha:0.25].CGColor;
++  sidebar.autoresizingMask = NSViewHeightSizable;
++  [content addSubview:sidebar];
++
++  _sidebar = [[NSTableView alloc] initWithFrame:NSZeroRect];
++  _sidebar.style = NSTableViewStylePlain;
++  _sidebar.headerView = nil;
++  _sidebar.rowHeight = kSidebarRowHeight;
++  _sidebar.intercellSpacing = NSMakeSize(0, 0);
++  _sidebar.backgroundColor = NSColor.clearColor;
++  _sidebar.dataSource = self;
++  _sidebar.delegate = self;
++  [_sidebar addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"pane"]];
++  NSScrollView* list = [[NSScrollView alloc]
++      initWithFrame:NSMakeRect(0, 0, NSWidth(sidebar.frame),
++                               NSHeight(sidebar.frame) - kListTop)];
++  list.drawsBackground = NO;
++  // The window's toolbar would otherwise push the rows down.
++  list.automaticallyAdjustsContentInsets = NO;
++  list.documentView = _sidebar;
++  list.autoresizingMask = NSViewHeightSizable;
++  [sidebar addSubview:list];
++
++  const CGFloat detail_width = kWindowWidth - kSidebarWidth;
++  _title = [NSTextField labelWithString:@""];
++  _title.font = [NSFont systemFontOfSize:15 weight:NSFontWeightBold];
++  _title.frame = NSMakeRect(kSidebarWidth + 98.5,
++                            kWindowHeight - kTitleBaselineFromTop - 5,
++                            detail_width - 120, 20);
++  _title.autoresizingMask = NSViewMinYMargin;
++  [content addSubview:_title];
++
++  _scroll = [[NSScrollView alloc]
++      initWithFrame:NSMakeRect(kSidebarWidth, 0, detail_width,
++                               kWindowHeight - kFormTop)];
++  _scroll.drawsBackground = NO;
++  _scroll.hasVerticalScroller = YES;
++  _scroll.autoresizingMask = NSViewHeightSizable;
++  [content addSubview:_scroll];
++}
++
++#pragma mark - Sidebar
++
++- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
++  return _panes.count;
++}
++
++- (NSView*)tableView:(NSTableView*)tableView
++    viewForTableColumn:(NSTableColumn*)tableColumn
++                   row:(NSInteger)row {
++  NSTableCellView* cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
++  NSImageView* image = [NSImageView
++      imageViewWithImage:[NSImage
++                             imageWithSystemSymbolName:_panes[row][@"symbol"]
++                              accessibilityDescription:nil]];
++  image.symbolConfiguration = [NSImageSymbolConfiguration
++      configurationWithPointSize:15
++                          weight:NSFontWeightRegular];
++  NSTextField* label = [NSTextField labelWithString:_panes[row][@"title"]];
++  label.font = [NSFont systemFontOfSize:14];
++  image.translatesAutoresizingMaskIntoConstraints = NO;
++  label.translatesAutoresizingMaskIntoConstraints = NO;
++  [cell addSubview:image];
++  [cell addSubview:label];
++  cell.imageView = image;
++  cell.textField = label;
++  [NSLayoutConstraint activateConstraints:@[
++    [image.centerXAnchor constraintEqualToAnchor:cell.leadingAnchor
++                                        constant:29.5],
++    [image.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
++    [label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor
++                                        constant:49.5],
++    [label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
++  ]];
++  return cell;
++}
++
++- (NSTableRowView*)tableView:(NSTableView*)tableView
++               rowViewForRow:(NSInteger)row {
++  return [[OpenArcSettingsRowView alloc] initWithFrame:NSZeroRect];
++}
++
++- (void)tableViewSelectionDidChange:(NSNotification*)notification {
++  [self showPane:_sidebar.selectedRow];
++}
++
++#pragma mark - Form
++
++- (CGFloat)formWidth {
++  return kWindowWidth - kSidebarWidth - 2 * kFormInset;
++}
++
++// Starts a group, under `header` if there is one, and returns it for rows.
++- (OpenArcSettingsGroup*)addGroupWithHeader:(NSString*)header {
++  // `_formY` is the bottom of the group before. Dia sets a header's middle
++  // 24.5 below it and the group 14 on; a pane that starts with a header has
++  // it 7.5 down. Groups with no header are 20 apart.
++  if (header) {
++    const CGFloat middle = _formY > 0 ? _formY + 24.5 : 7.5;
++    NSTextField* label = [NSTextField labelWithString:header];
++    label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightBold];
++    label.frame = NSMakeRect(kFormInset + kRowInset, std::round(middle - 9),
++                             [self formWidth] - 2 * kRowInset, 18);
++    [_form addSubview:label];
++    _formY = middle + 14;
++  } else if (_formY > 0) {
++    _formY += kGroupGap;
++  }
++  OpenArcSettingsGroup* group = [[OpenArcSettingsGroup alloc]
++      initWithFrame:NSMakeRect(kFormInset, _formY, [self formWidth], 0)];
++  [_form addSubview:group];
++  return group;
++}
++
++// Adds a row to `group`: `title` at its left, `control` at its right.
++- (void)addRow:(NSString*)title
++       control:(NSView*)control
++       toGroup:(OpenArcSettingsGroup*)group {
++  const CGFloat y = group.rowCount * kRowHeight;
++  NSTextField* label = [NSTextField labelWithString:title];
++  label.font = [NSFont systemFontOfSize:13];
++  label.lineBreakMode = NSLineBreakByTruncatingTail;
++  [label sizeToFit];
++  label.frame = NSMakeRect(
++      kRowInset, y + std::round((kRowHeight - NSHeight(label.frame)) / 2),
++      NSWidth(group.frame) - 2 * kRowInset - NSWidth(control.frame) - 8,
++      NSHeight(label.frame));
++  [group addSubview:label];
++  // A switch's frame has room around it that Dia's layout doesn't count.
++  const CGFloat trailing =
++      [control isKindOfClass:[NSSwitch class]] ? 0.5 : kRowInset;
++  control.frame =
++      NSMakeRect(NSWidth(group.frame) - trailing - NSWidth(control.frame),
++                 y + std::round((kRowHeight - NSHeight(control.frame)) / 2),
++                 NSWidth(control.frame), NSHeight(control.frame));
++  [group addSubview:control];
++  group.rowCount += 1;
++}
++
++- (void)finishGroup:(OpenArcSettingsGroup*)group {
++  NSRect frame = group.frame;
++  frame.size.height = group.rowCount * kRowHeight;
++  group.frame = frame;
++  _formY += NSHeight(frame);
++}
++
++- (void)showPane:(NSInteger)pane {
++  if (pane < 0 || !_profile) {
++    return;
++  }
++  _title.stringValue = _panes[pane][@"title"];
++  _form = [[OpenArcSettingsForm alloc]
++      initWithFrame:NSMakeRect(0, 0, kWindowWidth - kSidebarWidth, 0)];
++  _formY = 0;
++  NSString* title = _panes[pane][@"title"];
++  if ([title isEqualToString:@"Tabs"]) {
++    [self buildTabsPane];
++  } else if ([title isEqualToString:@"Privacy"]) {
++    [self buildPrivacyPane];
++  } else if ([title isEqualToString:@"Shortcuts"]) {
++    [self buildShortcutsPane];
++  } else {
++    [self buildAdvancedPane];
++  }
++  [_form setFrameSize:NSMakeSize(kWindowWidth - kSidebarWidth,
++                                 _formY + kGroupGap)];
++  _scroll.documentView = _form;
++}
++
++// Repaints the browser windows, for a setting their colors go by.
++- (void)refreshBrowserThemes {
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [](BrowserWindowInterface* browser) {
++        if (BrowserView* view =
++                BrowserView::GetBrowserViewForBrowser(browser)) {
++          view->GetWidget()->ThemeChanged();
++        }
++        return true;
++      });
++}
++
++- (void)buildTabsPane {
++  PrefService* prefs = _profile->GetPrefs();
++  base::WeakPtr<Profile> profile = _profile;
++  __weak OpenArcSettingsWindowController* weak_self = self;
++  OpenArcSettingsGroup* group = [self addGroupWithHeader:nil];
++  [self addRow:@"Tab layout"
++       control:[[OpenArcSettingsPopUp alloc]
++                   initWithTitles:@[ @"Top bar", @"Sidebar" ]
++                         selected:prefs->GetBoolean(prefs::kVerticalTabsEnabled)
++                                      ? 1
++                                      : 0
++                         onChange:^(NSInteger index) {
++                           if (profile) {
++                             profile->GetPrefs()->SetBoolean(
++                                 prefs::kVerticalTabsEnabled, index == 1);
++                           }
++                         }]
++       toGroup:group];
++  [self addRow:@"Extend website color into tab bar"
++       control:[[OpenArcSettingsSwitch alloc]
++                   initWithOn:prefs->GetBoolean(prefs::kOpenArcExtendPageColor)
++                     onChange:^(BOOL on) {
++                       if (profile) {
++                         profile->GetPrefs()->SetBoolean(
++                             prefs::kOpenArcExtendPageColor, on);
++                         [weak_self refreshBrowserThemes];
++                       }
++                     }]
++       toGroup:group];
++  [self finishGroup:group];
++}
++
++- (void)buildPrivacyPane {
++  base::WeakPtr<Profile> profile = _profile;
++  HostContentSettingsMap* map =
++      HostContentSettingsMapFactory::GetForProfile(_profile.get());
++  OpenArcSettingsGroup* group = [self addGroupWithHeader:@"Content blocking"];
++  [self addRow:@"Block ads and trackers"
++       control:[[OpenArcSettingsSwitch alloc]
++                   initWithOn:map->GetDefaultContentSetting(
++                                  ContentSettingsType::ADS) !=
++                              CONTENT_SETTING_ALLOW
++                     onChange:^(BOOL on) {
++                       if (profile) {
++                         HostContentSettingsMapFactory::GetForProfile(
++                             profile.get())
++                             ->SetDefaultContentSetting(
++                                 ContentSettingsType::ADS,
++                                 on ? CONTENT_SETTING_BLOCK
++                                    : CONTENT_SETTING_ALLOW);
++                       }
++                     }]
++       toGroup:group];
++  [self finishGroup:group];
++
++  // Dia's Advanced Settings button, which leads on to the browser's own
++  // settings pages.
++  NSButton* advanced = [NSButton buttonWithTitle:@"Advanced Settings"
++                                          target:self
++                                          action:@selector(openAdvanced:)];
++  advanced.bezelStyle = NSBezelStyleRounded;
++  [advanced sizeToFit];
++  advanced.frame = NSMakeRect(
++      kFormInset + [self formWidth] - NSWidth(advanced.frame), _formY + 10,
++      NSWidth(advanced.frame), NSHeight(advanced.frame));
++  [_form addSubview:advanced];
++  _formY += 10 + NSHeight(advanced.frame);
++}
++
++- (void)openAdvanced:(id)sender {
++  if (!_profile) {
++    return;
++  }
++  chrome::ShowSettingsSubPageForProfile(_profile.get(), "privacy");
++}
++
++- (void)buildShortcutsPane {
++  // Dia lists the menus' commands with their shortcuts, menu by menu.
++  for (NSMenuItem* top in NSApp.mainMenu.itemArray) {
++    NSMutableArray<NSMenuItem*>* items = [NSMutableArray array];
++    for (NSMenuItem* item in top.submenu.itemArray) {
++      if (!item.isSeparatorItem && !item.hidden && !item.hasSubmenu &&
++          item.keyEquivalent.length > 0) {
++        [items addObject:item];
++      }
++    }
++    if (items.count == 0 || top.submenu.title.length == 0 ||
++        [top.submenu.title isEqualToString:@"Apple"]) {
++      continue;
++    }
++    OpenArcSettingsGroup* group = [self addGroupWithHeader:top.submenu.title];
++    for (NSMenuItem* item in items) {
++      NSMutableString* keys = [NSMutableString string];
++      const NSEventModifierFlags flags = item.keyEquivalentModifierMask;
++      if (flags & NSEventModifierFlagControl) {
++        [keys appendString:@"⌃"];
++      }
++      if (flags & NSEventModifierFlagOption) {
++        [keys appendString:@"⌥"];
++      }
++      // A shifted letter is kept as its capital.
++      NSString* key = item.keyEquivalent;
++      if ((flags & NSEventModifierFlagShift) ||
++          (![key isEqualToString:key.lowercaseString] &&
++           [key isEqualToString:key.uppercaseString])) {
++        [keys appendString:@"⇧"];
++      }
++      if (flags & NSEventModifierFlagCommand) {
++        [keys appendString:@"⌘"];
++      }
++      if ([key isEqualToString:@"\r"]) {
++        key = @"↩";
++      } else if ([key isEqualToString:@"\t"]) {
++        key = @"⇥";
++      }
++      [keys appendString:key.uppercaseString];
++      NSTextField* shortcut = [NSTextField labelWithString:keys];
++      shortcut.font = [NSFont systemFontOfSize:13];
++      shortcut.textColor = NSColor.secondaryLabelColor;
++      [shortcut sizeToFit];
++      [self addRow:item.title control:shortcut toGroup:group];
++    }
++    [self finishGroup:group];
++  }
++}
++
++- (void)buildAdvancedPane {
++  PrefService* local_state = g_browser_process->local_state();
++  base::WeakPtr<Profile> profile = _profile;
++  OpenArcSettingsGroup* group = [self addGroupWithHeader:@"Quitting Open Arc"];
++  [self addRow:@"Warn before quitting"
++       control:[[OpenArcSettingsSwitch alloc]
++                   initWithOn:local_state->GetBoolean(
++                                  prefs::kConfirmToQuitEnabled)
++                     onChange:^(BOOL on) {
++                       g_browser_process->local_state()->SetBoolean(
++                           prefs::kConfirmToQuitEnabled, on);
++                     }]
++       toGroup:group];
++  const bool restores = SessionStartupPref::GetStartupPref(_profile.get())
++                            .ShouldRestoreLastSession();
++  [self addRow:@"When quitting…"
++       control:[[OpenArcSettingsPopUp alloc]
++                   initWithTitles:@[
++                     @"Preserve Tabs and Windows", @"Close Tabs and Windows"
++                   ]
++                         selected:restores ? 0 : 1
++                         onChange:^(NSInteger index) {
++                           if (profile) {
++                             SessionStartupPref::SetStartupPref(
++                                 profile.get(),
++                                 SessionStartupPref(
++                                     index == 0 ? SessionStartupPref::LAST
++                                                : SessionStartupPref::DEFAULT));
++                           }
++                         }]
++       toGroup:group];
++  [self finishGroup:group];
++}
++
++@end
++
++namespace open_arc {
++
++void ShowSettingsWindow(Profile* profile) {
++  static OpenArcSettingsWindowController* __strong controller = nil;
++  if (!controller) {
++    controller =
++        [[OpenArcSettingsWindowController alloc] initWithProfile:profile];
++  } else {
++    [controller setProfile:profile];
++  }
++  [controller showWindow:nil];
++  [controller.window makeKeyAndOrderFront:nil];
++  [NSApp activateIgnoringOtherApps:YES];
++}
++
++}  // namespace open_arc
+diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
+index 043c44fef6..585fe94f6d 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -34,6 +34,7 @@
+ #include "chrome/browser/ui/views/frame/top_container_view.h"
+ #include "chrome/browser/ui/views/open_arc/page_color_sampler.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
++#include "chrome/common/pref_names.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "ui/base/hit_test.h"
+ #include "ui/base/mojom/menu_source_type.mojom-shared.h"
+@@ -48,6 +49,7 @@
+ #include "chromeos/ui/base/window_properties.h"
+ #include "chromeos/ui/base/window_state_type.h"
+ #include "chromeos/ui/wm/desks/desks_helper.h"
++#include "components/prefs/pref_service.h"
+ #include "components/user_manager/user_manager.h"
+ #include "ui/aura/window.h"
+ #endif
+@@ -505,7 +507,9 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
+   }
+ 
+   // Apply BrowserWidget overrides:
+-  if (open_arc_page_color_sampler_) {
++  if (open_arc_page_color_sampler_ &&
++      browser_view_->browser()->GetProfile()->GetPrefs()->GetBoolean(
++          prefs::kOpenArcExtendPageColor)) {
+     key.open_arc_page_color = open_arc_page_color_sampler_->color();
+   }
+   key.open_arc_incognito =
+diff --git a/chrome/common/pref_names.h b/chrome/common/pref_names.h
+index fd8a20a33e..d6f320f1cb 100644
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -74,6 +74,11 @@ inline constexpr char kDownloadBubblePartialViewEnabled[] =
+ inline constexpr char kDownloadBubblePartialViewImpressions[] =
+     "download_bubble.partial_view_impressions";
+ 
++// Open Arc: whether the toolbar takes on the color at the top of the page,
++// Dia's "Extend website color into tab bar".
++inline constexpr char kOpenArcExtendPageColor[] =
++    "open_arc.extend_page_color";
++
+ // Open Arc: when the sidebar's recent downloads list was last cleared.
+ inline constexpr char kOpenArcDownloadsClearedTime[] =
+     "open_arc.downloads_cleared_time";
