@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 21:51:07 -0800
+Subject: [PATCH] Restyle tab rows after Dia 1.58
+
+Dia 1.58 made its sidebar's tab rows 38 tall and 41 apart, with titles
+a point larger; its active tab is now white at 20% over the sidebar
+with a faint rim and no glow, where it was darker than the sidebar; and
+its stand-in for a missing favicon is translucent. The first row sits
+one lower and the "+ New Tab" row two closer to the tabs. An incognito
+window's active tab takes Dia's color from the same translucent fill.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/color/open_arc_color_mixer.cc  | 21 ++++++++-----------
+ chrome/browser/ui/layout_constants.cc         |  2 +-
+ chrome/browser/ui/tab_ui_helper.cc            | 13 +++++++-----
+ .../frame/vertical_tab_strip_region_view.cc   |  9 +++++---
+ .../browser/ui/views/tabs/common/tab_view.cc  |  2 ++
+ ...nned_tab_container_view_vertical_layout.cc |  3 ++-
+ 6 files changed, 28 insertions(+), 22 deletions(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index 45cdf892c6..dbe0147b3f 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -74,12 +74,15 @@ constexpr Palette kDark = {
+     .sidebar = SkColorSetRGB(0x2B, 0x3C, 0x47),
+     .sidebar_top = SkColorSetRGB(0x2A, 0x39, 0x45),
+     .sidebar_bottom = SkColorSetRGB(0x31, 0x45, 0x51),
+-    .active_tab_glow = SkColorSetARGB(0x4C, 0x98, 0xA5, 0xB0),
++    // Dia 1.58 dropped the glow.
++    .active_tab_glow = SK_ColorTRANSPARENT,
+     .sidebar_inactive = SkColorSetRGB(0x2A, 0x36, 0x3F),
+     .sidebar_hover = SkColorSetRGB(0x37, 0x45, 0x4F),
+     .page = SkColorSetRGB(0x20, 0x27, 0x2B),
+-    .active_tab = SkColorSetRGB(0x20, 0x27, 0x2B),
+-    .tab_outline = SkColorSetRGB(0x44, 0x49, 0x4D),
++    // Dia 1.58's active tab is white at 20% over the sidebar, with a rim of
++    // white at 14% over that.
++    .active_tab = SkColorSetA(SK_ColorWHITE, 0x33),
++    .tab_outline = SkColorSetA(SK_ColorWHITE, 0x24),
+     .tab_text = SK_ColorWHITE,
+     .tab_text_inactive = SkColorSetRGB(0xD2, 0xD5, 0xD8),
+     .profile_name = SkColorSetRGB(0xBC, 0xDC, 0xEC),
+@@ -334,25 +337,19 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorTabSearchButtonCRForegroundFrameActive] = {p.new_tab_text};
+   mixer[kColorTabSearchButtonCRForegroundFrameInactive] = {p.new_tab_text};
+ 
+-  // Dia's incognito window: a navy sidebar, on which the active tab is
+-  // lighter rather than darker, around a navy page. Measured from Dia's (P3
+-  // #2C384E, #2B374E to #3B434F, #566071, #6F7786, #DFE1E4, #A0A6AF, #1F2530
+-  // and #353B45).
++  // Dia's incognito window: a navy sidebar around a navy page. Measured from
++  // Dia's (P3 #2C384E, #2B374E to #3B434F, #DFE1E4, #A0A6AF, #1F2530 and
++  // #353B45).
+   if (key.open_arc_incognito) {
+     constexpr SkColor kSidebar = SkColorSetRGB(0x29, 0x38, 0x50);
+-    constexpr SkColor kActiveTab = SkColorSetRGB(0x54, 0x60, 0x73);
+     constexpr SkColor kNewTabText = SkColorSetRGB(0x9F, 0xA6, 0xB0);
+     constexpr SkColor kPage = SkColorSetRGB(0x1D, 0x25, 0x31);
+     mixer[ui::kColorFrameActive] = {kSidebar};
+     mixer[ui::kColorFrameInactive] = {kSidebar};
+     mixer[kColorOpenArcSidebarTop] = {SkColorSetRGB(0x28, 0x37, 0x50)};
+     mixer[kColorOpenArcSidebarBottom] = {SkColorSetRGB(0x39, 0x43, 0x50)};
+-    mixer[kColorOpenArcActiveTabGlow] = {SK_ColorTRANSPARENT};
+-    mixer[kColorTabBackgroundActiveFrameActive] = {kActiveTab};
+-    mixer[kColorTabBackgroundActiveFrameInactive] = {kActiveTab};
+     mixer[kColorTabBackgroundInactiveFrameActive] = {kSidebar};
+     mixer[kColorTabBackgroundInactiveFrameInactive] = {kSidebar};
+-    mixer[kColorOpenArcTabOutline] = {SkColorSetRGB(0x6D, 0x77, 0x87)};
+     mixer[kColorOpenArcProfileName] = {SkColorSetRGB(0xDF, 0xE1, 0xE4)};
+     mixer[kColorNewTabButtonCRBackgroundFrameActive] = {kSidebar};
+     mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {kSidebar};
+diff --git a/chrome/browser/ui/layout_constants.cc b/chrome/browser/ui/layout_constants.cc
+index c790a0b35a..39dbd0e2b2 100644
+--- a/chrome/browser/ui/layout_constants.cc
++++ b/chrome/browser/ui/layout_constants.cc
+@@ -164,7 +164,7 @@ int GetLayoutConstant(LayoutConstant constant) {
+       return 10;
+     case LayoutConstant::kVerticalTabHeight:
+       // Open Arc: Dia's tab rows.
+-      return 34;
++      return 38;
+     case LayoutConstant::kVerticalTabPinnedHeight:
+       // Open Arc: Dia's pinned tiles.
+       return 41;
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index b8fdbf7abd..b9d5271462 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -47,6 +47,7 @@
+ #include "content/public/common/url_constants.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/models/image_model.h"
++#include "ui/color/color_id.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/color_utils.h"
+@@ -63,7 +64,8 @@ namespace {
+ // from the tab's active state and the window's active state. Bound into the
+ // favicon model and queried at raster time, so the globe's light/dark variant
+ // tracks both. crbug.com/544891511
+-ui::ColorId GetDefaultFaviconBackgroundColorId(
++// Open Arc: unused now that the placeholder goes by the sidebar.
++[[maybe_unused]] ui::ColorId GetDefaultFaviconBackgroundColorId(
+     base::WeakPtr<tabs::TabInterface> tab) {
+   if (!tab) {
+     return kColorTabBackgroundActiveFrameActive;
+@@ -79,7 +81,8 @@ ui::ColorId GetDefaultFaviconBackgroundColorId(
+ }
+ 
+ // Open Arc: Dia's stand-in for a page without a favicon, a plain rounded
+-// square, 14 in the 16 box, in its light or dark gray.
++// square, 14 in the 16 box: white at 15% on its dark sidebar, gray on its
++// light one.
+ class FaviconPlaceholder : public gfx::CanvasImageSource {
+  public:
+   explicit FaviconPlaceholder(bool dark)
+@@ -90,7 +93,7 @@ class FaviconPlaceholder : public gfx::CanvasImageSource {
+   void Draw(gfx::Canvas* canvas) override {
+     cc::PaintFlags flags;
+     flags.setAntiAlias(true);
+-    flags.setColor(dark_ ? SkColorSetRGB(0x43, 0x49, 0x4C)
++    flags.setColor(dark_ ? SkColorSetA(SK_ColorWHITE, 0x26)
+                          : SkColorSetRGB(0xCD, 0xD2, 0xD5));
+     gfx::RectF bounds{gfx::SizeF(size())};
+     bounds.Inset(1);
+@@ -331,8 +334,8 @@ ui::ImageModel TabUIHelper::GetFavicon() {
+               [](base::WeakPtr<tabs::TabInterface> tab,
+                  const ui::ColorProvider* provider) {
+                 return gfx::CanvasImageSource::MakeImageSkia<
+-                    FaviconPlaceholder>(color_utils::IsDark(provider->GetColor(
+-                    GetDefaultFaviconBackgroundColorId(tab))));
++                    FaviconPlaceholder>(color_utils::IsDark(
++                    provider->GetColor(ui::kColorFrameActive)));
+               },
+               tab().GetWeakPtr()),
+           gfx::Size(gfx::kFaviconSize, gfx::kFaviconSize));
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 0a51da4d9c..b81b6b1ddb 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -195,11 +195,14 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
+                                views::MaximumFlexSizeRule::kUnbounded));
++  // Open Arc: two less above, as below the tabs, puts the "+ New Tab" row
++  // where Dia's is.
+   bottom_button_container_->SetProperty(
+       views::kMarginsKey,
+       gfx::Insets::TLBR(
+           GetLayoutConstant(
+-              LayoutConstant::kVerticalTabStripCollapsedVerticalPadding),
++              LayoutConstant::kVerticalTabStripCollapsedVerticalPadding) -
++              2,
+           region_horizontal_padding, 0, region_horizontal_padding));
+ 
+   gemini_button_ =
+@@ -939,12 +942,12 @@ void VerticalTabStripRegionView::AddTabStripView(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+                                views::MaximumFlexSizeRule::kPreferred));
+-  // Open Arc: one less on top puts the first row where Dia's is.
++  // Open Arc: two less below puts the "+ New Tab" row where Dia's is.
+   const int vertical_padding = GetLayoutConstant(
+       LayoutConstant::kVerticalTabStripCollapsedVerticalPadding);
+   view->SetProperty(
+       views::kMarginsKey,
+-      gfx::Insets::TLBR(vertical_padding - 1, 0, vertical_padding, 0));
++      gfx::Insets::TLBR(vertical_padding, 0, vertical_padding - 2, 0));
+ 
+   views::View* const content_parent =
+       content_area_view_ ? content_area_view_.get() : this;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index 033fd5855b..a3871ba463 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -384,6 +384,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+   }
+ 
+   title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
++  // Open Arc: Dia's titles are a point larger.
++  title_->SetFontList(title_->font_list().DeriveWithSizeDelta(1));
+   SetProperty(views::kElementIdentifierKey, kTabElementId);
+   // Layout manager must be set after child views are created because the
+   // vertical layout stores pointers to those children.
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+index b06151d621..d5d240f87d 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc
+@@ -21,7 +21,8 @@
+ #include "ui/views/view_utils.h"
+ 
+ namespace {
+-constexpr int kTabVerticalPadding = 2;
++// Open Arc: Dia's tab rows are 41 apart.
++constexpr int kTabVerticalPadding = 3;
+ }  // namespace
+ 
+ UnpinnedTabContainerViewVerticalLayout::
