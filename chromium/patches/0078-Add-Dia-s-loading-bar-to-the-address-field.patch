@@ -1,0 +1,409 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 20:45:20 -0800
+Subject: [PATCH] Add Dia's loading bar to the address field
+
+While a page loads, the address field's shape fills, as far along as
+the page has got, with a faint tint and a glow rising from a half-point
+line along its bottom, trailing off past its end. It reaches the far
+end when the page has loaded, thinning toward where it started, and
+fades. Colors and falloffs are measured from Dia's, dark and light.
+
+The address also keeps to the page that's showing until the next one
+commits, as Dia's does, rather than switching to the pending URL's site.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../views/location_bar/location_bar_view.cc   |   6 +
+ .../ui/views/open_arc/location_breadcrumb.cc  | 232 +++++++++++++++++-
+ .../ui/views/open_arc/location_breadcrumb.h   |  35 +++
+ 3 files changed, 272 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index ef1c15b53c..1a5fc31ad2 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -1024,6 +1024,7 @@ void LocationBarView::Layout(PassKey) {
+   if (breadcrumb_->GetVisible()) {
+     breadcrumb_->SetBounds(0, 0, omnibox_view_->bounds().right(), height());
+   }
++  breadcrumb_->SetFieldWidth(width());
+   if (address_actions_ && address_actions_->GetVisible()) {
+     const int actions_width = address_actions_->GetPreferredSize().width();
+     address_actions_->SetBounds(width() - actions_width, 0, actions_width,
+@@ -1807,6 +1808,11 @@ void LocationBarView::ForwardFocusToWebUI(bool query_zps,
+ 
+ void LocationBarView::OnPaintBorder(gfx::Canvas* canvas) {
+   if (!is_popup_mode_) {
++    // Open Arc: the loading bar runs the length of the address field; the
++    // breadcrumb paints it again over its own part.
++    if (breadcrumb_) {
++      breadcrumb_->PaintLoadingBar(canvas, width(), height(), 30, 7);
++    }
+     return;  // The border is painted by our Background.
+   }
+ 
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 75ceeca034..462290e7c9 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -5,11 +5,14 @@
+ #include "chrome/browser/ui/views/open_arc/location_breadcrumb.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <cmath>
++#include <vector>
+ 
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
+ #include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+@@ -19,11 +22,14 @@
+ #include "components/url_formatter/url_formatter.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/url_constants.h"
++#include "third_party/skia/include/core/SkPath.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/font_list.h"
++#include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/scoped_canvas.h"
+ #include "ui/gfx/text_elider.h"
+ #include "ui/gfx/text_utils.h"
+@@ -44,6 +50,24 @@ constexpr char16_t kSeparator[] = u" / ";
+ constexpr char16_t kSearchLead[] = u"\u200A";
+ constexpr char16_t kSearchSeparator[] = u" \u2009\u200A/\u2009\u200A ";
+ 
++// Dia's loading bar, measured from its toolbar, in points: it fills the
++// hovered address field's shape with a faint tint and a glow that rises
++// from a half-point line along the bottom, as far along as the page has
++// loaded.
++constexpr int kLoadingFieldHeight = 30;
++constexpr float kLoadingFieldRadius = 7;
++// Dia's P3 colors #3D87B9, #60CEFA and #68DEFB, in sRGB.
++constexpr SkColor kLoadingGlow = SkColorSetRGB(0x09, 0x89, 0xBE);
++constexpr SkColor kLoadingLineStart = SkColorSetRGB(0x0E, 0xD1, 0xFF);
++constexpr SkColor kLoadingLineEnd = SkColorSetRGB(0x10, 0xE1, 0xFF);
++constexpr float kLoadingTint = 0.09f;
++constexpr float kLoadingGlowPast = 24;
++// It reaches a tenth in about 0.15s and the far end in about 0.25s, then
++// fades.
++constexpr base::TimeDelta kLoadingEase = base::Milliseconds(60);
++constexpr base::TimeDelta kLoadingFade = base::Milliseconds(300);
++constexpr base::TimeDelta kLoadingFrame = base::Milliseconds(16);
++
+ #if BUILDFLAG(IS_MAC)
+ constexpr float kFontSize = 13;
+ 
+@@ -78,6 +102,16 @@ LocationBreadcrumb::~LocationBreadcrumb() = default;
+ void LocationBreadcrumb::SetWebContents(content::WebContents* contents) {
+   if (contents != web_contents()) {
+     Observe(contents);
++    // Another tab's bar starts where its page has got to, or not at all.
++    loading_timer_.Stop();
++    loading_shown_.reset();
++    loading_done_ = false;
++    loading_opacity_ = 1;
++    if (contents && contents->IsLoading() && contents->ShouldShowLoadingUI()) {
++      loading_target_ = contents->GetLoadProgress();
++      loading_shown_ = loading_target_;
++    }
++    SchedulePaintLoadingBar();
+   }
+   Refresh();
+ }
+@@ -101,6 +135,14 @@ void LocationBreadcrumb::SetField(std::optional<SkColor> color,
+ }
+ 
+ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
++  PaintAddress(canvas);
++  // Dia's loading bar tints the address too.
++  PaintLoadingBar(canvas, field_width_, height(),
++                  field_height_ ? field_height_ : kLoadingFieldHeight,
++                  field_radius_ ? field_radius_ : kLoadingFieldRadius);
++}
++
++void LocationBreadcrumb::PaintAddress(gfx::Canvas* canvas) {
+   const ui::ColorProvider* colors = GetColorProvider();
+   canvas->DrawColor(tint_ ? tint_->background
+                           : colors->GetColor(kColorLocationBarBackground));
+@@ -199,6 +241,191 @@ void LocationBreadcrumb::OnPaint(gfx::Canvas* canvas) {
+ #endif
+ }
+ 
++void LocationBreadcrumb::SetFieldWidth(int field_width) {
++  field_width_ = field_width;
++}
++
++void LocationBreadcrumb::PaintLoadingBar(gfx::Canvas* canvas,
++                                         int field_width,
++                                         int height,
++                                         int field_height,
++                                         float radius) const {
++  if (!loading_shown_ || field_width <= 0) {
++    return;
++  }
++  const gfx::RectF field(0, (height - field_height) / 2.f, field_width,
++                         field_height);
++  const float end = field.width() * *loading_shown_;
++  auto with_alpha = [](SkColor color, float alpha) {
++    return SkColor4f::FromColor(color).withAlpha(alpha);
++  };
++
++  gfx::ScopedCanvas scoped(canvas);
++  canvas->ClipPath(SkPath::RRect(gfx::RectFToSkRect(field), radius, radius),
++                   /*do_anti_alias=*/true);
++  canvas->SaveLayerAlpha(std::round(255 * loading_opacity_));
++
++  // The tint: even along the bar, then trailing off past its end.
++  {
++    std::vector<SkColor4f> colors;
++    std::vector<SkScalar> positions;
++    colors.push_back(with_alpha(kLoadingGlow, kLoadingTint));
++    positions.push_back(0);
++    for (float past = 0; end + past < field.width(); past += 20) {
++      colors.push_back(with_alpha(
++          kLoadingGlow, kLoadingTint / std::pow(1 + past / 40, 0.6f)));
++      positions.push_back((end + past) / field.width());
++    }
++    colors.push_back(colors.back());
++    positions.push_back(1);
++    const SkPoint points[] = {{field.x(), 0}, {field.right(), 0}};
++    cc::PaintFlags flags;
++    flags.setShader(cc::PaintShader::MakeLinearGradient(
++        points, colors.data(), positions.data(), colors.size(),
++        SkTileMode::kClamp));
++    canvas->DrawRect(field, flags);
++  }
++
++  // The glow, rising from the line along the bar and dying out just past
++  // its end.
++  {
++    const gfx::RectF glow(field.x(), field.y(), end + kLoadingGlowPast,
++                          field.height());
++    canvas->SaveLayerAlpha(255, gfx::ToEnclosingRect(glow));
++    std::vector<SkColor4f> colors;
++    std::vector<SkScalar> positions;
++    for (float up :
++         {30.f, 20.f, 14.f, 9.f, 6.f, 4.f, 3.f, 2.f, 1.5f, 1.f, 0.75f, 0.5f}) {
++      // `up` points above the field's bottom, the glow is this strong over
++      // the tint, and gone by the field's top.
++      colors.push_back(with_alpha(
++          kLoadingGlow, up >= 30 ? 0 : std::min(0.81f, 0.89f / (up + 0.35f))));
++      positions.push_back(1 - up / field.height());
++    }
++    const SkPoint points[] = {{0, field.y()}, {0, field.bottom()}};
++    cc::PaintFlags flags;
++    flags.setShader(cc::PaintShader::MakeLinearGradient(
++        points, colors.data(), positions.data(), colors.size(),
++        SkTileMode::kClamp));
++    canvas->DrawRect(glow, flags);
++
++    const SkColor4f mask_colors[] = {
++        with_alpha(SK_ColorBLACK, 1),     with_alpha(SK_ColorBLACK, 1),
++        with_alpha(SK_ColorBLACK, 0.45f), with_alpha(SK_ColorBLACK, 0.26f),
++        with_alpha(SK_ColorBLACK, 0.13f), with_alpha(SK_ColorBLACK, 0.085f),
++        with_alpha(SK_ColorBLACK, 0.04f), with_alpha(SK_ColorBLACK, 0)};
++    const std::array<SkScalar, 8> mask_positions = {0,
++                                                    end / glow.width(),
++                                                    (end + 1) / glow.width(),
++                                                    (end + 2) / glow.width(),
++                                                    (end + 6) / glow.width(),
++                                                    (end + 10) / glow.width(),
++                                                    (end + 16) / glow.width(),
++                                                    1};
++    const SkPoint mask_points[] = {{glow.x(), 0}, {glow.right(), 0}};
++    cc::PaintFlags mask;
++    mask.setBlendMode(SkBlendMode::kDstIn);
++    mask.setShader(cc::PaintShader::MakeLinearGradient(
++        mask_points, mask_colors, mask_positions.data(), mask_positions.size(),
++        SkTileMode::kClamp));
++    canvas->DrawRect(glow, mask);
++    canvas->Restore();
++  }
++
++  // The line along the bottom.
++  {
++    const gfx::RectF line(field.x(), field.bottom() - 0.5f, end, 0.5f);
++    const SkColor4f colors[] = {SkColor4f::FromColor(kLoadingLineStart),
++                                SkColor4f::FromColor(kLoadingLineEnd)};
++    const SkPoint points[] = {{line.x(), 0}, {line.right(), 0}};
++    cc::PaintFlags flags;
++    flags.setShader(cc::PaintShader::MakeLinearGradient(points, colors, nullptr,
++                                                        2, SkTileMode::kClamp));
++    canvas->DrawRect(line, flags);
++  }
++
++  // Nearing the end, the bar thins out toward where it started, like a
++  // comet's tail.
++  const float tail = std::clamp((*loading_shown_ - 0.3f) / 0.7f, 0.f, 1.f);
++  if (tail > 0) {
++    const SkColor4f colors[] = {with_alpha(SK_ColorBLACK, 1 - tail),
++                                with_alpha(SK_ColorBLACK, 1 - 0.75f * tail),
++                                with_alpha(SK_ColorBLACK, 1 - 0.4f * tail),
++                                with_alpha(SK_ColorBLACK, 1)};
++    const SkScalar positions[] = {0, 0.4f, 0.7f, 0.88f};
++    const SkPoint points[] = {{field.x(), 0}, {field.right(), 0}};
++    cc::PaintFlags mask;
++    mask.setBlendMode(SkBlendMode::kDstIn);
++    mask.setShader(cc::PaintShader::MakeLinearGradient(
++        points, colors, positions, std::size(colors), SkTileMode::kClamp));
++    canvas->DrawRect(field, mask);
++  }
++  canvas->Restore();
++}
++
++void LocationBreadcrumb::DidStartLoading() {
++  content::WebContents* contents = web_contents();
++  if (!contents || !contents->ShouldShowLoadingUI()) {
++    return;
++  }
++  if (!loading_shown_ || loading_done_) {
++    loading_shown_ = 0;
++  }
++  loading_done_ = false;
++  loading_opacity_ = 1;
++  loading_target_ = contents->GetLoadProgress();
++  if (!loading_timer_.IsRunning()) {
++    loading_tick_ = base::TimeTicks::Now();
++    loading_timer_.Start(FROM_HERE, kLoadingFrame, this,
++                         &LocationBreadcrumb::StepLoadingBar);
++  }
++}
++
++void LocationBreadcrumb::DidStopLoading() {
++  if (!loading_shown_) {
++    return;
++  }
++  loading_target_ = 1;
++  loading_done_ = true;
++}
++
++void LocationBreadcrumb::LoadProgressChanged(double progress) {
++  if (loading_shown_ && !loading_done_) {
++    loading_target_ = std::max<float>(loading_target_, progress);
++  }
++}
++
++void LocationBreadcrumb::StepLoadingBar() {
++  const base::TimeTicks now = base::TimeTicks::Now();
++  const float elapsed = (now - loading_tick_).InSecondsF();
++  loading_tick_ = now;
++  if (!loading_shown_) {
++    loading_timer_.Stop();
++    return;
++  }
++  // Closes most of the gap to the target every `kLoadingEase`.
++  *loading_shown_ += (loading_target_ - *loading_shown_) *
++                     (1 - std::exp(-elapsed / kLoadingEase.InSecondsF()));
++  if (loading_done_ && *loading_shown_ > 0.99f) {
++    *loading_shown_ = 1;
++    loading_opacity_ -= elapsed / kLoadingFade.InSecondsF();
++    if (loading_opacity_ <= 0) {
++      loading_shown_.reset();
++      loading_done_ = false;
++      loading_opacity_ = 1;
++      loading_timer_.Stop();
++    }
++  }
++  SchedulePaintLoadingBar();
++}
++
++void LocationBreadcrumb::SchedulePaintLoadingBar() {
++  SchedulePaint();
++  if (parent()) {
++    parent()->SchedulePaint();
++  }
++}
++
+ void LocationBreadcrumb::PrimaryPageChanged(content::Page& page) {
+   Refresh();
+ }
+@@ -217,7 +444,10 @@ void LocationBreadcrumb::Refresh() {
+   search_terms_.clear();
+   is_new_tab_page_ = false;
+   if (content::WebContents* contents = web_contents()) {
+-    const GURL& url = contents->GetVisibleURL();
++    // Like Dia, keeps to the page that's showing while the next one loads.
++    const GURL& url = contents->GetLastCommittedURL().is_valid()
++                          ? contents->GetLastCommittedURL()
++                          : contents->GetVisibleURL();
+     const bool is_new_tab_page = url.SchemeIs(content::kChromeUIScheme) &&
+                                  url.host() == chrome::kChromeUINewTabHost;
+     is_new_tab_page_ = is_new_tab_page;
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.h b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+index 9eb0ba5659..5b03c3c7e3 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.h
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.h
+@@ -8,6 +8,8 @@
+ #include <optional>
+ #include <string>
+ 
++#include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "chrome/browser/ui/color/open_arc_page_tint.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
+@@ -45,6 +47,19 @@ class LocationBreadcrumb : public views::View,
+   // right edge, where the location bar continues it.
+   void SetField(std::optional<SkColor> color, int field_height, float radius);
+ 
++  // Paints Dia's loading bar, if the page is loading, over the address
++  // field: `field_width` wide from this view's left edge, `field_height`
++  // tall and centered in `height`, rounded by `radius`. The location bar
++  // paints the part of the field past this view with it too.
++  void PaintLoadingBar(gfx::Canvas* canvas,
++                       int field_width,
++                       int height,
++                       int field_height,
++                       float radius) const;
++
++  // The whole field's width, which the loading bar runs across.
++  void SetFieldWidth(int field_width);
++
+   // Whether to cover the idle omnibox: with "site / title", or with nothing
+   // on the new tab page, whose own search box stands in for it, as in Dia.
+   bool ShouldShow() const { return !site_.empty() || is_new_tab_page_; }
+@@ -56,8 +71,17 @@ class LocationBreadcrumb : public views::View,
+   // content::WebContentsObserver:
+   void PrimaryPageChanged(content::Page& page) override;
+   void TitleWasSet(content::NavigationEntry* entry) override;
++  void DidStartLoading() override;
++  void DidStopLoading() override;
++  void LoadProgressChanged(double progress) override;
++
++  // Steps the loading bar toward the page's progress, and once the page has
++  // loaded, fades it out.
++  void StepLoadingBar();
++  void SchedulePaintLoadingBar();
+ 
+   void Refresh();
++  void PaintAddress(gfx::Canvas* canvas);
+ 
+   // Dimmed text before the site: "http://" on a page not served securely.
+   std::u16string lead_;
+@@ -76,6 +100,17 @@ class LocationBreadcrumb : public views::View,
+   std::optional<SkColor> field_color_;
+   int field_height_ = 0;
+   float field_radius_ = 0;
++  int field_width_ = 0;
++
++  // The loading bar: how far along it's drawn and where it's headed, both
++  // 0 to 1, and its opacity, which falls from 1 once the page has loaded.
++  // Hidden when `loading_shown_` is unset.
++  std::optional<float> loading_shown_;
++  float loading_target_ = 0;
++  float loading_opacity_ = 1;
++  bool loading_done_ = false;
++  base::TimeTicks loading_tick_;
++  base::RepeatingTimer loading_timer_;
+ };
+ 
+ }  // namespace open_arc
