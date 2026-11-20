@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:52:53 -0800
+Subject: [PATCH] Drop the site's name from tab titles where Dia does
+
+Dia shows "Tab (interface)" for Wikipedia's "Tab (interface) -
+Wikipedia", and likewise drops " | Hacker News", " - YouTube" and
+" - Google Search". It is a short list rather than a rule: GitHub, npm,
+IMDb, Wiktionary, Apple, DuckDuckGo, Stack Overflow and MDN titles are
+shown whole, as are local pages whatever their separator or metadata.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/ui/tab_ui_helper.cc | 36 +++++++++++++++++++++++++++++-
+ 1 file changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index 9996224f04..43385da6a1 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/tab_ui_helper.h"
+ 
++#include <string_view>
+ #include <optional>
+ #include <utility>
+ 
+@@ -219,6 +220,38 @@ void TabUIHelper::ApplyCustomIcon(const std::string& spec) {
+   tab_ui_change_callbacks_.Notify();
+ }
+ 
++namespace {
++
++// Open Arc: Dia drops the site's name from the end of a tab's title, for a
++// handful of sites. Seen in Dia 1.58: Wikipedia, Hacker News, YouTube and
++// Google Search lose theirs; GitHub, npm, IMDb, Wiktionary, Apple,
++// DuckDuckGo, Stack Overflow and MDN keep theirs.
++std::u16string OpenArcTrimSiteName(const std::u16string& title,
++                                   const GURL& url) {
++  struct Site {
++    std::string_view domain;
++    std::u16string_view suffix;
++  };
++  static constexpr Site kSites[] = {
++      {"wikipedia.org", u" - Wikipedia"},
++      {"news.ycombinator.com", u" | Hacker News"},
++      {"youtube.com", u" - YouTube"},
++      {"google.com", u" - Google Search"},
++  };
++  if (!url.SchemeIsHTTPOrHTTPS()) {
++    return title;
++  }
++  for (const Site& site : kSites) {
++    if (url.DomainIs(site.domain) && title.size() > site.suffix.size() &&
++        title.ends_with(site.suffix)) {
++      return title.substr(0, title.size() - site.suffix.size());
++    }
++  }
++  return title;
++}
++
++}  // namespace
++
+ std::u16string TabUIHelper::GetTitle() const {
+   if (!custom_title_.empty()) {
+     return custom_title_;
+@@ -229,7 +262,8 @@ std::u16string TabUIHelper::GetTitle() const {
+ 
+   const std::u16string& contents_title = web_contents()->GetTitle();
+   if (!contents_title.empty()) {
+-    return contents_title;
++    return OpenArcTrimSiteName(contents_title,
++                               web_contents()->GetLastCommittedURL());
+   }
+ 
+ #if BUILDFLAG(IS_MAC)
