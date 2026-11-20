@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:16:29 -0800
+Subject: [PATCH] Word the camera and notification prompts as Dia does
+
+Dia asks to "access your camera", under a camera rather than a video
+symbol, and its question wraps a little later than ours did, so that
+"to send" stays on the notification prompt's first line.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd                     | 4 ++--
+ chrome/browser/ui/views/open_arc/permission_popover.cc | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 680616f2c6..888d65689a 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10719,10 +10719,10 @@ Keep your key file in a safe place. You will need it to create new versions of y
+         Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to send you notifications?
+       </message>
+       <message name="IDS_OPEN_ARC_PERMISSION_CAMERA" desc="Question in the permission popover when a site asks to use the camera.">
+-        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to use your camera?
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your camera?
+       </message>
+       <message name="IDS_OPEN_ARC_PERMISSION_MICROPHONE" desc="Question in the permission popover when a site asks to use the microphone.">
+-        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to use your microphone?
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your microphone?
+       </message>
+       <message name="IDS_OPEN_ARC_PERMISSION_BLOCK" desc="Button in the permission popover that refuses the site's request for good.">
+         Block
+diff --git a/chrome/browser/ui/views/open_arc/permission_popover.cc b/chrome/browser/ui/views/open_arc/permission_popover.cc
+index c0c0603712..bcc52ad9d1 100644
+--- a/chrome/browser/ui/views/open_arc/permission_popover.cc
++++ b/chrome/browser/ui/views/open_arc/permission_popover.cc
+@@ -63,7 +63,7 @@ constexpr float kBadgeSymbolSize = 14.5f;
+ // The question: 13.8pt, from 51 in, its lines 17 apart and the first's
+ // baseline 24 down. The buttons' labels are 13.6pt bold.
+ constexpr int kTextLeft = 51;
+-constexpr int kTextRight = 24;
++constexpr int kTextRight = 19;
+ constexpr float kTextSize = 13.8f;
+ constexpr float kButtonTextSize = 13.6f;
+ constexpr float kFirstBaseline = 24;
+@@ -138,7 +138,7 @@ std::optional<Ask> AskFor(permissions::RequestType type) {
+     case permissions::RequestType::kNotifications:
+       return Ask{IDS_OPEN_ARC_PERMISSION_NOTIFICATIONS, "bell.fill"};
+     case permissions::RequestType::kCameraStream:
+-      return Ask{IDS_OPEN_ARC_PERMISSION_CAMERA, "video.fill"};
++      return Ask{IDS_OPEN_ARC_PERMISSION_CAMERA, "camera.fill"};
+     case permissions::RequestType::kMicStream:
+       return Ask{IDS_OPEN_ARC_PERMISSION_MICROPHONE, "mic.fill"};
+     default:
