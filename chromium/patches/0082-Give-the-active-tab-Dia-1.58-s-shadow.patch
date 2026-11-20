@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 21:54:28 -0800
+Subject: [PATCH] Give the active tab Dia 1.58's shadow
+
+Where Dia's active tab glowed, it now casts a faint shadow: its shape in
+black at 12%, blurred by 2 and a point lower, around the row and not
+under its translucent fill. The stand-in for a missing favicon is black
+at 14% on the light sidebar, as Dia's is. Both match Dia's pixels to a
+couple of levels, dark and light.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/color/open_arc_color_mixer.cc  |  7 +++---
+ chrome/browser/ui/tab_ui_helper.cc            |  6 ++---
+ .../common/unpinned_tab_container_view.cc     | 23 +++++++++++++------
+ 3 files changed, 22 insertions(+), 14 deletions(-)
+
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index dbe0147b3f..e3d3f6e6f2 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -74,8 +74,8 @@ constexpr Palette kDark = {
+     .sidebar = SkColorSetRGB(0x2B, 0x3C, 0x47),
+     .sidebar_top = SkColorSetRGB(0x2A, 0x39, 0x45),
+     .sidebar_bottom = SkColorSetRGB(0x31, 0x45, 0x51),
+-    // Dia 1.58 dropped the glow.
+-    .active_tab_glow = SK_ColorTRANSPARENT,
++    // Dia 1.58 dropped the glow for a faint shadow.
++    .active_tab_glow = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .sidebar_inactive = SkColorSetRGB(0x2A, 0x36, 0x3F),
+     .sidebar_hover = SkColorSetRGB(0x37, 0x45, 0x4F),
+     .page = SkColorSetRGB(0x20, 0x27, 0x2B),
+@@ -127,8 +127,7 @@ constexpr Palette kLight = {
+     .sidebar = SkColorSetRGB(0xCE, 0xDE, 0xEA),
+     .sidebar_top = SkColorSetRGB(0xC4, 0xD5, 0xE6),
+     .sidebar_bottom = SkColorSetRGB(0xDB, 0xE5, 0xEE),
+-    // In light mode it's a faint shadow instead.
+-    .active_tab_glow = SkColorSetA(SK_ColorBLACK, 0x1E),
++    .active_tab_glow = SkColorSetA(SK_ColorBLACK, 0x1F),
+     .sidebar_inactive = SkColorSetRGB(0xD6, 0xE2, 0xED),
+     .sidebar_hover = SkColorSetRGB(0xCF, 0xD8, 0xDE),
+     .page = SkColorSetRGB(0xF7, 0xF9, 0xFA),
+diff --git a/chrome/browser/ui/tab_ui_helper.cc b/chrome/browser/ui/tab_ui_helper.cc
+index b9d5271462..9996224f04 100644
+--- a/chrome/browser/ui/tab_ui_helper.cc
++++ b/chrome/browser/ui/tab_ui_helper.cc
+@@ -81,8 +81,8 @@ namespace {
+ }
+ 
+ // Open Arc: Dia's stand-in for a page without a favicon, a plain rounded
+-// square, 14 in the 16 box: white at 15% on its dark sidebar, gray on its
+-// light one.
++// square, 14 in the 16 box: white at 15% on its dark sidebar, black at 14%
++// on its light one.
+ class FaviconPlaceholder : public gfx::CanvasImageSource {
+  public:
+   explicit FaviconPlaceholder(bool dark)
+@@ -94,7 +94,7 @@ class FaviconPlaceholder : public gfx::CanvasImageSource {
+     cc::PaintFlags flags;
+     flags.setAntiAlias(true);
+     flags.setColor(dark_ ? SkColorSetA(SK_ColorWHITE, 0x26)
+-                         : SkColorSetRGB(0xCD, 0xD2, 0xD5));
++                         : SkColorSetA(SK_ColorBLACK, 0x24));
+     gfx::RectF bounds{gfx::SizeF(size())};
+     bounds.Inset(1);
+     canvas->DrawRoundRect(bounds, 2.5f, flags);
+diff --git a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+index a70b5b635a..957fde5418 100644
+--- a/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.cc
+@@ -22,12 +22,15 @@
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.h"
+ #include "components/tabs/public/tab_group.h"
+ #include "content/public/browser/navigation_controller.h"
++#include "third_party/skia/include/core/SkClipOp.h"
++#include "third_party/skia/include/core/SkRRect.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/color/color_provider.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/geometry/rect_conversions.h"
+ #include "ui/gfx/geometry/rect_f.h"
++#include "ui/gfx/geometry/skia_conversions.h"
+ #include "ui/gfx/scoped_canvas.h"
+ #include "ui/views/controls/scroll_view.h"
+ #include "ui/views/layout/layout_types.h"
+@@ -104,10 +107,11 @@ CreateUnpinnedTabContainerViewLayout(TabStripOrientation orientation) {
+ 
+ namespace {
+ 
+-// Dia's glow around the active tab is the tab's shape blurred much more
+-// vertically than horizontally, measured from its window.
+-constexpr float kActiveTabGlowSigmaX = 3.0f;
+-constexpr float kActiveTabGlowSigmaY = 14.5f;
++// Dia 1.58's shadow around the active tab is the tab's shape blurred by 2,
++// one point lower, measured from its window.
++constexpr float kActiveTabGlowSigmaX = 2.0f;
++constexpr float kActiveTabGlowSigmaY = 2.0f;
++constexpr float kActiveTabShadowOffset = 1.0f;
+ 
+ const TabView* FindActiveTab(const views::View* view) {
+   for (const views::View* child : view->children()) {
+@@ -550,7 +554,12 @@ void UnpinnedTabContainerView::PaintActiveTabGlow(const views::View* target,
+   flags.setColor(color);
+   flags.setImageFilter(sk_make_sp<cc::BlurPaintFilter>(
+       kActiveTabGlowSigmaX, kActiveTabGlowSigmaY, SkTileMode::kDecal, nullptr));
+-  canvas->DrawRoundRect(
+-      bounds, GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius),
+-      flags);
++  // The shadow falls around the row, not under its translucent fill.
++  const int radius =
++      GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius);
++  canvas->sk_canvas()->clipRRect(
++      SkRRect::MakeRectXY(gfx::RectFToSkRect(bounds), radius, radius),
++      SkClipOp::kDifference, /*doAntiAlias=*/true);
++  bounds.Offset(0, kActiveTabShadowOffset);
++  canvas->DrawRoundRect(bounds, radius, flags);
+ }
