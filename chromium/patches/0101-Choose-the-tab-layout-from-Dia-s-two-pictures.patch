@@ -1,0 +1,318 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:14:04 -0800
+Subject: [PATCH] Choose the tab layout from Dia's two pictures
+
+The settings window's Tab layout row shows Dia's pair of small windows,
+tabs along the top or down the side, the chosen one ringed and its name
+in bold, in place of a pop-up; clicking one switches the layout. The
+pane list's symbols are dimmer than its names, and its selection in
+dark mode is the blue measured from Dia's.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/cocoa/open_arc_settings_window.mm      | 233 ++++++++++++++++--
+ 1 file changed, 213 insertions(+), 20 deletions(-)
+
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.mm b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+index f96f3a0044..afb60c7537 100644
+--- a/chrome/browser/ui/cocoa/open_arc_settings_window.mm
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+@@ -53,13 +53,13 @@ bool IsDarkAppearance(NSAppearance* appearance) {
+ }
+ 
+ // Dia's selection in the pane list: its own blue, not the accent color.
+-// Its values are Display P3's (#0078FC in light mode).
++// Its values are Display P3's (#0E8AFF in dark mode, #0078FC in light).
+ NSColor* SelectionColor() {
+   return [NSColor colorWithName:nil
+                 dynamicProvider:^NSColor*(NSAppearance* appearance) {
+                   return IsDarkAppearance(appearance)
+-                             ? [NSColor colorWithDisplayP3Red:0.04
+-                                                        green:0.52
++                             ? [NSColor colorWithDisplayP3Red:0.055
++                                                        green:0.541
+                                                          blue:1
+                                                         alpha:1]
+                              : [NSColor colorWithDisplayP3Red:0
+@@ -162,13 +162,182 @@ - (void)clicked:(id)sender {
+ }
+ @end
+ 
++// One of the Tab layout pictures: a small window with its tabs along the top
++// or down the side, drawn after Dia's.
++@interface OpenArcTabLayoutPicture : NSView
++@property(nonatomic) BOOL sidebar;
++@end
++
++@implementation OpenArcTabLayoutPicture
++@synthesize sidebar = _sidebar;
++- (BOOL)isFlipped {
++  return YES;
++}
++- (void)drawRect:(NSRect)dirtyRect {
++  const NSRect bounds = self.bounds;
++  [[NSBezierPath bezierPathWithRoundedRect:bounds xRadius:6 yRadius:6] addClip];
++  // The desktop behind the window, showing at its top and left.
++  [[[NSGradient alloc] initWithStartingColor:[NSColor colorWithSRGBRed:0.11
++                                                                 green:0.28
++                                                                  blue:0.82
++                                                                 alpha:1]
++                                 endingColor:[NSColor colorWithSRGBRed:0.24
++                                                                 green:0.52
++                                                                  blue:0.9
++                                                                 alpha:1]]
++      drawInRect:bounds
++           angle:0];
++  NSColor* chrome = [NSColor colorWithSRGBRed:0.85
++                                        green:0.88
++                                         blue:0.92
++                                        alpha:1];
++  NSColor* line = [NSColor colorWithWhite:0.86 alpha:1];
++  [chrome setFill];
++  [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(4, 4, 80, 60)
++                                   xRadius:5
++                                   yRadius:5] fill];
++  NSArray<NSColor*>* lights = @[
++    [NSColor colorWithSRGBRed:0.93 green:0.42 blue:0.37 alpha:1],
++    [NSColor colorWithSRGBRed:0.96 green:0.75 blue:0.31 alpha:1],
++    [NSColor colorWithSRGBRed:0.38 green:0.77 blue:0.33 alpha:1]
++  ];
++  for (NSUInteger i = 0; i < lights.count; ++i) {
++    [lights[i] setFill];
++    [[NSBezierPath
++        bezierPathWithOvalInRect:NSMakeRect(9.5 + 5 * i, 9.5, 3.2, 3.2)] fill];
++  }
++  auto dot = ^(CGFloat x, CGFloat y, NSColor* color) {
++    [color setFill];
++    [[NSBezierPath
++        bezierPathWithOvalInRect:NSMakeRect(x - 1.8, y - 1.8, 3.6, 3.6)] fill];
++  };
++  auto bar = ^(CGFloat x, CGFloat y, CGFloat width) {
++    [line setFill];
++    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x, y - 0.9, width, 1.8)
++                                     xRadius:0.9
++                                     yRadius:0.9] fill];
++  };
++  [NSColor.whiteColor setFill];
++  if (self.sidebar) {
++    // The page, and the selected tab's row in the sidebar.
++    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(44, 12, 40, 60)
++                                     xRadius:4
++                                     yRadius:4] fill];
++    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(7, 20, 37 - 7, 8.5)
++                                     xRadius:3.5
++                                     yRadius:3.5] fill];
++    dot(11, 24.2, NSColor.blackColor);
++    bar(15, 24.2, 20);
++    dot(11, 34.5, [NSColor colorWithWhite:0.8 alpha:1]);
++    bar(15, 34.5, 20);
++    dot(11, 42.5, [NSColor colorWithWhite:0.8 alpha:1]);
++    bar(15, 42.5, 20);
++  } else {
++    // The page, with the selected tab atop it.
++    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6.5, 15, 80, 60)
++                                     xRadius:3
++                                     yRadius:3] fill];
++    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(31, 6.5, 60, 14)
++                                     xRadius:3
++                                     yRadius:3] fill];
++    dot(37.5, 11, NSColor.blackColor);
++    bar(41.5, 11, 18);
++  }
++}
++@end
++
++// Dia's Tab layout choice: the two pictures side by side, the chosen one
++// ringed in the accent color, each named below.
++@interface OpenArcTabLayoutPicker : NSView
++@property(nonatomic) NSInteger selected;
++@property(nonatomic, copy) void (^onChange)(NSInteger index);
++@end
++
++@implementation OpenArcTabLayoutPicker {
++  NSArray<OpenArcTabLayoutPicture*>* __strong _pictures;
++  NSArray<NSTextField*>* __strong _labels;
++}
++@synthesize selected = _selected;
++@synthesize onChange = _onChange;
++// The pictures are 68 by 43 and 24 apart; the ring stands 1 off the picture
++// and is 3 thick; the names' middles are 17 below the pictures.
++- (instancetype)initWithSelected:(NSInteger)selected
++                        onChange:(void (^)(NSInteger))onChange {
++  if ((self = [super initWithFrame:NSMakeRect(0, 0, 168, 71)])) {
++    NSMutableArray* pictures = [NSMutableArray array];
++    NSMutableArray* labels = [NSMutableArray array];
++    NSArray<NSString*>* names = @[ @"Top bar", @"Sidebar" ];
++    for (NSInteger i = 0; i < 2; ++i) {
++      OpenArcTabLayoutPicture* picture = [[OpenArcTabLayoutPicture alloc]
++          initWithFrame:NSMakeRect(4 + i * 92, 4, 68, 43)];
++      picture.sidebar = i == 1;
++      [self addSubview:picture];
++      [pictures addObject:picture];
++      NSTextField* label = [NSTextField labelWithString:names[i]];
++      label.alignment = NSTextAlignmentCenter;
++      label.frame = NSMakeRect(i * 92 - 8, 56, 92, 15);
++      [self addSubview:label];
++      [labels addObject:label];
++    }
++    _pictures = pictures;
++    _labels = labels;
++    self.onChange = onChange;
++    self.selected = selected;
++  }
++  return self;
++}
++- (BOOL)isFlipped {
++  return YES;
++}
++- (void)setSelected:(NSInteger)selected {
++  _selected = selected;
++  for (NSInteger i = 0; i < 2; ++i) {
++    const BOOL chosen = i == selected;
++    _labels[i].font = [NSFont
++        systemFontOfSize:11
++                  weight:chosen ? NSFontWeightBold : NSFontWeightRegular];
++    _labels[i].textColor =
++        chosen ? NSColor.labelColor : NSColor.secondaryLabelColor;
++  }
++  self.needsDisplay = YES;
++}
++- (void)drawRect:(NSRect)dirtyRect {
++  NSBezierPath* ring = [NSBezierPath
++      bezierPathWithRoundedRect:NSInsetRect(_pictures[self.selected].frame,
++                                            -2.5, -2.5)
++                        xRadius:8.5
++                        yRadius:8.5];
++  ring.lineWidth = 3;
++  [[NSColor controlAccentColor] setStroke];
++  [ring stroke];
++}
++- (void)mouseDown:(NSEvent*)event {
++  const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
++  const NSInteger index = point.x < 84 ? 0 : 1;
++  if (index != self.selected) {
++    self.selected = index;
++    if (self.onChange) {
++      self.onChange(index);
++    }
++  }
++}
++@end
++
+ // A group of the form: a rounded box of rows parted by hairlines.
+ @interface OpenArcSettingsGroup : NSView
+ @property(nonatomic) NSInteger rowCount;
++// How much taller than the rest the first row is.
++@property(nonatomic) CGFloat firstRowExtra;
++// Where `row` starts, down from the group's top.
++- (CGFloat)topOfRow:(NSInteger)row;
+ @end
+ 
+ @implementation OpenArcSettingsGroup
+ @synthesize rowCount = _rowCount;
++@synthesize firstRowExtra = _firstRowExtra;
++- (CGFloat)topOfRow:(NSInteger)row {
++  return row * kRowHeight + (row > 0 ? self.firstRowExtra : 0);
++}
+ - (BOOL)isFlipped {
+   return YES;
+ }
+@@ -179,12 +348,32 @@ - (void)drawRect:(NSRect)dirtyRect {
+                                    yRadius:kGroupRadius] fill];
+   [[NSColor separatorColor] setFill];
+   for (NSInteger row = 1; row < self.rowCount; ++row) {
+-    NSRectFill(NSMakeRect(kRowInset, std::floor(row * kRowHeight),
++    NSRectFill(NSMakeRect(kRowInset, std::floor([self topOfRow:row]),
+                           NSWidth(self.bounds) - 2 * kRowInset, 0.5));
+   }
+ }
+ @end
+ 
++// A pane's cell in the list. Dia's symbols are dimmer than the names, and
++// white on the selection.
++@interface OpenArcSettingsPaneCell : NSTableCellView
++@end
++
++@implementation OpenArcSettingsPaneCell
++- (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle {
++  [super setBackgroundStyle:backgroundStyle];
++  self.imageView.contentTintColor =
++      backgroundStyle == NSBackgroundStyleEmphasized
++          ? NSColor.whiteColor
++          : [NSColor colorWithName:nil
++                   dynamicProvider:^NSColor*(NSAppearance* appearance) {
++                     return IsDarkAppearance(appearance)
++                                ? [NSColor colorWithWhite:0.79 alpha:1]
++                                : [NSColor colorWithWhite:0.55 alpha:1];
++                   }];
++}
++@end
++
+ // A row of the pane list. Dia's selection is a pill in its own blue,
+ // 9.5 in from the panel's sides.
+ @interface OpenArcSettingsRowView : NSTableRowView
+@@ -381,7 +570,8 @@ - (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
+ - (NSView*)tableView:(NSTableView*)tableView
+     viewForTableColumn:(NSTableColumn*)tableColumn
+                    row:(NSInteger)row {
+-  NSTableCellView* cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
++  NSTableCellView* cell =
++      [[OpenArcSettingsPaneCell alloc] initWithFrame:NSZeroRect];
+   NSImageView* image = [NSImageView
+       imageViewWithImage:[NSImage
+                              imageWithSystemSymbolName:_panes[row][@"symbol"]
+@@ -507,7 +697,7 @@ - (OpenArcSettingsGroup*)addGroupWithHeader:(NSString*)header {
+ - (void)addRow:(NSString*)title
+        control:(NSView*)control
+        toGroup:(OpenArcSettingsGroup*)group {
+-  const CGFloat y = group.rowCount * kRowHeight;
++  const CGFloat y = [group topOfRow:group.rowCount];
+   NSTextField* label = [NSTextField labelWithString:title];
+   label.font = [NSFont systemFontOfSize:13];
+   label.lineBreakMode = NSLineBreakByTruncatingTail;
+@@ -530,7 +720,7 @@ - (void)addRow:(NSString*)title
+ 
+ - (void)finishGroup:(OpenArcSettingsGroup*)group {
+   NSRect frame = group.frame;
+-  frame.size.height = group.rowCount * kRowHeight;
++  frame.size.height = [group topOfRow:group.rowCount];
+   group.frame = frame;
+   _formY += NSHeight(frame);
+ }
+@@ -577,19 +767,22 @@ - (void)buildTabsPane {
+   base::WeakPtr<Profile> profile = _profile;
+   __weak OpenArcSettingsWindowController* weak_self = self;
+   OpenArcSettingsGroup* group = [self addGroupWithHeader:nil];
+-  [self addRow:@"Tab layout"
+-       control:[[OpenArcSettingsPopUp alloc]
+-                   initWithTitles:@[ @"Top bar", @"Sidebar" ]
+-                         selected:prefs->GetBoolean(prefs::kVerticalTabsEnabled)
+-                                      ? 1
+-                                      : 0
+-                         onChange:^(NSInteger index) {
+-                           if (profile) {
+-                             profile->GetPrefs()->SetBoolean(
+-                                 prefs::kVerticalTabsEnabled, index == 1);
+-                           }
+-                         }]
+-       toGroup:group];
++  // Dia's first row is 80.5 tall, for the pictures; its label sits where a
++  // row's would.
++  group.firstRowExtra = 80.5 - kRowHeight;
++  OpenArcTabLayoutPicker* picker = [[OpenArcTabLayoutPicker alloc]
++      initWithSelected:prefs->GetBoolean(prefs::kVerticalTabsEnabled) ? 1 : 0
++              onChange:^(NSInteger index) {
++                if (profile) {
++                  profile->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
++                                                  index == 1);
++                }
++              }];
++  [self addRow:@"Tab layout" control:picker toGroup:group];
++  // The pictures start 11.5 down the row, their ring 9.5 from its end.
++  [picker setFrameOrigin:NSMakePoint(
++                             NSWidth(group.frame) - 9.5 - NSWidth(picker.frame),
++                             7.5)];
+   [self addRow:@"Extend website color into tab bar"
+        control:[[OpenArcSettingsSwitch alloc]
+                    initWithOn:prefs->GetBoolean(prefs::kOpenArcExtendPageColor)
