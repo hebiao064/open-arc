@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:32:19 -0800
+Subject: [PATCH] Follow Dia 1.58's tab group menu
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dia 1.58's group menu leads with the colors, then Rename… and Add Icon…,
+then Pin; it gains New Group, which opens a new tab in a group of its
+own; and its items have no symbols, which makes it 239 wide. Ours now
+matches, but for Chat With, which is Dia's AI.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  3 ++
+ .../views/open_arc/tab_group_color_row_mac.mm |  9 +++---
+ .../ui/views/open_arc/tab_group_menu.cc       | 31 ++++++++++---------
+ 3 files changed, 25 insertions(+), 18 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 888d65689a..e588ca49cf 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10901,6 +10901,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_GROUP_NEW_TAB" desc="In Title Case: The tab group context menu item that opens a new tab in the group.">
+         New Tab in Group
+       </message>
++      <message name="IDS_OPEN_ARC_GROUP_NEW_GROUP" desc="In Title Case: The tab group context menu item that opens a new tab in a new group.">
++        New Group
++      </message>
+       <message name="IDS_OPEN_ARC_GROUP_SEPARATE" desc="In Title Case: The tab group context menu item that ungroups the group's tabs.">
+         Separate Tabs
+       </message>
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm b/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm
+index 307c46be2b..ea1e7a1ec1 100644
+--- a/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm
++++ b/chrome/browser/ui/views/open_arc/tab_group_color_row_mac.mm
+@@ -32,10 +32,11 @@
+     {tab_groups::TabGroupColorId::kOrange, SkColorSetRGB(0xC9, 0x51, 0x25)},
+ });
+ 
+-// Dia's row: swatches 18 across, 27 apart, starting where item titles start.
+-constexpr CGFloat kRowWidth = 261;
+-constexpr CGFloat kRowHeight = 36;
+-constexpr CGFloat kFirstLeft = 39;
++// Dia 1.58's row, atop a menu 239 wide: swatches 18 across, 27 apart,
++// starting where item titles start.
++constexpr CGFloat kRowWidth = 239;
++constexpr CGFloat kRowHeight = 28;
++constexpr CGFloat kFirstLeft = 16;
+ constexpr CGFloat kPitch = 27;
+ constexpr CGFloat kDiameter = 18;
+ // The ring around the picked swatch.
+diff --git a/chrome/browser/ui/views/open_arc/tab_group_menu.cc b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+index 9259bdc120..7495087265 100644
+--- a/chrome/browser/ui/views/open_arc/tab_group_menu.cc
++++ b/chrome/browser/ui/views/open_arc/tab_group_menu.cc
+@@ -72,6 +72,7 @@ enum Command {
+   kClose,
+   kColors,
+   kNewProfile,
++  kNewGroup,
+   // Other windows follow, in the order the submenu lists them.
+   kFirstWindow = 1000,
+   // Then profiles, in the order the profile menu lists them.
+@@ -114,15 +115,11 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     const SkColor icon_color = MenusAreDark()
+                                    ? SkColorSetA(SK_ColorWHITE, 0xD9)
+                                    : SkColorSetA(SK_ColorBLACK, 0xD9);
++    // Dia 1.58's items have no symbols before them.
+     auto add = [&](int command, int string_id, const char* symbol) {
+       model_.AddItemWithStringId(command, string_id);
+-      model_.SetIcon(model_.GetIndexOfCommandId(command).value(),
+-                     ui::ImageModel::FromImageSkia(
+-                         SymbolImage(symbol, kIconSize, icon_color)));
+     };
+-    add(kPin, IDS_OPEN_ARC_GROUP_PIN, "pin");
+-    model_.AddSeparator(ui::NORMAL_SEPARATOR);
+-    // Drawn as Dia's color swatches.
++    // Dia 1.58's order: the colors first, drawn as its swatches.
+     model_.AddItem(kColors, std::u16string());
+     InstallGroupColorRow(
+         &model_, model_.GetIndexOfCommandId(kColors).value(),
+@@ -131,9 +128,12 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     add(kRename, IDS_OPEN_ARC_RENAME_TAB_MAC, "pencil");
+     add(kAddIcon, IDS_OPEN_ARC_GROUP_ADD_ICON, "photo");
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
++    add(kPin, IDS_OPEN_ARC_GROUP_PIN, "pin");
++    model_.AddSeparator(ui::NORMAL_SEPARATOR);
+     add(kNewTab, IDS_OPEN_ARC_GROUP_NEW_TAB, "plus.square");
+     model_.SetForceShowAcceleratorForItemAt(
+         model_.GetIndexOfCommandId(kNewTab).value(), true);
++    add(kNewGroup, IDS_OPEN_ARC_GROUP_NEW_GROUP, "plus.rectangle.on.rectangle");
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+     add(kSeparate, IDS_OPEN_ARC_GROUP_SEPARATE, "rectangle.split.2x1");
+     add(kDuplicate, IDS_OPEN_ARC_DUPLICATE_MAC, "plus.square.on.square");
+@@ -156,10 +156,8 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+       windows_.AddSeparator(ui::NORMAL_SEPARATOR);
+     }
+     windows_.AddItemWithStringId(kNewWindow, IDS_NEW_WINDOW_MAC);
+-    model_.AddSubMenuWithStringIdAndIcon(
+-        0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC, &windows_,
+-        ui::ImageModel::FromImageSkia(
+-            SymbolImage("macwindow", kIconSize, icon_color)));
++    model_.AddSubMenuWithStringId(0, IDS_OPEN_ARC_MOVE_TO_WINDOW_MAC,
++                                  &windows_);
+ 
+     const base::FilePath current =
+         browser->GetProfile()->GetOriginalProfile()->GetPath();
+@@ -191,10 +189,8 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+     profiles_.SetIcon(profiles_.GetIndexOfCommandId(kNewProfile).value(),
+                       ui::ImageModel::FromImageSkia(
+                           SymbolImage("plus", kIconSize, icon_color)));
+-    model_.AddSubMenuWithStringIdAndIcon(
+-        0, IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC, &profiles_,
+-        ui::ImageModel::FromImageSkia(
+-            SymbolImage("person", kIconSize, icon_color)));
++    model_.AddSubMenuWithStringId(0, IDS_OPEN_ARC_MOVE_TO_PROFILE_MAC,
++                                  &profiles_);
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+     add(kCopyLinks, IDS_OPEN_ARC_GROUP_COPY_LINKS, "link");
+     model_.AddSeparator(ui::NORMAL_SEPARATOR);
+@@ -288,6 +284,13 @@ class TabGroupMenu : public ui::SimpleMenuModel::Delegate {
+         model->delegate()->AddTabAt(GURL(), Group()->ListTabs().end(), true,
+                                     group_);
+         break;
++      case kNewGroup: {
++        // A new tab after this group, in a group of its own.
++        const int index = Group()->ListTabs().end();
++        model->delegate()->AddTabAt(GURL(), index, true);
++        model->AddToNewGroup({index});
++        break;
++      }
+       case kSeparate:
+         model->RemoveFromGroup(Indices());
+         // The group's row had focus; give it back to the page rather than
