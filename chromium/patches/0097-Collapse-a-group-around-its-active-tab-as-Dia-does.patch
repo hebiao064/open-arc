@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:49:47 -0800
+Subject: [PATCH] Collapse a group around its active tab, as Dia does
+
+Collapsing a group that holds the active tab no longer moves on to a
+tab outside it: the tab stays active and showing, the group's other
+tabs fold away, and it folds away too once another tab is active.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/views/tabs/common/tab_group_view.cc    | 25 ++++++++++++++++---
+ .../ui/views/tabs/common/tab_group_view.h     |  6 +++++
+ .../common/tab_group_view_vertical_layout.cc  | 11 +++++++-
+ .../common/tab_strip_collection_controller.cc |  8 ++++++
+ .../browser/ui/views/tabs/common/tab_view.cc  |  9 +++++++
+ 5 files changed, 55 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+index 626b8b3f16..20341c8107 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ 
++#include <algorithm>
+ #include <array>
+ 
+ #include "chrome/browser/ui/browser_commands.h"
+@@ -225,8 +226,8 @@ void TabGroupView::OnPaint(gfx::Canvas* canvas) {
+   const float radius =
+       GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius);
+   gfx::RectF box(GetLocalBounds());
+-  box.Inset(gfx::InsetsF::TLBR(kOpenArcBoxTopMargin, 0,
+-                               kOpenArcBoxBottomMargin, 0));
++  box.Inset(
++      gfx::InsetsF::TLBR(kOpenArcBoxTopMargin, 0, kOpenArcBoxBottomMargin, 0));
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+   flags.setColor(fill);
+@@ -489,7 +490,25 @@ void TabGroupView::UpdateChildVisibilityForCollapseState(bool collapsed) {
+   }
+   SetIsCollapsed(collapsed);
+   for (auto* child : collection_node_->GetDirectChildren()) {
+-    child->SetVisible(!collapsed);
++    child->SetVisible(!collapsed ||
++                      (orientation_ == TabStripOrientation::kVertical &&
++                       OpenArcHoldsActiveTab(child)));
++  }
++}
++
++// static
++bool TabGroupView::OpenArcHoldsActiveTab(const views::View* child) {
++  if (const TabView* const tab = views::AsViewClass<TabView>(child)) {
++    return tab->IsActive();
++  }
++  return std::ranges::any_of(child->children(), &OpenArcHoldsActiveTab);
++}
++
++void TabGroupView::OpenArcActiveTabChanged() {
++  if (IsCollapsed()) {
++    UpdateChildVisibilityForCollapseState(true);
++    InvalidateLayout();
++    SchedulePaint();
+   }
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.h b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+index d314d256d9..b104e553e9 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+@@ -45,6 +45,12 @@ class TabGroupView : public TabCollectionZOrderManager,
+   static constexpr int kOpenArcBoxBottomMargin = 3;
+   static constexpr int kOpenArcBoxTrailing = 3;
+ 
++  // Open Arc: whether `child`, one of the group's rows, holds the active
++  // tab, which Dia keeps showing in a collapsed group.
++  static bool OpenArcHoldsActiveTab(const views::View* child);
++  // Open Arc: shows or hides the rows again after the active tab changed.
++  void OpenArcActiveTabChanged();
++
+   explicit TabGroupView(TabCollectionNode* collection_node);
+   TabGroupView(const TabGroupView&) = delete;
+   TabGroupView& operator=(const TabGroupView&) = delete;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+index a793c02525..a9899a1f06 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -123,7 +123,15 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+ 
+   // Layout children in order. Children will have their preferred height and
+   // fill available width.
++  // Open Arc: a collapsed group still shows its active tab, as Dia's does.
++  const bool open_arc_collapsed = open_arc_box && TabGroupView().IsCollapsed();
++  bool open_arc_shows_tab = false;
+   for (auto* child : children) {
++    if (open_arc_collapsed && !TabGroupView::OpenArcHoldsActiveTab(child)) {
++      layouts.child_layouts.emplace_back(child, false, gfx::Rect());
++      continue;
++    }
++    open_arc_shows_tab = true;
+     gfx::Rect bounds = gfx::Rect(child->GetPreferredSize(size_bounds));
+ 
+     auto drag_data = TabGroupView().GetVisualDataForDraggedView(*child);
+@@ -171,7 +179,8 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+   }
+ 
+   // Add extra padding below the group if not collapsed.
+-  const bool is_group_collapsed = TabGroupView().IsCollapsed();
++  const bool is_group_collapsed = TabGroupView().IsCollapsed() &&
++                                  !(open_arc_collapsed && open_arc_shows_tab);
+   if (!is_group_collapsed) {
+     // Open Arc: Dia's box ends 2 below its last tab.
+     height += open_arc_box ? 2 : kTabVerticalPadding;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+index 8641509230..9f930655cf 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.cc
+@@ -8,6 +8,7 @@
+ #include <variant>
+ 
+ #include "base/check_deref.h"
++#include "build/build_config.h"
+ #include "base/memory/weak_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/user_metrics.h"
+@@ -384,6 +385,13 @@ void TabStripCollectionController::ToggleTabGroupCollapsedState(
+   base::WeakPtr<const TabGroup> weak_group = group->AsWeakPtr();
+ 
+   tabs::TabInterface* active_tab = model_->GetActiveTab();
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: like Dia, a group collapses around its active tab, which
++  // stays showing and active.
++  if (active_tab && active_tab->GetGroup() == group->id()) {
++    active_tab = nullptr;
++  }
++#endif
+   if (!is_currently_collapsed && active_tab) {
+     if (active_tab->GetGroup() == group->id()) {
+       // If the active tab is in the group that is toggling to collapse, the
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+index a3871ba463..b0d457f093 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -1183,6 +1183,15 @@ void TabView::OnTabStateChanged() {
+     parent()->SchedulePaint();
+   }
+   if (active_ != was_active) {
++    // Open Arc: a collapsed group shows only its active tab.
++    for (views::View* ancestor = parent(); ancestor;
++         ancestor = ancestor->parent()) {
++      if (TabGroupView* const group =
++              views::AsViewClass<TabGroupView>(ancestor)) {
++        group->OpenArcActiveTabChanged();
++        break;
++      }
++    }
+     ScheduleGlowPaint(this);
+   }
+ }
