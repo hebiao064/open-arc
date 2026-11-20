@@ -1,0 +1,245 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:18:26 -0800
+Subject: [PATCH] Start the top bar with Dia's capsule of profile name and
+ pinned tabs
+
+Dia's top bar opens, after the caption buttons, with a capsule 32 tall
+holding the profile's name and the pinned tabs, 36 apart; the other tabs
+start 8 after it.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/ui/tabs/tab_style.cc           |   3 +-
+ .../frame/horizontal_tab_strip_region_view.cc | 102 +++++++++++++++++-
+ .../frame/horizontal_tab_strip_region_view.h  |  10 ++
+ chrome/browser/ui/views/tabs/tab_strip.cc     |   5 +
+ 4 files changed, 116 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/tabs/tab_style.cc b/chrome/browser/ui/tabs/tab_style.cc
+index dcf30d9520..4af3b551b6 100644
+--- a/chrome/browser/ui/tabs/tab_style.cc
++++ b/chrome/browser/ui/tabs/tab_style.cc
+@@ -47,7 +47,8 @@ int TabStyle::GetStandardWidth(const bool is_split) const {
+ }
+ 
+ int TabStyle::GetPinnedWidth(const bool is_split) const {
+-  constexpr int kTabPinnedContentWidth = 24;
++  // Open Arc: Dia's pinned tabs sit 36 apart in the top bar's capsule.
++  constexpr int kTabPinnedContentWidth = 12;
+   const int standard_pinned_width = kTabPinnedContentWidth +
+                                     GetContentsInsets().left() +
+                                     GetContentsInsets().right();
+diff --git a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+index 13a64f8b82..9193c89cf6 100644
+--- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.cc
+@@ -45,6 +45,14 @@
+ #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
+ #include "chrome/common/buildflags.h"
++#include "cc/paint/paint_flags.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/profiles/profile_attributes_entry.h"
++#include "chrome/browser/profiles/profile_attributes_storage.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "ui/gfx/canvas.h"
++#include "ui/views/controls/label.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "components/vector_icons/vector_icons.h"
+@@ -155,6 +163,26 @@ std::unique_ptr<TabStrip> CreateTabStrip(
+ 
+ }  // namespace
+ 
++namespace {
++constexpr int kOpenArcTrailingButtonInset = 9;
++constexpr int kOpenArcCapsuleLeading = 12;
++constexpr int kOpenArcCapsulePadding = 9;
++
++std::u16string OpenArcProfileName(BrowserWindowInterface* browser) {
++  if (!browser || !g_browser_process->profile_manager()) {
++    return std::u16string();
++  }
++  if (browser->GetProfile()->IsIncognitoProfile()) {
++    return l10n_util::GetStringUTF16(IDS_OPEN_ARC_INCOGNITO);
++  }
++  ProfileAttributesEntry* const entry =
++      g_browser_process->profile_manager()
++          ->GetProfileAttributesStorage()
++          .GetProfileAttributesWithPath(browser->GetProfile()->GetPath());
++  return entry ? entry->GetName() : std::u16string();
++}
++}  // namespace
++
+ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
+     BrowserView* browser_view)
+     : browser_view_(browser_view),
+@@ -198,6 +226,22 @@ HorizontalTabStripRegionViewOld::HorizontalTabStripRegionViewOld(
+     }
+   }
+ 
++  // Open Arc: Dia's top bar starts with a capsule holding the profile's name
++  // and the pinned tabs.
++  if (browser &&
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    open_arc_profile_name_ = AddChildView(
++        std::make_unique<views::Label>(OpenArcProfileName(browser)));
++    open_arc_profile_name_->SetFontList(
++        open_arc_profile_name_->font_list().DeriveWithWeight(
++            gfx::Font::Weight::BOLD));
++    open_arc_profile_name_->SetEnabledColor(kColorOpenArcProfileName);
++    open_arc_profile_name_->SetAutoColorReadabilityEnabled(false);
++    open_arc_profile_name_->SetCanProcessEventsWithinSubtree(false);
++    open_arc_profile_name_->SetProperty(views::kCrossAxisAlignmentKey,
++                                        views::LayoutAlignment::kCenter);
++  }
++
+   tab_strip_ = AddChildView(CreateTabStrip(this, browser_view));
+ 
+   // Allow the |tab_strip_| to grow into the free space available in
+@@ -294,6 +338,7 @@ bool HorizontalTabStripRegionViewOld::IsPositionInWindowCaption(
+   // visual portions of the child view we treat it as a click to the caption.
+   for (View* const child : children()) {
+     if (child != tab_strip_ && child != reserved_grab_handle_space_ &&
++        child != open_arc_profile_name_ &&
+         child->GetVisible() && IsHitInView(child, point)) {
+       return false;
+     }
+@@ -305,6 +350,10 @@ bool HorizontalTabStripRegionViewOld::IsPositionInWindowCaption(
+ views::View::Views HorizontalTabStripRegionViewOld::GetChildrenInZOrder() {
+   views::View::Views children;
+ 
++  if (open_arc_profile_name_) {
++    children.emplace_back(open_arc_profile_name_.get());
++  }
++
+   if (tab_strip_) {
+     children.emplace_back(tab_strip_.get());
+   }
+@@ -329,9 +378,6 @@ views::View::Views HorizontalTabStripRegionViewOld::GetChildrenInZOrder() {
+   return children;
+ }
+ 
+-namespace {
+-constexpr int kOpenArcTrailingButtonInset = 9;
+-}  // namespace
+ 
+ // The TabSearchButton need bounds that overlap the TabStripContainer, which
+ // FlexLayout doesn't currently support. Because of this the TSB bounds are
+@@ -679,6 +725,18 @@ void HorizontalTabStripRegionViewOld::UpdateTabStripMargin() {
+     tab_strip_left_margin.value() -= TabStyle::Get()->GetBottomExtensionWidth();
+   }
+ 
++  if (open_arc_profile_name_) {
++    // The name starts 9.5 inside the capsule, which starts 12 after the
++    // caption buttons. The pinned tabs follow it; with none, the capsule
++    // ends 9.5 after the name and the tabs start 8 after that.
++    const bool has_pinned =
++        tab_strip_set_ && browser_view_->browser()->GetTabStripModel()->IndexOfFirstNonPinnedTab() > 0;
++    open_arc_profile_name_->SetProperty(
++        views::kMarginsKey,
++        gfx::Insets::TLBR(0, kOpenArcCapsuleLeading + kOpenArcCapsulePadding,
++                          0, has_pinned ? 1 : 6));
++  }
++
+   UpdateButtonBorders();
+ 
+   if (tab_strip_left_margin.has_value() || tab_strip_right_margin.has_value()) {
+@@ -706,6 +764,44 @@ void HorizontalTabStripRegionViewOld::OnGlassFrameEligibilityChanged(
+   SchedulePaint();
+ }
+ 
++gfx::RectF HorizontalTabStripRegionViewOld::OpenArcCapsuleBounds() const {
++  if (!open_arc_profile_name_ || !open_arc_profile_name_->GetVisible()) {
++    return gfx::RectF();
++  }
++  const float left =
++      open_arc_profile_name_->x() - static_cast<float>(kOpenArcCapsulePadding);
++  float right = open_arc_profile_name_->bounds().right() + 9.5f;
++  const int pinned = tab_strip_set_ ? browser_view_->browser()->GetTabStripModel()->IndexOfFirstNonPinnedTab() : 0;
++  if (pinned > 0) {
++    // The pinned tabs sit 36 apart, the first centered 26 into the tab
++    // strip; the capsule ends 14 after the last one's center.
++    right = tab_strip_->x() + 36 * pinned + 4;
++  }
++  return gfx::RectF(left, 5, right - left, 32);
++}
++
++void HorizontalTabStripRegionViewOld::OnPaint(gfx::Canvas* canvas) {
++  TabStripRegionView::OnPaint(canvas);
++  const gfx::RectF capsule = OpenArcCapsuleBounds();
++  if (capsule.IsEmpty()) {
++    return;
++  }
++  // Dia's capsule: white at 10% over the bar, rimmed a little brighter.
++  constexpr float kRadius = 8;
++  cc::PaintFlags fill;
++  fill.setAntiAlias(true);
++  fill.setColor(SkColorSetA(SK_ColorWHITE, 0x1A));
++  canvas->DrawRoundRect(capsule, kRadius, fill);
++  cc::PaintFlags rim;
++  rim.setAntiAlias(true);
++  rim.setStyle(cc::PaintFlags::kStroke_Style);
++  rim.setStrokeWidth(0.5f);
++  rim.setColor(SkColorSetA(SK_ColorWHITE, 0x24));
++  gfx::RectF inner = capsule;
++  inner.Inset(0.25f);
++  canvas->DrawRoundRect(inner, kRadius - 0.25f, rim);
++}
++
+ BEGIN_METADATA(HorizontalTabStripRegionViewOld)
+ END_METADATA
+ 
+diff --git a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h
+index 4b5fedc04f..a1410e6b47 100644
+--- a/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h
+@@ -33,6 +33,10 @@ class TabStripScrollContainer;
+ 
+ // Container for the tabstrip and the other views sharing space with it -
+ // with the exception of the caption buttons.
++namespace views {
++class Label;
++}  // namespace views
++
+ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
+   METADATA_HEADER(HorizontalTabStripRegionViewOld, TabStripRegionView)
+ 
+@@ -58,6 +62,7 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
+   // Calls the parent Layout, but in some cases may also need to manually
+   // position the TabSearchButton to layer over the TabStrip.
+   void Layout(PassKey) override;
++  void OnPaint(gfx::Canvas* canvas) override;
+ 
+   // views::AccessiblePaneView:
+   void ChildPreferredSizeChanged(views::View* child) override;
+@@ -129,6 +134,11 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
+   raw_ptr<TabStrip> tab_strip_ = nullptr;
+   raw_ptr<TabStripScrollContainer> tab_strip_scroll_container_ = nullptr;
+   raw_ptr<TabStripComboButton> combo_button_ = nullptr;
++
++  // Open Arc: the profile's name, which with the pinned tabs fills Dia's
++  // capsule at the head of the top bar.
++  raw_ptr<views::Label> open_arc_profile_name_ = nullptr;
++  gfx::RectF OpenArcCapsuleBounds() const;
+   raw_ptr<views::Button> new_tab_button_ = nullptr;
+ 
+   std::unique_ptr<views::ActionViewController> action_view_controller_;
+diff --git a/chrome/browser/ui/views/tabs/tab_strip.cc b/chrome/browser/ui/views/tabs/tab_strip.cc
+index d9564d1213..0c194df2f4 100644
+--- a/chrome/browser/ui/views/tabs/tab_strip.cc
++++ b/chrome/browser/ui/views/tabs/tab_strip.cc
+@@ -2236,6 +2236,11 @@ void TabStrip::Layout(PassKey) {
+     return;
+   }
+ 
++  // Open Arc: the region view draws the capsule behind the pinned tabs.
++  if (parent()) {
++    parent()->SchedulePaint();
++  }
++
+   if (tab_container_->bounds() != GetLocalBounds()) {
+     UpdateHoverCard(nullptr,
+                     TabSlotController::HoverCardUpdateType::kAnimating);
