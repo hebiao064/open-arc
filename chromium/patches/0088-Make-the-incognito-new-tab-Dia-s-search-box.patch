@@ -1,0 +1,280 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 22:49:53 -0800
+Subject: [PATCH] Make the incognito new tab Dia's search box
+
+An incognito window's new tab is now the same search box as a regular
+window's, on Dia's navy page, in place of Chromium's notice, and is
+titled "New Tab". It has no suggestions: the regular page's draw on
+services an incognito profile doesn't have, so this is Chromium's own
+incognito page restyled. Return searches Google, or opens what reads as
+an address; the button says which.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../incognito_tab.css                         | 115 ++++++++++++++++++
+ .../incognito_tab.html                        |  53 ++++----
+ .../incognito_tab.js                          |  42 +++++++
+ chrome/browser/ui/webui/ntp/new_tab_ui.cc     |   3 +-
+ 4 files changed, 183 insertions(+), 30 deletions(-)
+
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+index 9c5ca7a283..2cc3115a75 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+@@ -322,3 +322,118 @@ h1 {
+     padding-inline-start: 24px;
+   }
+ }
++
++/* Open Arc: Dia's incognito new tab: its search box, two fifths of the way
++ * down a navy page. The box is 648 by 112, rounded by 20: an input row 60
++ * tall over a row for its button, a circle 32 across that becomes a pill
++ * 100 wide once there's input. */
++html,
++body {
++  background: linear-gradient(#1f2530, #262a30) fixed;
++  height: 100%;
++  margin: 0;
++}
++
++#openArcBox {
++  background: #2d2d2d;
++  border-radius: 20px;
++  box-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.09);
++  box-sizing: border-box;
++  height: 112px;
++  left: 50%;
++  margin-inline-start: max(-324px, 24px - 50vw);
++  position: absolute;
++  top: 39.5vh;
++  width: min(648px, 100vw - 48px);
++}
++
++#openArcBox::after {
++  border: 0.5px solid #454749;
++  border-radius: inherit;
++  box-sizing: border-box;
++  content: '';
++  inset: 0;
++  pointer-events: none;
++  position: absolute;
++}
++
++#openArcInputRow {
++  align-items: center;
++  box-sizing: border-box;
++  display: flex;
++  height: 60px;
++  padding-inline: 21.5px 20px;
++  padding-top: 10px;
++}
++
++#openArcMagnifier {
++  color: #9c9c9c;
++  flex-shrink: 0;
++  height: 14px;
++  width: 14px;
++}
++
++#openArcInput {
++  background: none;
++  border: none;
++  color: white;
++  flex: 1;
++  font: inherit;
++  font-size: 16px;
++  margin-inline-start: 9.5px;
++  outline: none;
++  padding: 0;
++}
++
++#openArcInput::placeholder {
++  color: #9c9c9c;
++}
++
++#openArcFooter {
++  box-sizing: border-box;
++  display: flex;
++  height: 52px;
++  justify-content: flex-end;
++  padding: 6px 12px 0;
++}
++
++#openArcGo {
++  align-items: center;
++  background: #373737;
++  border: none;
++  border-radius: 16px;
++  color: #686868;
++  cursor: default;
++  display: flex;
++  font: inherit;
++  font-size: 15px;
++  font-weight: 600;
++  gap: 7px;
++  height: 32px;
++  justify-content: center;
++  padding: 0;
++  width: 32px;
++}
++
++#openArcGoLabel,
++#openArcReturn,
++#openArcBox[has-input] #openArcArrow {
++  display: none;
++}
++
++#openArcBox[has-input] #openArcGo {
++  /* Dia's P3 #D1E2F4, in sRGB. */
++  background: #cde3f6;
++  color: black;
++  width: 100px;
++}
++
++#openArcBox[has-input] #openArcGoLabel {
++  display: inline;
++}
++
++#openArcBox[has-input] #openArcReturn {
++  display: inline;
++  font-weight: 400;
++  opacity: 0.6;
++}
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html
+index 04e88e027a..050112960b 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html
+@@ -6,7 +6,7 @@
+ <head>
+ <meta charset="utf-8">
+ <meta name="color-scheme" content="light dark">
+-<title>$i18n{title}</title>
++<title>New Tab</title>
+ <link rel="icon" type="image/svg+xml" href="../../../../ui/webui/resources/images/incognito_icon.svg">
+ <meta name="viewport" content="width=device-width">
+ <link id="incognitothemecss" rel="stylesheet">
+@@ -19,36 +19,31 @@ document.querySelector('#incognitothemecss').href =
+ <link rel="stylesheet" href="incognito_tab.css">
+ </head>
+ <body>
+-<div class="content">
+-  <div class="icon" role="presentation" alt=""></div>
+-  <h1>$i18n{incognitoTabHeading}</h1>
+-  <p id="subtitle">
+-    <span>$i18n{incognitoTabDescription}</span>
+-    <a class="learn-more-button"
+-        href="$i18n{learnMoreLink}"
+-        aria-label="$i18nPolymer{learnMoreA11yLabel}">$i18n{learnMore}</a>
+-  </p>
+-  <div id="bulletpoints-wrapper">
+-    <div class="bulletpoints first">$i18nRaw{incognitoTabFeatures}</div>
+-    <div class="bulletpoints">$i18nRaw{incognitoTabWarning}</div>
++<!-- Open Arc: like Dia's, an incognito window's new tab is its search box
++     rather than Chromium's notice. Return searches Google, or opens what
++     reads as an address. -->
++<form id="openArcBox" autocomplete="off">
++  <div id="openArcInputRow">
++    <svg id="openArcMagnifier" viewBox="0 0 16 16" aria-hidden="true">
++      <circle cx="6.6" cy="6.6" r="4.9" fill="none" stroke="currentColor"
++          stroke-width="1.5"></circle>
++      <path d="m10.3 10.3 3.9 3.9" stroke="currentColor" stroke-width="1.5"
++          stroke-linecap="round"></path>
++    </svg>
++    <input id="openArcInput" type="text" placeholder="Ask anything..."
++        spellcheck="false" autofocus>
+   </div>
+-  <div id="cookie-controls">
+-    <div id="cookie-controls-description">
+-      <div id="cookie-controls-header">
+-        <svg viewBox="0 -960 960 960" aria-hidden="true">
+-          <path d="m637-425-62-62q4-38-23-65.5T487-576l-62-62q13-5 27-7.5t28-2.5q70 0 119 49t49 119q0 14-2.5 28t-8.5 27Zm133 133-52-52q36-28 65.5-61.5T833-480q-49-101-144.5-158.5T480-696q-26 0-51 3t-49 10l-58-58q38-15 77.5-21t80.5-6q143 0 261.5 77.5T912-480q-22 57-58.5 103.5T770-292Zm-2 202L638-220q-38 14-77.5 21t-80.5 7q-143 0-261.5-77.5T48-480q22-57 58-104t84-85L90-769l51-51 678 679-51 51ZM241-617q-35 28-65 61.5T127-480q49 101 144.5 158.5T480-264q26 0 51-3.5t50-9.5l-45-45q-14 5-28 7.5t-28 2.5q-70 0-119-49t-49-119q0-14 3.5-28t6.5-28l-81-81Zm287 89Zm-96 96Z"/>
+-        </svg>
+-        <em>$i18n{cookieControlsTitle}</em>
+-      </div>
+-      <span>$i18nRaw{cookieControlsDescription}</span>
+-    </div>
++  <div id="openArcFooter">
++    <button id="openArcGo" type="submit" tabindex="-1">
++      <svg id="openArcArrow" viewBox="0 0 14 14" width="14" height="14">
++        <path d="M7 12.5V2M2.5 6.2 7 1.7l4.5 4.5" fill="none"
++            stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
++            stroke-linejoin="round"></path>
++      </svg>
++      <span id="openArcGoLabel">Google</span><span id="openArcReturn">↩</span>
++    </button>
+   </div>
+-  <a class="learn-more-button" href="$i18n{learnMoreLink}"
+-      aria-label="$i18nPolymer{learnMoreA11yLabel}">$i18n{learnMore}</a>
+-</div>
++</form>
+ <script type="module" src="incognito_tab.js"></script>
+-<!-- Lazy-load cr_elements to avoid performance penalty introduced by loading Polymer -->
+-<script type="module" src="chrome://resources/cr_elements/cr_toggle/cr_toggle.js" async></script>
+-<script type="module" src="chrome://resources/cr_elements/policy/cr_tooltip_icon.js" async></script>
+ </body>
+ </html>
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js
+index 9521ff4ee7..1c71238c32 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js
+@@ -16,3 +16,45 @@ window.addEventListener('load', function() {
+   });
+   chrome.send('observeThemeChanges');
+ });
++
++// Open Arc: the search box. Its button reads where Return goes once there's
++// input: a search, or what reads as an address.
++function openArcDestination(text) {
++  const input = text.trim();
++  if (!input) {
++    return null;
++  }
++  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input)) {
++    return {url: input, isSearch: false};
++  }
++  if (!/\s/.test(input) &&
++      (/^localhost(:\d+)?(\/|$)/i.test(input) ||
++       /^[^\/]+\.[a-z]{2,}(:\d+)?(\/|$)/i.test(input))) {
++    return {url: 'https://' + input, isSearch: false};
++  }
++  return {
++    url: 'https://www.google.com/search?q=' + encodeURIComponent(input),
++    isSearch: true,
++  };
++}
++
++window.addEventListener('DOMContentLoaded', function() {
++  const box = $('openArcBox');
++  const input = $('openArcInput');
++  input.addEventListener('input', () => {
++    const destination = openArcDestination(input.value);
++    box.toggleAttribute('has-input', !!destination);
++    $('openArcGoLabel').textContent =
++        destination && !destination.isSearch ? 'Go' : 'Google';
++  });
++  box.addEventListener('submit', e => {
++    e.preventDefault();
++    const destination = openArcDestination(input.value);
++    if (destination) {
++      window.location.href = destination.url;
++    }
++  });
++  // Keep the input's focus when the button is pressed.
++  $('openArcGo').addEventListener('mousedown', e => e.preventDefault());
++  input.focus();
++});
+diff --git a/chrome/browser/ui/webui/ntp/new_tab_ui.cc b/chrome/browser/ui/webui/ntp/new_tab_ui.cc
+index 2153cada56..cae928fc3b 100644
+--- a/chrome/browser/ui/webui/ntp/new_tab_ui.cc
++++ b/chrome/browser/ui/webui/ntp/new_tab_ui.cc
+@@ -95,7 +95,8 @@ NewTabUI::NewTabUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
+   if (profile->IsEnterpriseIsolatedModeProfile()) {
+     title_resource_id = IDS_NEW_ISOLATED_TAB_TITLE;
+   } else if (profile->IsIncognitoProfile()) {
+-    title_resource_id = IDS_NEW_INCOGNITO_TAB_TITLE;
++    // Open Arc: Dia titles an incognito window's new tab like any other.
++    title_resource_id = IDS_NEW_TAB_TITLE;
+   }
+   web_ui->OverrideTitle(l10n_util::GetStringUTF16(title_resource_id));
+ 
