@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:36:22 -0800
+Subject: [PATCH] Keep the window's layout in full screen, as Dia does
+
+Chromium moves a full screen window's toolbar into an overlay across the
+top and drops the card and the caption buttons. Dia's full screen window
+looks as it did before: sidebar, caption buttons, and the page's card 6
+from the edges. Ours now does too: the layout treats full screen as
+normal unless a page has gone full screen, the caption buttons move into
+the content view for the duration, and since they can't take clicks
+there, click targets in the sidebar close the window and leave full
+screen for them.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/views/frame/browser_frame_view_mac.mm  |   5 +-
+ .../browser_view_layout_delegate_impl.cc      |   8 +-
+ .../frame/vertical_tab_strip_region_view.cc   |  41 ++++++
+ .../frame/vertical_tab_strip_region_view.h    |   6 +
+ .../ui/views/open_arc/traffic_lights_mac.mm   | 123 ++++++++++++++++++
+ .../window_feature_controller.cc              |  12 +-
+ 6 files changed, 182 insertions(+), 13 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+index 4cc01015e2..e2ebd9bdd5 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
++++ b/chrome/browser/ui/views/frame/browser_frame_view_mac.mm
+@@ -227,7 +227,10 @@ FullscreenToolbarStyle GetUserPreferredToolbarStyle(bool always_show) {
+ 
+ BrowserLayoutParams BrowserFrameViewMac::GetBrowserLayoutParams() const {
+   auto params = BrowserFrameView::GetBrowserLayoutParams();
+-  if (GetBrowserView()->IsFullscreen()) {
++  // Open Arc: a full screen window keeps its caption buttons, as Dia's does,
++  // unless a page has gone full screen.
++  if (GetBrowserView()->IsFullscreen() &&
++      fullscreen_utils::IsInContentFullscreen(GetBrowserView()->browser())) {
+     // No insets for caption buttons in fullscreen, since caption buttons are on
+     // a separate pane that slides in. However, preserve the height of the
+     // caption area to ensure that the toolbar renders correctly (this is kind
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 301e617b10..c1e8f61d11 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -125,10 +125,10 @@ BrowserViewLayoutDelegateImpl::WindowState
+ BrowserViewLayoutDelegateImpl::GetBrowserWindowState() const {
+   if (browser_view_->IsFullscreen()) {
+ #if BUILDFLAG(IS_MAC)
+-    if (fullscreen_utils::IsAlwaysShowToolbarEnabled(
+-            browser_view_->browser()) &&
+-        !fullscreen_utils::IsInContentFullscreen(browser_view_->browser())) {
+-      return WindowState::kFullscreenWithToolbar;
++    // Open Arc: like Dia, a full screen window is laid out as it was
++    // before, sidebar, card and all; only a page gone full screen differs.
++    if (!fullscreen_utils::IsInContentFullscreen(browser_view_->browser())) {
++      return WindowState::kNormal;
+     }
+ #endif
+     return WindowState::kFullscreen;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index d304794bb5..846a7d4dfe 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -40,6 +40,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/views/animations/tab_strip_animations.h"
+ #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
++#include "chrome/browser/ui/browser_commands.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/custom_corners_background.h"
+ #include "chrome/browser/ui/views/frame/frame_separator.h"
+@@ -74,6 +75,7 @@
+ #include "ui/events/event.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/geometry/point.h"
++#include "ui/views/controls/button/button.h"
+ #include "ui/views/controls/button/label_button.h"
+ #include "ui/views/controls/focus_ring.h"
+ #include "ui/views/controls/resize_area.h"
+@@ -209,6 +211,27 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   content_area_view_->AddChildView(
+       std::make_unique<open_arc::SidebarFooter>(browser_view->browser()));
+ 
++#if BUILDFLAG(IS_MAC)
++  // Open Arc: click targets over the caption buttons, for full screen.
++  auto add_caption_target = [&](base::RepeatingClosure action) {
++    auto* const button = AddChildView(
++        std::make_unique<views::LabelButton>(std::move(action)));
++    button->SetProperty(views::kViewIgnoredByLayoutKey, true);
++    button->SetFocusBehavior(views::View::FocusBehavior::NEVER);
++    button->SetVisible(false);
++    return button;
++  };
++  BrowserWindowInterface* const window = browser_view->browser();
++  open_arc_fullscreen_close_ = add_caption_target(base::BindRepeating(
++      [](BrowserWindowInterface* window) { chrome::CloseWindow(window); },
++      base::Unretained(window)));
++  open_arc_fullscreen_zoom_ = add_caption_target(base::BindRepeating(
++      [](BrowserWindowInterface* window) {
++        chrome::ToggleFullscreenMode(window, /*user_initiated=*/true);
++      },
++      base::Unretained(window)));
++#endif
++
+   // Views that go into the content area above
+   // --------------
+ 
+@@ -332,6 +355,16 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+     return false;
+   }
+ 
++  // Open Arc: the full screen caption buttons' click targets.
++  for (views::View* target :
++       {static_cast<views::View*>(open_arc_fullscreen_close_),
++        static_cast<views::View*>(open_arc_fullscreen_zoom_)}) {
++    if (target && target->GetVisible() &&
++        target->bounds().Contains(point)) {
++      return false;
++    }
++  }
++
+   if (IsHitInView(top_button_container_, point)) {
+     gfx::Point point_in_child = point;
+     views::View::ConvertPointToTarget(this, top_button_container_,
+@@ -578,6 +611,14 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+   layer()->SetOpacity(hidden ? 0.0f : 1.0f);
+ #if BUILDFLAG(IS_MAC)
+   open_arc::SetTrafficLightsHidden(GetWidget(), hidden);
++  // The caption buttons sit 18 and 64 in, 15 down, each 14 across.
++  const bool fullscreen = GetWidget() && GetWidget()->IsFullscreen() && !hidden;
++  if (open_arc_fullscreen_close_) {
++    open_arc_fullscreen_close_->SetBoundsRect(gfx::Rect(17, 14, 16, 16));
++    open_arc_fullscreen_close_->SetVisible(fullscreen);
++    open_arc_fullscreen_zoom_->SetBoundsRect(gfx::Rect(63, 14, 16, 16));
++    open_arc_fullscreen_zoom_->SetVisible(fullscreen);
++  }
+ #endif
+ 
+   // Ensure that we update the drop arrow position so that it does not render in
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index a5fbc0c64d..b52ade355f 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -45,6 +45,7 @@ class VerticalTabStripStateController;
+ }  // namespace tabs
+ 
+ namespace views {
++class Button;
+ class ResizeArea;
+ class Separator;
+ class View;
+@@ -296,6 +297,11 @@ class VerticalTabStripRegionView final
+   base::CallbackListSubscription paint_as_active_subscription_;
+   // Open Arc: the tab list whose active tab's glow this paints.
+   raw_ptr<UnpinnedTabContainerView> glow_source_ = nullptr;
++
++  // Open Arc: in full screen the window's close and zoom buttons are drawn
++  // in the sidebar but can't take clicks there; these lie over them and do.
++  raw_ptr<views::Button> open_arc_fullscreen_close_ = nullptr;
++  raw_ptr<views::Button> open_arc_fullscreen_zoom_ = nullptr;
+   base::CallbackListSubscription glow_scroll_subscription_;
+ };
+ 
+diff --git a/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm b/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm
+index 3d16874fd8..f9c08f1c10 100644
+--- a/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm
++++ b/chrome/browser/ui/views/open_arc/traffic_lights_mac.mm
+@@ -5,12 +5,129 @@
+ #include "chrome/browser/ui/views/open_arc/traffic_lights_mac.h"
+ 
+ #import <AppKit/AppKit.h>
++#import <objc/runtime.h>
+ 
+ #include "ui/gfx/native_ui_types.h"
+ #include "ui/views/widget/widget.h"
+ 
++// Keeps a window's close, minimize and zoom buttons where they were when it
++// goes full screen, as Dia does: AppKit would otherwise take them away with
++// the title bar. They move into the content view for as long as the window
++// is full screen, and back to the title bar when it leaves.
++@interface NSView (OpenArcBrowserWindowFrame)
++- (void)setAlwaysShowTrafficLights:(BOOL)alwaysShow;
++@end
++
++@interface OpenArcFullscreenTrafficLights : NSObject
++- (instancetype)initWithWindow:(NSWindow*)window;
++@end
++
++@implementation OpenArcFullscreenTrafficLights {
++  NSWindow* __weak _window;
++  NSMutableArray<NSView*>* _homes;
++  NSMutableArray<NSValue*>* _offsets;
++}
++
++- (instancetype)initWithWindow:(NSWindow*)window {
++  if ((self = [super init])) {
++    _window = window;
++    NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
++    [center addObserver:self
++               selector:@selector(willEnter:)
++                   name:NSWindowWillEnterFullScreenNotification
++                 object:window];
++    [center addObserver:self
++               selector:@selector(didEnter:)
++                   name:NSWindowDidEnterFullScreenNotification
++                 object:window];
++    [center addObserver:self
++               selector:@selector(willExit:)
++                   name:NSWindowWillExitFullScreenNotification
++                 object:window];
++  }
++  return self;
++}
++
++- (void)dealloc {
++  [NSNotificationCenter.defaultCenter removeObserver:self];
++}
++
++- (NSArray<NSButton*>*)buttons {
++  NSMutableArray<NSButton*>* buttons = [NSMutableArray array];
++  for (NSWindowButton type :
++       {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
++    if (NSButton* button = [_window standardWindowButton:type]) {
++      [buttons addObject:button];
++    }
++  }
++  return buttons;
++}
++
++// Notes where each button sits: how far from the window's left and top.
++- (void)willEnter:(NSNotification*)note {
++  _offsets = [NSMutableArray array];
++  const CGFloat height = NSHeight(_window.frame);
++  for (NSButton* button in [self buttons]) {
++    const NSRect frame = [button convertRect:button.bounds toView:nil];
++    [_offsets
++        addObject:[NSValue valueWithPoint:NSMakePoint(NSMinX(frame),
++                                                      height - NSMaxY(frame))]];
++  }
++}
++
++- (void)didEnter:(NSNotification*)note {
++  NSView* const content = _window.contentView;
++  NSArray<NSButton*>* buttons = [self buttons];
++  if (!content || buttons.count != _offsets.count || _homes) {
++    return;
++  }
++  [self setAlwaysShown:YES];
++  _homes = [NSMutableArray array];
++  const CGFloat height = NSHeight(_window.frame);
++  for (NSUInteger i = 0; i < buttons.count; ++i) {
++    NSButton* button = buttons[i];
++    [_homes addObject:button.superview ?: content];
++    const NSPoint offset = _offsets[i].pointValue;
++    const NSSize size = button.frame.size;
++    const NSRect in_window = NSMakeRect(
++        offset.x, height - offset.y - size.height, size.width, size.height);
++    [content addSubview:button];
++    button.frame = [content convertRect:in_window fromView:nil];
++    button.hidden = NO;
++    button.alphaValue = 1;
++  }
++}
++
++// The browser's frame view fades the buttons out in full screen unless told
++// to keep them shown.
++- (void)setAlwaysShown:(BOOL)shown {
++  NSView* const frame = _window.contentView.superview;
++  if ([frame respondsToSelector:@selector(setAlwaysShowTrafficLights:)]) {
++    [(id)frame setAlwaysShowTrafficLights:shown];
++  }
++}
++
++- (void)willExit:(NSNotification*)note {
++  [self setAlwaysShown:NO];
++  NSArray<NSButton*>* buttons = [self buttons];
++  if (!_homes || buttons.count != _homes.count) {
++    _homes = nil;
++    return;
++  }
++  for (NSUInteger i = 0; i < buttons.count; ++i) {
++    [_homes[i] addSubview:buttons[i]];
++  }
++  _homes = nil;
++}
++
++@end
++
+ namespace open_arc {
+ 
++namespace {
++const void* const kFullscreenKey = &kFullscreenKey;
++}  // namespace
++
+ void SetTrafficLightsHidden(views::Widget* widget, bool hidden) {
+   if (!widget) {
+     return;
+@@ -20,6 +137,12 @@ void SetTrafficLightsHidden(views::Widget* widget, bool hidden) {
+   if (!window) {
+     return;
+   }
++  if (!objc_getAssociatedObject(window, kFullscreenKey)) {
++    objc_setAssociatedObject(
++        window, kFullscreenKey,
++        [[OpenArcFullscreenTrafficLights alloc] initWithWindow:window],
++        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++  }
+   for (NSWindowButton type :
+        {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+     [[window standardWindowButton:type] setHidden:hidden];
+diff --git a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+index 4380222265..c8ca6993e3 100644
+--- a/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
++++ b/chrome/browser/ui/window_feature_controller/window_feature_controller.cc
+@@ -61,17 +61,13 @@ bool WindowFeatureController::IsTrustedSource() const {
+ 
+ #if BUILDFLAG(IS_MAC)
+ bool WindowFeatureController::UsesImmersiveFullscreenMode() const {
+-  const bool is_pwa = app_controller_ != nullptr;
+-  const bool is_tabbed_window =
+-      CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
+-  return is_pwa || is_tabbed_window;
++  // Open Arc: like Dia, a full screen window keeps the layout it had: the
++  // sidebar and the page's card, with nothing moved into an overlay.
++  return app_controller_ != nullptr;
+ }
+ 
+ bool WindowFeatureController::UsesImmersiveFullscreenTabbedMode() const {
+-  const bool is_pwa = app_controller_ != nullptr;
+-  const bool is_tabbed_window =
+-      CanSupportWindowFeature(WindowFeature::kFeatureTabStrip);
+-  return is_tabbed_window && !is_pwa;
++  return false;
+ }
+ #endif
+ 
