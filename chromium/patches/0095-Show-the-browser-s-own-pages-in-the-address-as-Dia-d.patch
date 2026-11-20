@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:22:42 -0800
+Subject: [PATCH] Show the browser's own pages in the address as Dia does
+
+Dia's address reads one of its own pages as its scheme, dimmed, then the
+page's name and path, with no title, and its toolbar has no Chat button
+there. So "chrome://downloads/" rather than "chrome://downloads /
+Download History".
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../browser/ui/views/open_arc/location_breadcrumb.cc | 12 ++++++++++++
+ chrome/browser/ui/views/toolbar/toolbar_view.cc      |  8 +++-----
+ 2 files changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+index 95bb84e1b4..9c9d308ce4 100644
+--- a/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
++++ b/chrome/browser/ui/views/open_arc/location_breadcrumb.cc
+@@ -9,6 +9,7 @@
+ #include <cmath>
+ #include <vector>
+ 
++#include "base/strings/strcat.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
+ #include "cc/paint/paint_flags.h"
+@@ -490,6 +491,17 @@ void LocationBreadcrumb::Refresh() {
+         search_terms_ = search_terms;
+       } else {
+         site_ = SiteForUrl(url);
++        // Dia shows one of its own pages as its scheme, dimmed, then the
++        // page's name and its path, with no title.
++        if (url.SchemeIs(content::kChromeUIScheme)) {
++          lead_ = base::StrCat({base::UTF8ToUTF16(url.scheme()), u"://"});
++          site_ = base::UTF8ToUTF16(url.host());
++          tail_ = base::UTF8ToUTF16(url.path());
++          site_for_url_ = site_;
++          url_tail_ = tail_;
++          SchedulePaint();
++          return;
++        }
+         // Dia spells out the scheme of a page not served securely, and a
+         // front page's port.
+         if (url.SchemeIs(url::kHttpScheme)) {
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index f70b59c413..528bde939f 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -1236,7 +1236,8 @@ void ToolbarView::Update(WebContents* tab) {
+     location_bar_->Update(tab);
+   }
+ 
+-  // Open Arc: like Dia's, the Chat pill isn't on the new tab page.
++  // Open Arc: like Dia's, the Chat pill isn't on the new tab page or the
++  // browser's other own pages.
+   if (open_arc_chat_button_) {
+     content::WebContents* const contents =
+         tab ? tab
+@@ -1247,10 +1248,7 @@ void ToolbarView::Update(WebContents* tab) {
+                                     ? contents->GetLastCommittedURL()
+                                     : contents->GetVisibleURL()
+                               : GURL();
+-    open_arc_chat_button_->SetVisible(
+-        !(url.SchemeIs(content::kChromeUIScheme) &&
+-          (url.host() == chrome::kChromeUINewTabHost ||
+-           url.host() == chrome::kChromeUINewTabPageHost)));
++    open_arc_chat_button_->SetVisible(!url.SchemeIs(content::kChromeUIScheme));
+   }
+ 
+   if (custom_tab_bar_) {
