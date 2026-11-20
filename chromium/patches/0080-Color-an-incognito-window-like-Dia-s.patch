@@ -1,0 +1,185 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 21:42:41 -0800
+Subject: [PATCH] Color an incognito window like Dia's
+
+An incognito window's sidebar is navy and titled "Incognito", its active
+tab lighter than the sidebar and rimmed, and its toolbar has no Chat
+button; the sidebar's footer drops the profile dots. The colors are
+measured from Dia's incognito window. The window's color provider key
+says it's incognito, for the color mixer to go by.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  3 ++
+ .../browser/ui/color/open_arc_color_mixer.cc  | 32 +++++++++++++++++++
+ .../browser/ui/views/frame/browser_widget.cc  |  2 ++
+ .../ui/views/open_arc/sidebar_footer.cc       |  5 +--
+ .../vertical_tab_strip_top_container.cc       |  4 +++
+ .../browser/ui/views/toolbar/toolbar_view.cc  |  6 ++--
+ ui/color/color_provider_key.h                 | 12 ++++---
+ 7 files changed, 56 insertions(+), 8 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 7f5200a8fa..76291f7c85 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10706,6 +10706,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_SHARE_MAC" desc="In Title Case: The File menu item with a submenu of ways to share the page.">
+         Share…
+       </message>
++      <message name="IDS_OPEN_ARC_INCOGNITO" desc="Title atop the sidebar of an incognito window, where a regular window shows the profile's name.">
++        Incognito
++      </message>
+       <message name="IDS_OPEN_ARC_DOWNLOADS" desc="Accessible name of the button atop the sidebar that opens the recent downloads popover.">
+         Downloads
+       </message>
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index decdd0fa5b..45cdf892c6 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -333,4 +333,36 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {p.sidebar_inactive};
+   mixer[kColorTabSearchButtonCRForegroundFrameActive] = {p.new_tab_text};
+   mixer[kColorTabSearchButtonCRForegroundFrameInactive] = {p.new_tab_text};
++
++  // Dia's incognito window: a navy sidebar, on which the active tab is
++  // lighter rather than darker, around a navy page. Measured from Dia's (P3
++  // #2C384E, #2B374E to #3B434F, #566071, #6F7786, #DFE1E4, #A0A6AF, #1F2530
++  // and #353B45).
++  if (key.open_arc_incognito) {
++    constexpr SkColor kSidebar = SkColorSetRGB(0x29, 0x38, 0x50);
++    constexpr SkColor kActiveTab = SkColorSetRGB(0x54, 0x60, 0x73);
++    constexpr SkColor kNewTabText = SkColorSetRGB(0x9F, 0xA6, 0xB0);
++    constexpr SkColor kPage = SkColorSetRGB(0x1D, 0x25, 0x31);
++    mixer[ui::kColorFrameActive] = {kSidebar};
++    mixer[ui::kColorFrameInactive] = {kSidebar};
++    mixer[kColorOpenArcSidebarTop] = {SkColorSetRGB(0x28, 0x37, 0x50)};
++    mixer[kColorOpenArcSidebarBottom] = {SkColorSetRGB(0x39, 0x43, 0x50)};
++    mixer[kColorOpenArcActiveTabGlow] = {SK_ColorTRANSPARENT};
++    mixer[kColorTabBackgroundActiveFrameActive] = {kActiveTab};
++    mixer[kColorTabBackgroundActiveFrameInactive] = {kActiveTab};
++    mixer[kColorTabBackgroundInactiveFrameActive] = {kSidebar};
++    mixer[kColorTabBackgroundInactiveFrameInactive] = {kSidebar};
++    mixer[kColorOpenArcTabOutline] = {SkColorSetRGB(0x6D, 0x77, 0x87)};
++    mixer[kColorOpenArcProfileName] = {SkColorSetRGB(0xDF, 0xE1, 0xE4)};
++    mixer[kColorNewTabButtonCRBackgroundFrameActive] = {kSidebar};
++    mixer[kColorNewTabButtonCRBackgroundFrameInactive] = {kSidebar};
++    mixer[kColorTabSearchButtonCRForegroundFrameActive] = {kNewTabText};
++    mixer[kColorTabSearchButtonCRForegroundFrameInactive] = {kNewTabText};
++    if (!key.open_arc_page_color) {
++      mixer[kColorToolbar] = {kPage};
++      mixer[kColorLocationBarBackground] = {kPage};
++      mixer[kColorToolbarContentAreaSeparator] = {
++          SkColorSetRGB(0x34, 0x3B, 0x46)};
++    }
++  }
+ }
+diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
+index 5977528117..043c44fef6 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -508,6 +508,8 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
+   if (open_arc_page_color_sampler_) {
+     key.open_arc_page_color = open_arc_page_color_sampler_->color();
+   }
++  key.open_arc_incognito =
++      browser_view_->browser()->GetProfile()->IsIncognitoProfile();
+   if (auto* app_controller =
+           web_app::AppBrowserController::From(browser_view_->browser())) {
+     key.app_controller = app_controller;
+diff --git a/chrome/browser/ui/views/open_arc/sidebar_footer.cc b/chrome/browser/ui/views/open_arc/sidebar_footer.cc
+index 53d123514b..71a45ec0e4 100644
+--- a/chrome/browser/ui/views/open_arc/sidebar_footer.cc
++++ b/chrome/browser/ui/views/open_arc/sidebar_footer.cc
+@@ -188,8 +188,9 @@ void SidebarFooter::UpdateProfileDots() {
+   std::erase_if(entries, [](const ProfileAttributesEntry* entry) {
+     return entry->IsOmitted();
+   });
+-  // Like Dia's, the dots only show with more than one profile.
+-  if (entries.size() > 1) {
++  // Like Dia's, the dots only show with more than one profile, and not in
++  // an incognito window.
++  if (entries.size() > 1 && !browser_->GetProfile()->IsIncognitoProfile()) {
+     for (const ProfileAttributesEntry* entry : entries) {
+       profile_dots_.push_back(AddChildView(std::make_unique<ProfileDot>(
+           entry->GetPath(), entry->GetLocalProfileName(),
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+index 504afcb151..939eea7597 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_top_container.cc
+@@ -58,6 +58,10 @@ std::u16string GetProfileName(BrowserWindowInterface* browser) {
+   if (!browser || !g_browser_process->profile_manager()) {
+     return std::u16string();
+   }
++  // Open Arc: Dia titles an incognito window's sidebar "Incognito".
++  if (browser->GetProfile()->IsIncognitoProfile()) {
++    return l10n_util::GetStringUTF16(IDS_OPEN_ARC_INCOGNITO);
++  }
+   ProfileAttributesEntry* const entry =
+       g_browser_process->profile_manager()
+           ->GetProfileAttributesStorage()
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index 28bd47c9df..b7cbd97276 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -651,8 +651,10 @@ void ToolbarView::Init() {
+   }
+ 
+ #if BUILDFLAG(IS_MAC)
+-  // Open Arc: Dia's "Chat" pill ends the toolbar.
+-  AddChildView(std::make_unique<open_arc::ChatButton>(browser_));
++  // Open Arc: Dia's "Chat" pill ends the toolbar, except in incognito.
++  if (!browser_->GetProfile()->IsIncognitoProfile()) {
++    AddChildView(std::make_unique<open_arc::ChatButton>(browser_));
++  }
+ #endif
+ 
+   // Open Arc: in a split, the toolbar ends with a button to close its side.
+diff --git a/ui/color/color_provider_key.h b/ui/color/color_provider_key.h
+index 12f9ac26ef..f0b505233e 100644
+--- a/ui/color/color_provider_key.h
++++ b/ui/color/color_provider_key.h
+@@ -151,6 +151,8 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
+   // Open Arc: the color at the top of the active page, which Dia's toolbar
+   // takes on.
+   std::optional<SkColor> open_arc_page_color = std::nullopt;
++  // Open Arc: whether the window is incognito, which Dia colors differently.
++  bool open_arc_incognito = false;
+ 
+   // TODO(crbug.com/537023567): Populate the hash and context from
+   // WindowAndroid.
+@@ -178,13 +180,14 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
+                     frame_type, frame_style, user_color_source, user_color,
+                     scheme_variant, custom_theme, lhs_app_controller,
+                     app_background_color, system_theme_version,
+-                    open_arc_page_color) ==
++                    open_arc_page_color, open_arc_incognito) ==
+            std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                     other.system_theme, other.frame_type, other.frame_style,
+                     other.user_color_source, other.user_color,
+                     other.scheme_variant, other.custom_theme,
+                     rhs_app_controller, other.app_background_color,
+-                    other.system_theme_version, other.open_arc_page_color);
++                    other.system_theme_version, other.open_arc_page_color,
++                    other.open_arc_incognito);
+ #endif
+   }
+ 
+@@ -207,13 +210,14 @@ struct COMPONENT_EXPORT(COLOR_PROVIDER_KEY) ColorProviderKey {
+                     frame_type, frame_style, user_color_source, user_color,
+                     scheme_variant, custom_theme, lhs_app_controller,
+                     app_background_color, system_theme_version,
+-                    open_arc_page_color) <
++                    open_arc_page_color, open_arc_incognito) <
+            std::tie(other.color_mode, other.contrast_mode, other.forced_colors,
+                     other.system_theme, other.frame_type, other.frame_style,
+                     other.user_color_source, other.user_color,
+                     other.scheme_variant, other.custom_theme,
+                     rhs_app_controller, other.app_background_color,
+-                    other.system_theme_version, other.open_arc_page_color);
++                    other.system_theme_version, other.open_arc_page_color,
++                    other.open_arc_incognito);
+ #endif
+   }
+ };
