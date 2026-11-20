@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:09:39 -0800
+Subject: [PATCH] Match Dia's settings window in light mode
+
+In light mode the pane list's panel is #FAFAFA rimmed in white, and
+casts a soft shadow about it; its selection is Dia's own blue, given in
+Display P3 as Dia's is, rather than the accent color. Measured from
+Dia's light settings window.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/cocoa/open_arc_settings_window.mm      | 64 ++++++++++++++-----
+ 1 file changed, 47 insertions(+), 17 deletions(-)
+
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.mm b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+index 2175e9058e..f96f3a0044 100644
+--- a/chrome/browser/ui/cocoa/open_arc_settings_window.mm
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+@@ -46,6 +46,29 @@
+ constexpr CGFloat kGroupRadius = 10;
+ constexpr CGFloat kGroupGap = 20;
+ 
++bool IsDarkAppearance(NSAppearance* appearance) {
++  return [[appearance bestMatchFromAppearancesWithNames:@[
++    NSAppearanceNameAqua, NSAppearanceNameDarkAqua
++  ]] isEqualToString:NSAppearanceNameDarkAqua];
++}
++
++// Dia's selection in the pane list: its own blue, not the accent color.
++// Its values are Display P3's (#0078FC in light mode).
++NSColor* SelectionColor() {
++  return [NSColor colorWithName:nil
++                dynamicProvider:^NSColor*(NSAppearance* appearance) {
++                  return IsDarkAppearance(appearance)
++                             ? [NSColor colorWithDisplayP3Red:0.04
++                                                        green:0.52
++                                                         blue:1
++                                                        alpha:1]
++                             : [NSColor colorWithDisplayP3Red:0
++                                                        green:0.47
++                                                         blue:0.99
++                                                        alpha:1];
++                }];
++}
++
+ NSColor* GroupFillColor() {
+   return [NSColor colorWithName:nil
+                 dynamicProvider:^NSColor*(NSAppearance* appearance) {
+@@ -162,14 +185,14 @@ - (void)drawRect:(NSRect)dirtyRect {
+ }
+ @end
+ 
+-// A row of the pane list. Dia's selection is a pill in the accent color,
++// A row of the pane list. Dia's selection is a pill in its own blue,
+ // 9.5 in from the panel's sides.
+ @interface OpenArcSettingsRowView : NSTableRowView
+ @end
+ 
+ @implementation OpenArcSettingsRowView
+ - (void)drawSelectionInRect:(NSRect)dirtyRect {
+-  [[NSColor controlAccentColor] setFill];
++  [SelectionColor() setFill];
+   [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 9.5, 0)
+                                    xRadius:8
+                                    yRadius:8] fill];
+@@ -263,23 +286,30 @@ - (void)buildWindow {
+                                               kWindowHeight - 2 * kPanelInset)];
+   sidebar.boxType = NSBoxCustom;
+   sidebar.titlePosition = NSNoTitle;
+-  sidebar.borderWidth = 0;
+   sidebar.contentViewMargins = NSZeroSize;
+-  // A shade darker than the window in dark mode, lighter in light.
+-  sidebar.fillColor = [NSColor
+-        colorWithName:nil
+-      dynamicProvider:^NSColor*(NSAppearance* appearance) {
+-        const bool dark = [[appearance bestMatchFromAppearancesWithNames:@[
+-          NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+-        ]] isEqualToString:NSAppearanceNameDarkAqua];
+-        return dark ? [NSColor colorWithWhite:0 alpha:0.18]
+-                    : [NSColor colorWithWhite:1 alpha:0.6];
+-      }];
++  sidebar.cornerRadius = kPanelRadius;
++  // Dia's panel is a shade darker than the window in dark mode; in light
++  // mode it is #FAFAFA, rimmed in white. It casts a soft shadow about it.
++  sidebar.fillColor =
++      [NSColor colorWithName:nil
++             dynamicProvider:^NSColor*(NSAppearance* appearance) {
++               return IsDarkAppearance(appearance)
++                          ? [NSColor colorWithWhite:0 alpha:0.18]
++                          : [NSColor colorWithWhite:0.98 alpha:1];
++             }];
++  sidebar.borderWidth = 0.5;
++  sidebar.borderColor =
++      [NSColor colorWithName:nil
++             dynamicProvider:^NSColor*(NSAppearance* appearance) {
++               return IsDarkAppearance(appearance)
++                          ? [NSColor colorWithWhite:0.5 alpha:0.25]
++                          : NSColor.whiteColor;
++             }];
++  NSShadow* shadow = [[NSShadow alloc] init];
++  shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.1];
++  shadow.shadowBlurRadius = 11;
+   sidebar.wantsLayer = YES;
+-  sidebar.layer.cornerRadius = kPanelRadius;
+-  sidebar.layer.masksToBounds = YES;
+-  sidebar.layer.borderWidth = 0.5;
+-  sidebar.layer.borderColor = [NSColor colorWithWhite:0.5 alpha:0.25].CGColor;
++  sidebar.shadow = shadow;
+   sidebar.autoresizingMask = NSViewHeightSizable;
+   [content addSubview:sidebar];
+ 
