@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:46:51 -0800
+Subject: [PATCH] Ask for the clipboard, MIDI and camera with microphone as Dia
+ does
+
+Dia's permission popover also asks "to access your clipboard?", "to
+access your MIDI devices?" and, for the two together, "to access your
+camera, microphone?". Ours left those to Chromium's prompt.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd            |  9 +++++++
+ .../ui/views/open_arc/permission_popover.cc   | 25 +++++++++++++++----
+ 2 files changed, 29 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index e588ca49cf..2a098df530 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10724,6 +10724,15 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_PERMISSION_MICROPHONE" desc="Question in the permission popover when a site asks to use the microphone.">
+         Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your microphone?
+       </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_CAMERA_MICROPHONE" desc="Question in the permission popover when a site asks to use the camera and the microphone together.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your camera, microphone?
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_CLIPBOARD" desc="Question in the permission popover when a site asks to read the clipboard.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your clipboard?
++      </message>
++      <message name="IDS_OPEN_ARC_PERMISSION_MIDI" desc="Question in the permission popover when a site asks to use MIDI devices.">
++        Allow <ph name="SITE">$1<ex>https://example.com</ex></ph> to access your MIDI devices?
++      </message>
+       <message name="IDS_OPEN_ARC_PERMISSION_BLOCK" desc="Button in the permission popover that refuses the site's request for good.">
+         Block
+       </message>
+diff --git a/chrome/browser/ui/views/open_arc/permission_popover.cc b/chrome/browser/ui/views/open_arc/permission_popover.cc
+index bcc52ad9d1..354a122ef3 100644
+--- a/chrome/browser/ui/views/open_arc/permission_popover.cc
++++ b/chrome/browser/ui/views/open_arc/permission_popover.cc
+@@ -141,6 +141,10 @@ std::optional<Ask> AskFor(permissions::RequestType type) {
+       return Ask{IDS_OPEN_ARC_PERMISSION_CAMERA, "camera.fill"};
+     case permissions::RequestType::kMicStream:
+       return Ask{IDS_OPEN_ARC_PERMISSION_MICROPHONE, "mic.fill"};
++    case permissions::RequestType::kClipboard:
++      return Ask{IDS_OPEN_ARC_PERMISSION_CLIPBOARD, "clipboard.fill"};
++    case permissions::RequestType::kMidiSysex:
++      return Ask{IDS_OPEN_ARC_PERMISSION_MIDI, "pianokeys"};
+     default:
+       return std::nullopt;
+   }
+@@ -467,13 +471,24 @@ PermissionPopover::~PermissionPopover() {
+ std::unique_ptr<permissions::PermissionPrompt> CreatePermissionPopover(
+     content::WebContents* web_contents,
+     permissions::PermissionPrompt::Delegate* delegate) {
+-  // Dia words one request at a time; a pair (camera with microphone) or a
+-  // kind it wasn't seen asking for keeps Chromium's prompt.
++  // Dia words one request at a time, but for camera with microphone, which
++  // it asks for together; a kind it wasn't seen asking for keeps Chromium's
++  // prompt.
+   const auto& requests = delegate->Requests();
+-  if (requests.size() != 1) {
+-    return nullptr;
++  std::optional<Ask> ask;
++  if (requests.size() == 1) {
++    ask = AskFor(requests.front()->request_type());
++  } else if (requests.size() == 2) {
++    const auto first = requests[0]->request_type();
++    const auto second = requests[1]->request_type();
++    using permissions::RequestType;
++    if ((first == RequestType::kCameraStream &&
++         second == RequestType::kMicStream) ||
++        (first == RequestType::kMicStream &&
++         second == RequestType::kCameraStream)) {
++      ask = Ask{IDS_OPEN_ARC_PERMISSION_CAMERA_MICROPHONE, "camera.fill"};
++    }
+   }
+-  const std::optional<Ask> ask = AskFor(requests.front()->request_type());
+   if (!ask) {
+     return nullptr;
+   }
