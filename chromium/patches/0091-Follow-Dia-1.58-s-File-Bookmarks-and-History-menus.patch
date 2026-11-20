@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:10:45 -0800
+Subject: [PATCH] Follow Dia 1.58's File, Bookmarks and History menus
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Print follows Share directly, the Bookmarks menu leads with Bookmark
+This Page, and the History menu is the one item Show History…, listing
+no pages.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/app/generated_resources.grd             |  6 ++++++
+ chrome/browser/ui/cocoa/history_menu_bridge.mm |  4 ++++
+ chrome/browser/ui/cocoa/main_menu_builder.mm   | 15 ++++++++-------
+ 3 files changed, 18 insertions(+), 7 deletions(-)
+
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index 0c8566809a..680616f2c6 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -10676,6 +10676,12 @@ Keep your key file in a safe place. You will need it to create new versions of y
+       <message name="IDS_OPEN_ARC_NEW_GROUP_WITH_TAB_MAC" desc="In Title Case: The Tabs menu item that puts the active tab in a new group.">
+         New Group with Tab
+       </message>
++      <message name="IDS_OPEN_ARC_BOOKMARK_THIS_PAGE_MAC" desc="In Title Case: The Bookmarks menu item that bookmarks the active tab.">
++        Bookmark This Page
++      </message>
++      <message name="IDS_OPEN_ARC_SHOW_HISTORY_MAC" desc="In Title Case: The History menu's only item, which opens the history page.">
++        Show History…
++      </message>
+       <message name="IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC" desc="In Title Case: The Tabs menu item that bookmarks the active tab.">
+         Add to Bookmarks…
+       </message>
+diff --git a/chrome/browser/ui/cocoa/history_menu_bridge.mm b/chrome/browser/ui/cocoa/history_menu_bridge.mm
+index 12871282f4..d0b34a17f3 100644
+--- a/chrome/browser/ui/cocoa/history_menu_bridge.mm
++++ b/chrome/browser/ui/cocoa/history_menu_bridge.mm
+@@ -598,6 +598,10 @@
+   }
+ 
+   NSMenu* menu = HistoryMenu();
++  // Open Arc: like Dia 1.58, the History menu lists no pages.
++  if ([menu indexOfItemWithTag:kVisitedTitle] == -1) {
++    return;
++  }
+   ClearMenuSection(menu, kVisited);
+   NSInteger top_item = [menu indexOfItemWithTag:kVisitedTitle] + 1;
+ 
+diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
+index a6bf9b2e13..ccfb196d59 100644
+--- a/chrome/browser/ui/cocoa/main_menu_builder.mm
++++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
+@@ -157,7 +157,9 @@
+                   .remove_if(is_pwa),
+               Item(IDS_OPEN_ARC_SHARE_MAC)
+                   .remove_if(is_pwa),
+-              Item().is_separator(),
++              // Open Arc: Dia's Print follows Share directly.
++              Item().is_separator()
++                  .remove_if(!is_pwa),
+               Item(IDS_PRINT)
+                   .command_id(IDC_PRINT),
+           })
+@@ -409,17 +411,16 @@
+       Item(IDS_HISTORY_MENU_MAC)
+           .tag(IDC_HISTORY_MENU)
+           .submenu({
+-              // Open Arc: like Dia, only the recently visited pages. Apps
+-              // have no Tabs menu, so Back and Forward stay here.
++              // Open Arc: like Dia 1.58, only Show History…. Apps have no
++              // Tabs menu, so Back and Forward stay here.
+               Item(IDS_HISTORY_BACK_MAC)
+                   .command_id(IDC_BACK)
+                   .remove_if(!is_pwa),
+               Item(IDS_HISTORY_FORWARD_MAC)
+                   .command_id(IDC_FORWARD)
+                   .remove_if(!is_pwa),
+-              Item(IDS_HISTORY_VISITED_MAC)
+-                  .tag(HistoryMenuBridge::kVisitedTitle)
+-                  .is_section_header()
++              Item(IDS_OPEN_ARC_SHOW_HISTORY_MAC)
++                  .command_id(IDC_SHOW_HISTORY)
+                   .remove_if(is_pwa),
+           })
+           .Build();
+@@ -442,7 +443,7 @@
+           .tag(AppMenuModel::kBookmarksMenuPlaceholder)
+           .submenu({
+               // Open Arc: Dia's items.
+-              Item(IDS_OPEN_ARC_ADD_TO_BOOKMARKS_MAC)
++              Item(IDS_OPEN_ARC_BOOKMARK_THIS_PAGE_MAC)
+                   .command_id(IDC_BOOKMARK_THIS_TAB),
+               Item(IDS_OPEN_ARC_MANAGE_BOOKMARKS_MAC)
+                   .command_id(IDC_SHOW_BOOKMARK_MANAGER),
