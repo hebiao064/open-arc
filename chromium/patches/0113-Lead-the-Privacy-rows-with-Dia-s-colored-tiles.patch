@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 01:56:07 -0800
+Subject: [PATCH] Lead the Privacy rows with Dia's colored tiles
+
+Dia's Content blocking rows each start with a tile 20 square: a white
+hand on red for Block ads, sunglasses on yellow for Block trackers.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../ui/cocoa/open_arc_settings_window.mm      | 85 ++++++++++++++++++-
+ 1 file changed, 83 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/cocoa/open_arc_settings_window.mm b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+index 09158b71d1..fecb4d0cef 100644
+--- a/chrome/browser/ui/cocoa/open_arc_settings_window.mm
++++ b/chrome/browser/ui/cocoa/open_arc_settings_window.mm
+@@ -378,6 +378,52 @@ - (void)setBackgroundStyle:(NSBackgroundStyle)backgroundStyle {
+ 
+ // A row of the pane list. Dia's selection is a pill in its own blue,
+ // 9.5 in from the panel's sides.
++// The colored tile Dia sets before some rows: 20 square, corners rounded 5,
++// a symbol in its middle.
++@interface OpenArcSettingsTile : NSView
++- (instancetype)initWithSymbol:(NSString*)symbol
++                          tile:(NSColor*)tile
++                         glyph:(NSColor*)glyph;
++@end
++
++@implementation OpenArcSettingsTile {
++  NSString* __strong _symbol;
++  NSColor* __strong _tile;
++  NSColor* __strong _glyph;
++}
++
++- (instancetype)initWithSymbol:(NSString*)symbol
++                          tile:(NSColor*)tile
++                         glyph:(NSColor*)glyph {
++  if ((self = [super initWithFrame:NSMakeRect(0, 0, 20, 20)])) {
++    _symbol = symbol;
++    _tile = tile;
++    _glyph = glyph;
++  }
++  return self;
++}
++
++- (void)drawRect:(NSRect)dirtyRect {
++  [_tile setFill];
++  [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:5 yRadius:5]
++      fill];
++  NSImage* image = [NSImage imageWithSystemSymbolName:_symbol
++                             accessibilityDescription:nil];
++  NSImageSymbolConfiguration* config = [[NSImageSymbolConfiguration
++      configurationWithPointSize:11
++                          weight:NSFontWeightSemibold]
++      configurationByApplyingConfiguration:
++          [NSImageSymbolConfiguration
++              configurationWithPaletteColors:@[ _glyph ]]];
++  image = [image imageWithSymbolConfiguration:config];
++  const NSSize size = image.size;
++  [image drawInRect:NSMakeRect(std::round((20 - size.width) / 2),
++                               std::round((20 - size.height) / 2), size.width,
++                               size.height)];
++}
++
++@end
++
+ @interface OpenArcSettingsRowView : NSTableRowView
+ @end
+ 
+@@ -720,6 +766,27 @@ - (void)addRow:(NSString*)title
+   group.rowCount += 1;
+ }
+ 
++// A row led by one of Dia's colored tiles: the tile 9.5 into the group, the
++// label 9.5 after it.
++- (void)addRow:(NSString*)title
++       control:(NSView*)control
++       toGroup:(OpenArcSettingsGroup*)group
++          tile:(OpenArcSettingsTile*)tile {
++  const CGFloat y = [group topOfRow:group.rowCount];
++  [self addRow:title control:control toGroup:group];
++  tile.frame = NSMakeRect(9.5, y + std::round((kRowHeight - 20) / 2), 20, 20);
++  [group addSubview:tile];
++  for (NSView* view in group.subviews) {
++    if ([view isKindOfClass:[NSTextField class]] &&
++        [static_cast<NSTextField*>(view).stringValue isEqualToString:title]) {
++      NSRect frame = view.frame;
++      frame.origin.x += 25.5;
++      frame.size.width -= 25.5;
++      view.frame = frame;
++    }
++  }
++}
++
+ - (void)finishGroup:(OpenArcSettingsGroup*)group {
+   NSRect frame = group.frame;
+   frame.size.height = [group topOfRow:group.rowCount];
+@@ -829,7 +896,14 @@ - (void)buildPrivacyPane {
+                                     : CONTENT_SETTING_ALLOW);
+                        }
+                      }]
+-       toGroup:group];
++       toGroup:group
++          tile:[[OpenArcSettingsTile alloc]
++                   initWithSymbol:@"hand.raised.fill"
++                             tile:[NSColor colorWithDisplayP3Red:0xE9 / 255.
++                                                           green:0x4C / 255.
++                                                            blue:0x46 / 255.
++                                                           alpha:1]
++                            glyph:NSColor.whiteColor]];
+   // Dia's Block trackers, as the browser's blocking of third-party cookies.
+   PrefService* prefs = _profile->GetPrefs();
+   [self addRow:@"Block trackers"
+@@ -849,7 +923,14 @@ - (void)buildPrivacyPane {
+                                           kIncognitoOnly));
+                        }
+                      }]
+-       toGroup:group];
++       toGroup:group
++          tile:[[OpenArcSettingsTile alloc]
++                   initWithSymbol:@"sunglasses.fill"
++                             tile:[NSColor colorWithDisplayP3Red:0xF6 / 255.
++                                                           green:0xCD / 255.
++                                                            blue:0x46 / 255.
++                                                           alpha:1]
++                            glyph:[NSColor colorWithWhite:0.15 alpha:1]]];
+   [self finishGroup:group];
+ 
+   // Dia's Advanced Settings button, which leads on to the browser's own
