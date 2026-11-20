@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Fri, 20 Nov 2026 00:48:10 -0800
+Subject: [PATCH] Give the New Tab row a tab's height and hover fill, as Dia
+ does
+
+Dia's "+ New Tab" row is as tall as a tab, sits 3 below the last one and
+takes a tab's hover fill under the pointer. Ours was 30 tall, 9 below,
+and showed nothing on hover.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../frame/vertical_tab_strip_region_view.cc   | 19 ++++++--------
+ .../tabs/shared/tab_strip_flat_edge_button.cc | 25 +++++++++++++++++++
+ .../tabs/shared/tab_strip_flat_edge_button.h  |  2 ++
+ .../vertical_tab_strip_bottom_container.cc    |  7 ++++++
+ 4 files changed, 42 insertions(+), 11 deletions(-)
+
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index b81b6b1ddb..d304794bb5 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -195,15 +195,12 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kPreferred,
+                                views::MaximumFlexSizeRule::kUnbounded));
+-  // Open Arc: two less above, as below the tabs, puts the "+ New Tab" row
+-  // where Dia's is.
++  // Open Arc: the "+ New Tab" row, as tall as a tab, sits where Dia's does: 3
++  // below the last tab.
+   bottom_button_container_->SetProperty(
+       views::kMarginsKey,
+-      gfx::Insets::TLBR(
+-          GetLayoutConstant(
+-              LayoutConstant::kVerticalTabStripCollapsedVerticalPadding) -
+-              2,
+-          region_horizontal_padding, 0, region_horizontal_padding));
++      gfx::Insets::TLBR(3, region_horizontal_padding, 0,
++                        region_horizontal_padding));
+ 
+   gemini_button_ =
+       content_area_view_->AddChildView(std::make_unique<views::View>());
+@@ -942,12 +939,12 @@ void VerticalTabStripRegionView::AddTabStripView(
+       views::kFlexBehaviorKey,
+       views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
+                                views::MaximumFlexSizeRule::kPreferred));
+-  // Open Arc: two less below puts the "+ New Tab" row where Dia's is.
++  // Open Arc: nothing below puts the "+ New Tab" row where Dia's is, 3 under
++  // the last tab.
+   const int vertical_padding = GetLayoutConstant(
+       LayoutConstant::kVerticalTabStripCollapsedVerticalPadding);
+-  view->SetProperty(
+-      views::kMarginsKey,
+-      gfx::Insets::TLBR(vertical_padding, 0, vertical_padding - 2, 0));
++  view->SetProperty(views::kMarginsKey,
++                    gfx::Insets::TLBR(vertical_padding, 0, 0, 0));
+ 
+   views::View* const content_parent =
+       content_area_view_ ? content_area_view_.get() : this;
+diff --git a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+index 7ac247f305..eb7713ca07 100644
+--- a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
++++ b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.cc
+@@ -245,6 +245,19 @@ void TabStripFlatEdgeButton::NotifyWillInvokeAction() {
+ }
+ 
+ void TabStripFlatEdgeButton::OnPaintBackground(gfx::Canvas* canvas) {
++  if (dia_new_tab_style_ && paint_transparent_) {
++    // Dia's New Tab row takes a tab's hover fill under the pointer.
++    if (GetState() == STATE_HOVERED || GetState() == STATE_PRESSED) {
++      cc::PaintFlags hover;
++      hover.setAntiAlias(true);
++      hover.setColor(GetColorProvider()->GetColor(
++          kColorTabBackgroundInactiveHoverFrameActive));
++      const float radius =
++          GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius);
++      canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), radius, hover);
++    }
++    return;
++  }
+   if (paint_transparent_) {
+     return;
+   }
+@@ -275,6 +288,17 @@ void TabStripFlatEdgeButton::OnThemeChanged() {
+                    : kColorTabStripControlButtonInkDropFrameInactive,
+       frame_active ? kColorTabStripControlButtonInkDropRipple
+                    : kColorTabStripControlButtonInkDropRippleFrameInactive);
++  UpdateDiaInkDrop();
++}
++
++void TabStripFlatEdgeButton::UpdateDiaInkDrop() {
++  if (!dia_new_tab_style_) {
++    return;
++  }
++  // The expanded row paints its own hover fill, a tab's.
++  views::InkDrop::Get(this)->SetMode(
++      paint_transparent_ ? views::InkDropHost::InkDropMode::OFF
++                         : views::InkDropHost::InkDropMode::ON);
+ }
+ 
+ bool TabStripFlatEdgeButton::GetHitTestMask(SkPath* mask) const {
+@@ -318,6 +342,7 @@ void TabStripFlatEdgeButton::SetPaintTransparent(bool paint_transparent) {
+     return;
+   }
+   paint_transparent_ = paint_transparent;
++  UpdateDiaInkDrop();
+   SchedulePaint();
+ }
+ 
+diff --git a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
+index cb52cde90c..3a7a357ba9 100644
+--- a/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
++++ b/chrome/browser/ui/views/tabs/shared/tab_strip_flat_edge_button.h
+@@ -72,6 +72,8 @@ class TabStripFlatEdgeButton : public views::LabelButton,
+   bool paint_transparent_for_testing() const { return paint_transparent_; }
+ 
+  private:
++  void UpdateDiaInkDrop();
++
+   // views::View:
+   void AddedToWidget() override;
+   void RemovedFromWidget() override;
+diff --git a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+index bcf2a59ed3..818f948a8b 100644
+--- a/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
++++ b/chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.cc
+@@ -108,6 +108,13 @@ void VerticalTabStripBottomContainer::UpdateButtonStyles(bool collapsed) {
+ 
+   // Open Arc: a plain row while expanded, like a tab.
+   new_tab_button_->SetPaintTransparent(!collapsed);
++  // As tall as a tab while expanded, as Dia's is.
++  const int button_size =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripNewTabButtonSize);
++  new_tab_button_->SetPreferredSize(gfx::Size(
++      button_size, collapsed ? button_size
++                             : GetLayoutConstant(
++                                   LayoutConstant::kVerticalTabHeight)));
+ 
+   new_tab_button_->SetInsets(GetLayoutInsets(
+       collapsed ? LayoutInset::VERTICAL_TAB_STRIP_BOTTOM_BUTTON_COLLAPSED
