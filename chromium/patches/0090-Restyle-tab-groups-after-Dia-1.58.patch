@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Thu, 19 Nov 2026 23:01:09 -0800
+Subject: [PATCH] Restyle tab groups after Dia 1.58
+
+Dia 1.58's group row is 38 tall, its first tab following directly; the
+box starts 3 below the row before it, ends 2 below its last tab and 3
+past its tabs' trailing edge. A new group is named "Group 1" and so on,
+and shows Dia's dim group icon unless its first tab has a favicon.
+Measured from Dia's sidebar.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/ui/tabs/tab_strip_model.cc     |  6 +++++
+ .../tabs/common/tab_group_header_view.cc      | 15 +++++++++--
+ .../ui/views/tabs/common/tab_group_view.cc    |  3 ++-
+ .../ui/views/tabs/common/tab_group_view.h     |  7 ++++--
+ .../common/tab_group_view_vertical_layout.cc  | 25 ++++++++++++-------
+ 5 files changed, 42 insertions(+), 14 deletions(-)
+
+diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
+index 2a3a17c193..947655d513 100644
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -4906,7 +4906,13 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
+       std::make_unique<tabs::TabGroupTabCollection>(
+           factory, new_group,
+           tab_groups::TabGroupVisualData(
++#if BUILDFLAG(IS_MAC)
++              // Open Arc: Dia names a new group "Group 1", and so on.
++              u"Group " + base::NumberToString16(
++                              group_model_->ListTabGroups().size() + 1),
++#else
+               std::u16string(),
++#endif
+               group_model_->GetNextColor(base::PassKey<TabStripModel>())));
+   group_collection->GetTabGroup()->SetIsEphemeral(is_ephemeral);
+   group_model_->AddTabGroup(group_collection->GetTabGroup(),
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+index 481e2f64c9..3b7fbcaeb2 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_header_view.cc
+@@ -29,6 +29,7 @@
+ #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
+ #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
+ #include "chrome/grit/generated_resources.h"
++#include "components/favicon/content/content_favicon_driver.h"
+ #include "components/data_sharing/public/features.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "components/tab_groups/tab_group_id.h"
+@@ -918,13 +919,23 @@ void TabGroupHeaderView::UpdateOpenArcIcon() {
+   if (picked != OpenArcGroupIcons().end()) {
+     icon = TabUIHelper::MakeCustomIcon(picked->second);
+   }
++  // Dia shows the first tab's favicon if it has one, or else its group icon.
+   if (icon.IsEmpty() && first) {
+-    icon = TabUIHelper::From(first)->GetFavicon();
++    const favicon::ContentFaviconDriver* const favicon_driver =
++        favicon::ContentFaviconDriver::FromWebContents(first->GetContents());
++    if (favicon_driver && favicon_driver->FaviconIsValid()) {
++      icon = TabUIHelper::From(first)->GetFavicon();
++    }
+   }
+   if (icon.IsEmpty()) {
++    // Dia's group icon is dim: about a third of the way from the box to
++    // the titles.
+     icon = ui::ImageModel::FromVectorIcon(
+         kOpenArcTabGroupIcon,
+-        GetColorProvider()->GetColor(kColorOpenArcSidebarIcon), kIconSize);
++        SkColorSetA(GetColorProvider()->GetColor(
++                        kColorTabForegroundInactiveFrameActive),
++                    0x59),
++        kIconSize);
+   }
+   open_arc_icon_->SetImage(icon);
+   open_arc_icon_->SetImageSize(gfx::Size(kIconSize, kIconSize));
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.cc b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+index b3104d8cae..626b8b3f16 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.cc
+@@ -225,7 +225,8 @@ void TabGroupView::OnPaint(gfx::Canvas* canvas) {
+   const float radius =
+       GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius);
+   gfx::RectF box(GetLocalBounds());
+-  box.Inset(gfx::InsetsF::TLBR(0, 0, kOpenArcBoxBottomMargin, 0));
++  box.Inset(gfx::InsetsF::TLBR(kOpenArcBoxTopMargin, 0,
++                               kOpenArcBoxBottomMargin, 0));
+   cc::PaintFlags flags;
+   flags.setAntiAlias(true);
+   flags.setColor(fill);
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view.h b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+index 7c2f8924cd..d314d256d9 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view.h
+@@ -39,8 +39,11 @@ class TabGroupView : public TabCollectionZOrderManager,
+  public:
+   // Open Arc: Dia indents grouped tabs by 16.
+   static constexpr int kTabLeadingPadding = 16;
+-  // Open Arc: the gap Dia leaves below a group's box.
+-  static constexpr int kOpenArcBoxBottomMargin = 5;
++  // Open Arc: the gaps Dia leaves above and below a group's box, beyond
++  // the gap between rows, and between its tabs and its trailing edge.
++  static constexpr int kOpenArcBoxTopMargin = 3;
++  static constexpr int kOpenArcBoxBottomMargin = 3;
++  static constexpr int kOpenArcBoxTrailing = 3;
+ 
+   explicit TabGroupView(TabCollectionNode* collection_node);
+   TabGroupView(const TabGroupView&) = delete;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+index 5962b7d9ea..a793c02525 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_group_view_vertical_layout.cc
+@@ -18,11 +18,12 @@
+ #include "ui/views/view.h"
+ 
+ namespace {
+-constexpr int kTabVerticalPadding = 2;
++// Open Arc: Dia's tab rows are 41 apart.
++constexpr int kTabVerticalPadding = 3;
+ constexpr int kGroupLineWidth = 2;
+ constexpr int kGroupLineCollapsedLeadingPadding = 6;
+-// Open Arc: Dia's group rows are 30 tall, with no margin around them.
+-constexpr int kGroupHeaderHeight = 30;
++// Open Arc: Dia's group rows are 38 tall, with no margin around them.
++constexpr int kGroupHeaderHeight = 38;
+ constexpr int kGroupHeaderVerticalMargin = 0;
+ constexpr int kFocusedHeadersGap = 2;
+ }  // namespace
+@@ -76,8 +77,9 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+     }
+   }
+ 
+-  // Open Arc: the header sits 2 inside the group's box.
+-  constexpr int kOpenArcBoxInset = 2;
++  // Open Arc: the group's box starts 3 below the row before it, and the
++  // header at its top.
++  constexpr int kOpenArcBoxInset = TabGroupView::kOpenArcBoxTopMargin;
+   const bool open_arc_box =
+       tab_strip_collapse_state ==
+           tabs::VerticalTabStripCollapseState::kExpanded &&
+@@ -97,8 +99,8 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+                                      TabGroupView().group_header_->GetVisible(),
+                                      header_bounds);
+ 
+-  // Open Arc: Dia leaves 3 between the group row and its first tab.
+-  constexpr int kOpenArcHeaderBottomGap = 1;
++  // Open Arc: Dia's first grouped tab follows the group row directly.
++  constexpr int kOpenArcHeaderBottomGap = -kTabVerticalPadding;
+   height += header_bounds.height() + kGroupHeaderVerticalMargin +
+             kTabVerticalPadding + kOpenArcHeaderBottomGap;
+   width = std::max(width, header_bounds.width() + header_bounds.x());
+@@ -143,6 +145,10 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+     // and take up the available width excluding trailing horizontal padding.
+     if (size_bounds.width().is_bounded()) {
+       bounds.set_width(size_bounds.width().value() - bounds.x());
++      // Open Arc: Dia's grouped tabs stop 3 short of the box's edge.
++      if (open_arc_box) {
++        bounds.set_width(bounds.width() - TabGroupView::kOpenArcBoxTrailing);
++      }
+     }
+     layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
+     height += bounds.height() + kTabVerticalPadding;
+@@ -167,7 +173,8 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+   // Add extra padding below the group if not collapsed.
+   const bool is_group_collapsed = TabGroupView().IsCollapsed();
+   if (!is_group_collapsed) {
+-    height += kTabVerticalPadding;
++    // Open Arc: Dia's box ends 2 below its last tab.
++    height += open_arc_box ? 2 : kTabVerticalPadding;
+   }
+ 
+   // If the group is focused and we are handling a drag, we need to account for
+@@ -187,7 +194,7 @@ views::ProposedLayout TabGroupViewVerticalLayout::CalculateProposedLayout(
+                  : std::max(height, dragged_view_bottom));
+   if (open_arc_box) {
+     if (is_group_collapsed) {
+-      layouts.host_size.Enlarge(0, 2 * kOpenArcBoxInset);
++      layouts.host_size.Enlarge(0, kOpenArcBoxInset);
+     }
+     layouts.host_size.Enlarge(0, TabGroupView::kOpenArcBoxBottomMargin);
+   }
