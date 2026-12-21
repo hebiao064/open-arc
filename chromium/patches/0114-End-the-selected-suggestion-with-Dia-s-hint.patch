@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sun, 20 Dec 2026 22:52:14 -0800
+Subject: [PATCH] End the selected suggestion with Dia's hint
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dia 1.60's selected suggestion ends with a dim hint: the keys ⇧⌘↩, or,
+for a page that is already open, "Hold ⌘ to switch →". Such a row shows
+just the page's title, and there is neither a "Switch to this tab"
+button nor a button to remove a suggestion. ⌘ with Return on such a row
+goes to the open tab.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../searchbox/searchbox_handler.cc            | 14 +++++++++-
+ components/omnibox/browser/searchbox.mojom    |  3 ++
+ .../composebox/composebox_proxy.ts            |  1 +
+ .../searchbox/searchbox_browser_proxy.ts      |  1 +
+ .../searchbox/searchbox_match.css             | 28 ++++++++++++++++++-
+ .../searchbox/searchbox_match.html.ts         |  5 ++++
+ .../searchbox/searchbox_match.ts              |  4 +++
+ 7 files changed, 54 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc b/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
+index 22053150a0..41da5fcf88 100644
+--- a/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
++++ b/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
+@@ -1113,6 +1113,7 @@ SearchboxHandler::CreateAutocompleteMatch(
+   mojom_match->suggest_template =
+       suggest_template_info::CreateSuggestTemplateInfo(match);
+   mojom_match->secondary_text_is_url = SecondaryTextIsUrl(match);
++  mojom_match->has_tab_match = match.has_tab_match.value_or(false);
+   if (!match.from_keyword) {
+     for (const auto& action : match.actions) {
+ // TODO(b/544764632): Implement Pedals for Android.
+@@ -1121,6 +1122,11 @@ SearchboxHandler::CreateAutocompleteMatch(
+         continue;
+       }
+ #endif
++      // Open Arc: Dia has no "Switch to this tab" button; its row says
++      // "Hold ⌘ to switch" instead.
++      if (action->ActionId() == OmniboxActionId::TAB_SWITCH) {
++        continue;
++      }
+       std::string icon_path;
+       if (action->GetIconImage().IsEmpty()) {
+         icon_path = AutocompleteIconToResourceName(action->GetVectorIcon());
+@@ -1661,9 +1667,10 @@ void SearchboxHandler::OpenAutocompleteMatch(
+   TRACE_EVENT("omnibox", "SearchboxHandler::OpenAutocompleteMatch", "line",
+               line);
+   const base::TimeTicks timestamp = base::TimeTicks::Now();
+-  const WindowOpenDisposition disposition = ComputeWindowOpenDisposition(
++  WindowOpenDisposition disposition = ComputeWindowOpenDisposition(
+       mouse_button, modifiers->alt_key, modifiers->ctrl_key,
+       modifiers->meta_key, modifiers->shift_key, via_keyboard);
++  const bool open_arc_switch = modifiers->meta_key && !modifiers->shift_key;
+ 
+   if (line == static_cast<uint8_t>(OmniboxPopupSelection::kNoMatch)) {
+     const OmniboxPopupSelection selection(OmniboxPopupSelection::kNoMatch);
+@@ -1715,6 +1722,11 @@ void SearchboxHandler::OpenAutocompleteMatch(
+     case MatchActivationStatus::kIndexOutOfBounds:
+       return;
+   }
++  // Open Arc: like Dia, ⌘ on a match whose page is already open goes to
++  // that tab.
++  if (open_arc_switch && match->has_tab_match.value_or(false)) {
++    disposition = WindowOpenDisposition::kSwitchToTab;
++  }
+   const OmniboxPopupSelection selection(line);
+   if (base::FeatureList::IsEnabled(
+           omnibox::kWebUISearchboxWithoutModelController)) {
+diff --git a/components/omnibox/browser/searchbox.mojom b/components/omnibox/browser/searchbox.mojom
+index bbe050b8a1..6bb3afec27 100644
+--- a/components/omnibox/browser/searchbox.mojom
++++ b/components/omnibox/browser/searchbox.mojom
+@@ -157,6 +157,9 @@ struct AutocompleteMatch {
+   // `fill_into_edit`, or, for an inline-autocompleted default match, the
+   // user's input text followed by `inline_autocompletion`.
+   UrlEmphasis? url_emphasis;
++  // Open Arc: whether a tab is already open at this match's URL. Dia's row
++  // then offers "Hold ⌘ to switch" in place of Chromium's button.
++  bool has_tab_match;
+ };
+ 
+ // Information about a suggested tab in the WebUI.
+diff --git a/ui/webui/resources/cr_components/composebox/composebox_proxy.ts b/ui/webui/resources/cr_components/composebox/composebox_proxy.ts
+index 116c2995ee..2d8c7fff8e 100644
+--- a/ui/webui/resources/cr_components/composebox/composebox_proxy.ts
++++ b/ui/webui/resources/cr_components/composebox/composebox_proxy.ts
+@@ -41,6 +41,7 @@ export function createAutocompleteMatch(
+     },
+     secondaryTextIsUrl: false,
+     urlEmphasis: null,
++    hasTabMatch: false,
+     ...config,
+   };
+ }
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_browser_proxy.ts b/ui/webui/resources/cr_components/searchbox/searchbox_browser_proxy.ts
+index 1d54d4af48..d31788b189 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_browser_proxy.ts
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_browser_proxy.ts
+@@ -42,6 +42,7 @@ export function createAutocompleteMatch(
+     suggestTemplate: createSuggestTemplateInfo(),
+     secondaryTextIsUrl: false,
+     urlEmphasis: null,
++    hasTabMatch: false,
+   };
+ 
+   return Object.assign(base, modifiers);
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.css b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+index bd35ac45f6..abb9db1da7 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.css
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+@@ -359,6 +359,32 @@
+   margin-inline-end: 1px;
+ }
+ 
++/* Open Arc: Dia's selected row ends with a dim hint, the keys that open it
++ * elsewhere or, for a page already open, "Hold ⌘ to switch"; 15 from the
++ * row's end. It has no button to remove a suggestion. */
++#openArcHint {
++  display: none;
++  flex-shrink: 0;
++  font-size: 13px;
++  /* The container pads 16 after its last child. */
++  margin-inline-end: -1px;
++  margin-inline-start: 8px;
++  opacity: .25;
++  white-space: nowrap;
++}
++
++:host([selected]) #openArcHint {
++  display: inline;
++}
++
++#openArcHint.switch {
++  margin-inline-end: -3px;
++}
++
++#openArcHintArrow {
++  margin-inline-start: 10px;
++}
++
+ :host-context(cr-searchbox-match:-webkit-any(:focus-within, [selected])) #remove {
+   --cr-icon-button-fill-color: var(--color-searchbox-results-icon-selected);
+ }
+@@ -373,7 +399,7 @@
+ :host-context(cr-searchbox-match[selected]):host-context(.vertical) #remove:not([hidden]),
+ #remove:focus-visible:not([hidden]),
+ #remove.selected:not([hidden]) {
+-  display: inline-flex;
++  display: none;
+ }
+ 
+ .selected:not(#action):not(#keyword) {
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts b/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts
+index 68999aedb5..13b5033525 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.html.ts
+@@ -66,6 +66,11 @@ export function getHtml(this: SearchboxMatchElement) {
+       </div>
+     `)}
+   </div>
++  <!-- Open Arc: Dia's dim hint at the end of the selected row. -->
++  <span id="openArcHint" aria-hidden="true"
++      class="${this.match.hasTabMatch ? 'switch' : ''}">${
++      this.match.hasTabMatch ? html`Hold ⌘ to switch<span
++          id="openArcHintArrow">→</span>` : html`⇧⌘↩`}</span>
+   <cr-icon-button id="remove"
+       class="action-icon icon-clear ${this.getRemoveCssClass_()}"
+       tabindex="${this.virtualFocusEnabled ? -1 : 3}"
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.ts b/ui/webui/resources/cr_components/searchbox/searchbox_match.ts
+index 11aa1f2430..2d8356fa50 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.ts
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.ts
+@@ -564,6 +564,10 @@ export class SearchboxMatchElement extends CrLitElement {
+     if (this.match?.type === ENTITY_MATCH_TYPE) {
+       return '';
+     }
++    // Open Arc: like Dia, a page that's already open shows just its title.
++    if (this.match?.hasTabMatch) {
++      return '';
++    }
+     return this.match?.suggestTemplate.secondaryText?.text ?? '';
+   }
+ 

@@ -1,0 +1,459 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Sun, 20 Dec 2026 22:52:17 -0800
+Subject: [PATCH] Offer suggestions in the incognito new tab page's search box
+
+The incognito new tab page is Chromium's own page restyled as Dia's
+search box, which left it without suggestions. Its controller now hands
+out a searchbox handler for the window's own, incognito, profile, and
+the page shows what it returns in the suggestion list the regular new
+tab page uses. Without the handler the box works as before.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ ...r_interface_binders_webui_parts_desktop.cc |   4 +-
+ .../incognito_tab.css                         |  18 +-
+ .../incognito_tab.html                        |   8 +
+ .../incognito_tab.js                          | 157 ++++++++++++++++++
+ chrome/browser/ui/webui/ntp/new_tab_ui.cc     |  38 ++++-
+ chrome/browser/ui/webui/ntp/new_tab_ui.h      |  25 ++-
+ .../ui/webui/ntp/ntp_resource_cache.cc        |  12 ++
+ 7 files changed, 257 insertions(+), 5 deletions(-)
+
+diff --git a/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc b/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
+index 4527310804..25b9fca003 100644
+--- a/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
++++ b/chrome/browser/chrome_browser_interface_binders_webui_parts_desktop.cc
+@@ -56,6 +56,7 @@
+ #include "chrome/browser/ui/webui/new_tab_footer/new_tab_footer.mojom.h"
+ #include "chrome/browser/ui/webui/new_tab_footer/new_tab_footer_ui.h"
+ #include "chrome/browser/ui/webui/new_tab_page/new_tab_page.mojom.h"
++#include "chrome/browser/ui/webui/ntp/new_tab_ui.h"
+ #include "chrome/browser/ui/webui/new_tab_page/new_tab_page_ui.h"
+ #include "chrome/browser/ui/webui/new_tab_page/ntp_promo/ntp_promo.mojom.h"
+ #include "chrome/browser/ui/webui/ntp_microsoft_auth/ntp_microsoft_auth_untrusted_ui.h"
+@@ -317,9 +318,10 @@ void PopulateChromeWebUIFrameBindersPartsDesktop(
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+       NewTabPageUI>(map);
+ 
++  // Open Arc: NewTabUI, the incognito new tab page, has Dia's search box.
+   RegisterWebUIControllerInterfaceBinder<searchbox::mojom::PageHandlerFactory,
+                                          NewTabPageUI, OmniboxPopupUI,
+-                                         OmniboxEverywhereUI>(map);
++                                         OmniboxEverywhereUI, NewTabUI>(map);
+ 
+   RegisterWebUIControllerInterfaceBinder<
+       omnibox_everywhere_debug::mojom::PageHandlerFactory, OmniboxEverywhereUI>(
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+index 2cc3115a75..536c458e7b 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+@@ -339,8 +339,8 @@ body {
+   border-radius: 20px;
+   box-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.09);
+   box-sizing: border-box;
+-  height: 112px;
+   left: 50%;
++  min-height: 112px;
+   margin-inline-start: max(-324px, 24px - 50vw);
+   position: absolute;
+   top: 39.5vh;
+@@ -389,6 +389,22 @@ body {
+   color: #9c9c9c;
+ }
+ 
++/* The suggestions, laid out as on the regular new tab page: rows inset 6,
++ * icons 16. */
++#openArcSuggestions {
++  --cr-searchbox-icon-size-in-searchbox: 16px;
++  --cr-searchbox-match-margin-inline: 6px;
++  --cr-searchbox-match-padding: 2px;
++  --cr-searchbox-match-padding-inline-start: 6px;
++  --cr-searchbox-match-text-padding-inline-start: 2px;
++  --cr-searchbox-results-margin-bottom: 0;
++  --cr-searchbox-results-padding-bottom: 8px;
++  --cr-searchbox-results-search-icon-size: 16px;
++  /* The selected row's fill, as on the regular new tab page. */
++  --color-searchbox-results-background-selected: #595e63;
++  font-size: 16px;
++}
++
+ #openArcFooter {
+   box-sizing: border-box;
+   display: flex;
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html
+index 050112960b..8ab1e43bed 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.html
+@@ -16,6 +16,11 @@ document.querySelector('#incognitothemecss').href =
+     'chrome://theme/css/incognito_tab_theme.css?' + Date.now();
+ </script>
+ <link rel="stylesheet" href="chrome://resources/css/text_defaults_md.css">
++<link rel="stylesheet" href="chrome://theme/colors.css?sets=ui,chrome">
++<script>
++// Open Arc: strings and switches for the search box's suggestion list.
++window.openArcSearchboxData = $i18nRaw{openArcSearchboxData};
++</script>
+ <link rel="stylesheet" href="incognito_tab.css">
+ </head>
+ <body>
+@@ -33,6 +38,9 @@ document.querySelector('#incognitothemecss').href =
+     <input id="openArcInput" type="text" placeholder="Ask anything..."
+         spellcheck="false" autofocus>
+   </div>
++  <!-- The suggestions, a cr-searchbox-dropdown, go here once there are
++       some. -->
++  <div id="openArcSuggestions" hidden></div>
+   <div id="openArcFooter">
+     <button id="openArcGo" type="submit" tabindex="-1">
+       <svg id="openArcArrow" viewBox="0 0 14 14" width="14" height="14">
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js
+index 1c71238c32..57e90c3703 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.js
+@@ -38,9 +38,162 @@ function openArcDestination(text) {
+   };
+ }
+ 
++// Open Arc: the box's suggestions, as Dia's incognito windows have. They
++// come from the window's own (incognito) profile through the searchbox
++// handler, and are drawn by the suggestion list the regular new tab page
++// uses. Without them (say the handler can't be reached) the box still works
++// as above.
++const openArcSuggest = {
++  handler: null,
++  dropdown: null,
++  result: null,
++  selected: -1,
++  queryId: -1,
++  nextQueryId: 0,
++  typed: '',
++};
++
++function openArcSelectedMatch() {
++  const s = openArcSuggest;
++  return s.result && s.selected >= 0 ? s.result.matches[s.selected] : null;
++}
++
++function openArcShowSelection() {
++  const s = openArcSuggest;
++  s.dropdown.selectedMatchIndex = s.selected;
++  s.dropdown.selection = {line: s.selected, state: 1, actionIndex: 0};
++  const match = openArcSelectedMatch();
++  const destination = openArcDestination($('openArcInput').value);
++  $('openArcGoLabel').textContent =
++      (match ? !match.isSearchType : destination && !destination.isSearch) ?
++      'Go' :
++      'Google';
++}
++
++function openArcClearSuggestions() {
++  const s = openArcSuggest;
++  s.result = null;
++  s.selected = -1;
++  s.queryId = -1;
++  if (s.dropdown) {
++    $('openArcSuggestions').hidden = true;
++  }
++}
++
++async function openArcStartSuggestions(input) {
++  const data = window.openArcSearchboxData || {};
++  // What the suggestion list reads that only a page's own setup provides.
++  const defaults = {
++    askGSuggestionSidePanelDescription: false,
++    enableCsbMotionTweaks: false,
++    enableThumbnailSizingTweaks: false,
++    forceHideEllipsis: false,
++    isLensSearchbox: false,
++    isTopChromeSearchbox: false,
++    keywordSpaceTriggeringEnabled: false,
++    realboxVirtualFocusNavigation: false,
++    reportMetrics: false,
++    removeSuggestion: '',
++    searchboxSeparator: ' \u2014 ',
++  };
++  for (const [key, value] of Object.entries(defaults)) {
++    if (!(key in data)) {
++      data[key] = value;
++    }
++  }
++  const {loadTimeData} =
++      await import('chrome://resources/js/load_time_data.js');
++  if (!loadTimeData.isInitialized()) {
++    loadTimeData.data = data;
++  }
++  const {SearchboxBrowserProxy} = await import(
++      'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js');
++  await import(
++      'chrome://resources/cr_components/searchbox/searchbox_dropdown.js');
++  const s = openArcSuggest;
++  const proxy = SearchboxBrowserProxy.getInstance();
++  s.handler = proxy.handler;
++  s.dropdown = document.createElement('cr-searchbox-dropdown');
++  $('openArcSuggestions').appendChild(s.dropdown);
++
++  proxy.callbackRouter.autocompleteResultChanged.addListener(result => {
++    if (result.queryId !== s.queryId) {
++      return;
++    }
++    s.result = result;
++    s.dropdown.result = result;
++    s.selected = result.matches.length > 0 &&
++            result.matches[0].allowedToBeDefaultMatch ?
++        0 :
++        -1;
++    $('openArcSuggestions').hidden = result.matches.length === 0;
++    openArcShowSelection();
++  });
++
++  input.addEventListener('input', () => {
++    s.typed = input.value;
++    if (!s.typed.trim()) {
++      s.handler.stopAutocomplete(/*clearResult=*/ true);
++      openArcClearSuggestions();
++      return;
++    }
++    s.queryId = s.nextQueryId++;
++    s.handler.queryAutocomplete(
++        s.queryId, /*tabId=*/ null, s.typed,
++        /*preventInlineAutocomplete=*/ true, input.selectionStart || 0,
++        /*suggestInventory=kDefault*/ 0, /*isOnFocus=*/ false, /*keyword=*/ '',
++        /*inputMethod=kKeyboard*/ 1);
++  });
++
++  input.addEventListener('keydown', e => {
++    if (!s.result || s.result.matches.length === 0) {
++      return;
++    }
++    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
++      e.preventDefault();
++      const count = s.result.matches.length;
++      s.selected = e.key === 'ArrowDown' ?
++          (s.selected + 1) % count :
++          (s.selected <= 0 ? count - 1 : s.selected - 1);
++      input.value = s.result.matches[s.selected].fillIntoEdit;
++      openArcShowSelection();
++    } else if (e.key === 'Escape') {
++      e.preventDefault();
++      input.value = s.typed;
++      s.handler.stopAutocomplete(/*clearResult=*/ true);
++      openArcClearSuggestions();
++    }
++  });
++}
++
++// Opens the selected suggestion, if there is one. `e` gives the modifiers.
++function openArcOpenSelected(e) {
++  const s = openArcSuggest;
++  const match = openArcSelectedMatch();
++  if (!match) {
++    return false;
++  }
++  s.handler.openAutocompleteMatch(
++      s.result.sequenceId, s.selected, match.destinationUrl,
++      /*areMatchesShowing=*/ true, /*mouseButton=*/ 0, {
++        altKey: !!e.altKey,
++        ctrlKey: !!e.ctrlKey,
++        metaKey: !!e.metaKey,
++        shiftKey: !!e.shiftKey,
++      },
++      /*viaKeyboard=*/ true);
++  return true;
++}
++
+ window.addEventListener('DOMContentLoaded', function() {
+   const box = $('openArcBox');
+   const input = $('openArcInput');
++  let modifiers = {};
++  input.addEventListener('keydown', e => {
++    if (e.key === 'Enter') {
++      modifiers = e;
++    }
++  });
+   input.addEventListener('input', () => {
+     const destination = openArcDestination(input.value);
+     box.toggleAttribute('has-input', !!destination);
+@@ -49,11 +202,15 @@ window.addEventListener('DOMContentLoaded', function() {
+   });
+   box.addEventListener('submit', e => {
+     e.preventDefault();
++    if (openArcOpenSelected(modifiers)) {
++      return;
++    }
+     const destination = openArcDestination(input.value);
+     if (destination) {
+       window.location.href = destination.url;
+     }
+   });
++  openArcStartSuggestions(input).catch(error => console.warn(error));
+   // Keep the input's focus when the button is pressed.
+   $('openArcGo').addEventListener('mousedown', e => e.preventDefault());
+   input.focus();
+diff --git a/chrome/browser/ui/webui/ntp/new_tab_ui.cc b/chrome/browser/ui/webui/ntp/new_tab_ui.cc
+index cae928fc3b..4d07e7ac43 100644
+--- a/chrome/browser/ui/webui/ntp/new_tab_ui.cc
++++ b/chrome/browser/ui/webui/ntp/new_tab_ui.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "chrome/browser/ui/webui/ntp/new_tab_ui.h"
+ 
++#include "chrome/browser/ui/webui/favicon_source.h"
++#include "chrome/browser/ui/webui/searchbox/realbox_handler.h"
++#include "components/favicon_base/favicon_url_parser.h"
++
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -85,7 +89,8 @@ const char* GetHtmlTextDirection(const std::u16string& text) {
+ ///////////////////////////////////////////////////////////////////////////////
+ // NewTabUI
+ 
+-NewTabUI::NewTabUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
++NewTabUI::NewTabUI(content::WebUI* web_ui)
++    : ui::MojoWebUIController(web_ui, /*enable_chrome_send=*/true) {
+   Profile* profile = GetProfile();
+ 
+   // The title should be "New Tab" for regular mode and guest mode, while it
+@@ -108,10 +113,36 @@ NewTabUI::NewTabUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
+   content::URLDataSource::Add(profile, std::make_unique<NewTabHTMLSource>(
+                                            profile->GetOriginalProfile()));
+   content::URLDataSource::Add(profile, std::make_unique<ThemeSource>(profile));
++  // Open Arc: for the icons of the search box's suggestions.
++  content::URLDataSource::Add(
++      profile, std::make_unique<FaviconSource>(
++                   profile, chrome::FaviconUrlFormat::kFavicon2));
+ }
+ 
+ NewTabUI::~NewTabUI() = default;
+ 
++WEB_UI_CONTROLLER_TYPE_IMPL(NewTabUI)
++
++void NewTabUI::BindInterface(
++    mojo::PendingReceiver<searchbox::mojom::PageHandlerFactory> receiver) {
++  searchbox_factory_receiver_.reset();
++  searchbox_factory_receiver_.Bind(std::move(receiver));
++}
++
++void NewTabUI::CreatePageHandler(
++    mojo::PendingRemote<searchbox::mojom::Page> page,
++    mojo::PendingReceiver<searchbox::mojom::PageHandler> handler) {
++  // The window's own profile: in an incognito window, the incognito one, so
++  // nothing typed here is kept.
++  realbox_handler_ = std::make_unique<RealboxHandler>(
++      std::move(handler), std::move(page), GetProfile(),
++      web_ui()->GetWebContents(),
++      base::BindRepeating(
++          []() -> contextual_search::ContextualSearchSessionHandle* {
++            return nullptr;
++          }));
++}
++
+ // static
+ bool NewTabUI::IsNewTab(const GURL& url) {
+   return url.DeprecatedGetOriginAsURL() ==
+@@ -214,9 +245,12 @@ std::string NewTabUI::NewTabHTMLSource::GetContentSecurityPolicy(
+   } else if (directive == network::mojom::CSPDirectiveName::StyleSrc) {
+     return "style-src 'self' chrome://resources 'unsafe-inline' "
+            "chrome://theme;";
++  } else if (directive == network::mojom::CSPDirectiveName::ConnectSrc) {
++    return "connect-src 'self' chrome://resources;";
+   } else if (directive == network::mojom::CSPDirectiveName::ImgSrc) {
+     return "img-src chrome-search://thumb chrome-search://thumb2 "
+-           "chrome-search://theme chrome://theme data:;";
++           "chrome-search://theme chrome://theme chrome://resources "
++           "chrome://favicon2 data:;";
+   } else if (directive == network::mojom::CSPDirectiveName::ChildSrc) {
+     return "child-src chrome-search://most-visited;";
+   } else if (directive ==
+diff --git a/chrome/browser/ui/webui/ntp/new_tab_ui.h b/chrome/browser/ui/webui/ntp/new_tab_ui.h
+index a8240d083c..95d96b1994 100644
+--- a/chrome/browser/ui/webui/ntp/new_tab_ui.h
++++ b/chrome/browser/ui/webui/ntp/new_tab_ui.h
+@@ -13,10 +13,16 @@
+ #include "content/public/browser/url_data_source.h"
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/browser/webui_config.h"
++#include "components/omnibox/browser/searchbox.mojom.h"
+ #include "content/public/common/url_constants.h"
++#include "mojo/public/cpp/bindings/pending_receiver.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "mojo/public/cpp/bindings/receiver.h"
++#include "ui/webui/mojo_web_ui_controller.h"
+ 
+ class GURL;
+ class NewTabUI;
++class RealboxHandler;
+ class Profile;
+ 
+ class NewTabUIConfig : public content::DefaultWebUIConfig<NewTabUI> {
+@@ -30,7 +36,10 @@ class NewTabUIConfig : public content::DefaultWebUIConfig<NewTabUI> {
+ };
+ 
+ // The WebUIController used for the incognito and guest mode New Tab page.
+-class NewTabUI : public content::WebUIController {
++// Open Arc: its search box offers suggestions, as Dia's does, so it is also
++// the factory for the searchbox's handler.
++class NewTabUI : public ui::MojoWebUIController,
++                 public searchbox::mojom::PageHandlerFactory {
+  public:
+   explicit NewTabUI(content::WebUI* web_ui);
+ 
+@@ -56,6 +65,9 @@ class NewTabUI : public content::WebUIController {
+   static void SetFullNameAndDirection(const std::u16string& full_name,
+                                       base::DictValue* dictionary);
+ 
++  void BindInterface(
++      mojo::PendingReceiver<searchbox::mojom::PageHandlerFactory> receiver);
++
+  private:
+   class NewTabHTMLSource : public content::URLDataSource {
+    public:
+@@ -85,6 +97,17 @@ class NewTabUI : public content::WebUIController {
+   void OnShowBookmarkBarChanged();
+ 
+   Profile* GetProfile() const;
++
++  // searchbox::mojom::PageHandlerFactory:
++  void CreatePageHandler(
++      mojo::PendingRemote<searchbox::mojom::Page> page,
++      mojo::PendingReceiver<searchbox::mojom::PageHandler> handler) override;
++
++  mojo::Receiver<searchbox::mojom::PageHandlerFactory>
++      searchbox_factory_receiver_{this};
++  std::unique_ptr<RealboxHandler> realbox_handler_;
++
++  WEB_UI_CONTROLLER_TYPE_DECL();
+ };
+ 
+ #endif  // CHROME_BROWSER_UI_WEBUI_NTP_NEW_TAB_UI_H_
+diff --git a/chrome/browser/ui/webui/ntp/ntp_resource_cache.cc b/chrome/browser/ui/webui/ntp/ntp_resource_cache.cc
+index 440d8dcf67..1ffcbc8333 100644
+--- a/chrome/browser/ui/webui/ntp/ntp_resource_cache.cc
++++ b/chrome/browser/ui/webui/ntp/ntp_resource_cache.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "chrome/browser/ui/webui/ntp/ntp_resource_cache.h"
+ 
++#include "base/json/json_writer.h"
++#include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.h"
++
+ #include <string>
+ #include <utility>
+ 
+@@ -295,6 +298,15 @@ void NTPResourceCache::CreateNewTabIncognitoHTML(
+   const std::string& app_locale = g_browser_process->GetApplicationLocale();
+   webui::SetLoadTimeDataDefaults(app_locale, &replacements);
+ 
++  // Open Arc: what the search box's suggestion list reads its strings and
++  // switches from, as JSON for the page to load.
++  std::string searchbox_data;
++  base::JSONWriter::Write(
++      base::Value(SearchboxHandler::GetProfileIndependentWebUIDataSourceDict(
++          {})),
++      &searchbox_data);
++  replacements["openArcSearchboxData"] = searchbox_data;
++
+   static const base::NoDestructor<scoped_refptr<base::RefCountedMemory>>
+       incognito_tab_html(
+           ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytes(
