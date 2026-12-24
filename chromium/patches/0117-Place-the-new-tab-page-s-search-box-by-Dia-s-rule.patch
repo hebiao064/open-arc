@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Tue, 22 Dec 2026 20:39:08 -0800
+Subject: [PATCH] Place the new tab page's search box by Dia's rule
+
+Dia's box starts 98 above the page's middle, and never less than 181.5
+down the page. Two fifths of the way down agreed with that only at the
+window height it was measured at.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ chrome/browser/resources/new_tab_page/app.css               | 6 +++---
+ .../new_tab_page_incognito_guest/incognito_tab.css          | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/resources/new_tab_page/app.css b/chrome/browser/resources/new_tab_page/app.css
+index 99fe500f46..933dc7cfba 100644
+--- a/chrome/browser/resources/new_tab_page/app.css
++++ b/chrome/browser/resources/new_tab_page/app.css
+@@ -576,10 +576,10 @@ ntp-lens-upload-dialog {
+   display: flex;
+   flex-direction: column;
+   height: 100%;
+-  /* Open Arc: like Dia, the search box starts two fifths of the way down
+-   * the page, and grows downward. */
++  /* Open Arc: like Dia, the search box starts 98 above the page's middle,
++   * though never less than 181.5 down it, and grows downward. */
+   justify-content: flex-start;
+-  padding-top: 39.5vh;
++  padding-top: max(calc(50vh - 98px), 181.5px);
+   min-width: fit-content; /* Prevents OneGoogleBar cutoff at 500% zoom. */
+   overflow: auto;
+   position: relative;
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+index 536c458e7b..03c8adff9e 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+@@ -343,7 +343,7 @@ body {
+   min-height: 112px;
+   margin-inline-start: max(-324px, 24px - 50vw);
+   position: absolute;
+-  top: 39.5vh;
++  top: max(calc(50vh - 98px), 181.5px);
+   width: min(648px, 100vw - 48px);
+ }
+ 

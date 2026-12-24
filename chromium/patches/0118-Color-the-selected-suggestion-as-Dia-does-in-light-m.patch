@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hebiao064 <hebiaobuaa@gmail.com>
+Date: Wed, 23 Dec 2026 22:58:21 -0800
+Subject: [PATCH] Color the selected suggestion as Dia does in light mode
+
+Dia sets the selected row's text in a dark blue in the light and white in
+the dark, and what is dim in it a shade that reads on the row's fill. Tail
+suggestions, which Dia doesn't offer, are hidden.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+ .../incognito_tab.css                         |  1 +
+ .../browser/ui/color/open_arc_color_mixer.cc  |  3 ++-
+ .../searchbox/searchbox_handler.cc            |  6 +++++-
+ .../searchbox/searchbox_match.css             | 20 +++++++++++++++++++
+ 4 files changed, 28 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+index 03c8adff9e..1759adbb38 100644
+--- a/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
++++ b/chrome/browser/resources/new_tab_page_incognito_guest/incognito_tab.css
+@@ -402,6 +402,7 @@ body {
+   --cr-searchbox-results-search-icon-size: 16px;
+   /* The selected row's fill, as on the regular new tab page. */
+   --color-searchbox-results-background-selected: #595e63;
++  --open-arc-selected-text: white;
+   font-size: 16px;
+ }
+ 
+diff --git a/chrome/browser/ui/color/open_arc_color_mixer.cc b/chrome/browser/ui/color/open_arc_color_mixer.cc
+index ad29d7c048..3f01823822 100644
+--- a/chrome/browser/ui/color/open_arc_color_mixer.cc
++++ b/chrome/browser/ui/color/open_arc_color_mixer.cc
+@@ -319,7 +319,8 @@ void AddOpenArcColorMixer(ui::ColorProvider* provider,
+   mixer[kColorSearchboxPlaceholder] = {p.search_box_placeholder};
+   mixer[kColorSearchboxResultsForeground] = {p.search_box_text};
+   mixer[kColorSearchboxResultsForegroundDimmed] = {p.search_box_placeholder};
+-  mixer[kColorSearchboxResultsDimSelected] = {p.search_box_placeholder};
++  // What is dim in Dia's selected row.
++  mixer[kColorSearchboxResultsDimSelected] = {p.results_url_selected};
+   mixer[kColorSearchboxResultsIcon] = {p.search_box_placeholder};
+   mixer[kColorSearchboxResultsIconSelected] = {p.search_box_text};
+   mixer[kColorSearchboxSearchIconBackground] = {p.search_box_placeholder};
+diff --git a/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc b/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
+index 41da5fcf88..2ef26a655d 100644
+--- a/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
++++ b/chrome/browser/ui/webui/cr_components/searchbox/searchbox_handler.cc
+@@ -1075,7 +1075,11 @@ SearchboxHandler::CreateAutocompleteMatch(
+ 
+   searchbox::mojom::AutocompleteMatchPtr mojom_match =
+       searchbox::mojom::AutocompleteMatch::New();
+-  mojom_match->is_hidden = match.ShouldHideBasedOnStarterPack(turl_service);
++  // Open Arc: Dia doesn't offer tail suggestions, the "… rest of a long
++  // query" rows.
++  mojom_match->is_hidden =
++      match.ShouldHideBasedOnStarterPack(turl_service) ||
++      match.type == omnibox::AutocompleteMatchType::kSearchSuggestTail;
+   mojom_match->allowed_to_be_default_match = match.allowed_to_be_default_match;
+   mojom_match->destination_url = match.destination_url;
+   mojom_match->suggestion_group_id =
+diff --git a/ui/webui/resources/cr_components/searchbox/searchbox_match.css b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+index abb9db1da7..6067cc7b88 100644
+--- a/ui/webui/resources/cr_components/searchbox/searchbox_match.css
++++ b/ui/webui/resources/cr_components/searchbox/searchbox_match.css
+@@ -359,6 +359,26 @@
+   margin-inline-end: 1px;
+ }
+ 
++/* Open Arc: Dia's selected row is set in its own text color, what was typed
++ * included: in the light, a dark blue. A page that is dark whatever the system
++ * says so with --open-arc-selected-text. */
++:host([selected]) {
++  --color-searchbox-results-foreground-selected:
++      var(--open-arc-selected-text, #11182b);
++  --color-searchbox-results-typed-prefix:
++      var(--open-arc-selected-text, #11182b);
++  color: var(--color-searchbox-results-foreground-selected);
++}
++
++@media (prefers-color-scheme: dark) {
++  :host([selected]) {
++    --color-searchbox-results-foreground-selected:
++        var(--open-arc-selected-text, white);
++    --color-searchbox-results-typed-prefix:
++        var(--open-arc-selected-text, white);
++  }
++}
++
+ /* Open Arc: Dia's selected row ends with a dim hint, the keys that open it
+  * elsewhere or, for a page already open, "Hold ⌘ to switch"; 15 from the
+  * row's end. It has no button to remove a suggestion. */
